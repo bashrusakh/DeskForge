@@ -354,11 +354,22 @@ test('license and organization view keys exist in every locale with Russian plur
 test('org views use only organization APIs and preserve org-scoped links', () => {
   const home = src('views/org/home.vue')
   const license = src('views/org/license.vue')
+  const licenseCache = src('views/org/composables/orgLicenseCache.ts')
+  const contextSync = src('views/org/composables/useOrgContextSync.ts')
   const clientImports = text => [...text.matchAll(/import\s*\{([^}]*)\}\s*from\s*'@\/api\/client'/g)]
     .flatMap(match => match[1].split(',').map(name => name.trim()))
     .filter(Boolean)
-  assert.deepEqual(clientImports(home).sort(), ['orgCurrent', 'orgDashboard', 'orgLicense'])
-  assert.deepEqual(clientImports(license), ['orgLicense'])
+  assert.deepEqual(clientImports(home).sort(), ['orgCurrent', 'orgDashboard'])
+  assert.deepEqual(clientImports(license), [])
+  assert.match(home, /import \{ loadOrgLicense as loadLicense \} from '\.\/composables\/orgLicenseCache'/)
+  assert.match(license, /import \{ loadOrgLicense as loadLicense \} from '\.\/composables\/orgLicenseCache'/)
+  assert.match(licenseCache, /orgLicense\(\)/)
+  assert.match(licenseCache, /!orgStore\.licenseStale/)
+  assert.match(licenseCache, /orgStore\.contextEpoch !== epoch/)
+  assert.match(licenseCache, /setLicenseCache\(/)
+  assert.match(contextSync, /import \{ loadOrgLicense \} from '\.\/orgLicenseCache'/)
+  assert.match(contextSync, /orgStore\.contextState !== 'ready'/)
+  assert.match(contextSync, /void loadOrgLicense\(\)/)
 
   for (const [label, text] of [['home', home], ['license', license]]) {
     for (const forbidden of [
@@ -376,10 +387,13 @@ test('org views use only organization APIs and preserve org-scoped links', () =>
   assert.match(home, /!orgStore\.dashboardStale/)
   assert.match(home, /orgCurrent\(\)/)
   assert.match(home, /orgDashboard\(\)/)
-  assert.match(home, /orgLicense\(\)/)
-  for (const routeName of ['OrgUsers', 'OrgDevices', 'OrgAudit', 'OrgLicense']) {
+  assert.match(home, /loadLicense\(\)/)
+  assert.match(home, /loadLicense\(true\)/)
+  for (const routeName of ['OrgUsers', 'OrgUserAdd', 'OrgDevices', 'OrgAudit', 'OrgLicense']) {
     assert.ok(home.includes(`orgLink('${routeName}')`), routeName)
   }
+  assert.match(home, /const addMemberLocation = computed\(\(\) => \{[\s\S]*?if \(canAccess\('OrgUserAdd'\)\) return orgLink\('OrgUserAdd'\)[\s\S]*?if \(canAccess\('OrgUsers'\)\) return orgLink\('OrgUsers'\)/)
+  assert.match(home, /<router-link\s+v-if="addMemberLocation"[\s\S]*?:to="addMemberLocation"[\s\S]*?T\('OrgHomeAddMember'\)/)
   for (const token of [
     'OrgStatTotalUsers', 'OrgStatEnabledUsers', 'OrgStatDisabledUsers', 'OrgStatGroups',
     'OrgStatDeviceGroups', 'OrgStatDevices', 'seatUsageText', 'OrgHomeLicenseExpiredAlert',
@@ -393,8 +407,8 @@ test('org views use only organization APIs and preserve org-scoped links', () =>
   assert.match(home, /T\('OrgHomeAddMember'\)/)
   assert.match(license, /@\/views\/license\/licenseLabels/)
   assert.match(license, /projectOrgLicense/)
-  assert.match(license, /!orgStore\.licenseStale/)
-  assert.match(license, /orgLicense\(\)/)
+  assert.match(license, /loadLicense\(\)/)
+  assert.match(license, /loadLicense\(true\)/)
   assert.match(license, /T\('OrgLicenseReadOnlyNotice'\)/)
   assert.match(license, /T\('LicenseOverQuotaTitle'\)/)
   assert.match(license, /role="status"/)

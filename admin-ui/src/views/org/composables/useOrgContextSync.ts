@@ -6,6 +6,7 @@ import { orgCurrent, organizationList } from '@/api/client'
 import { getToken } from '@/utils/auth'
 import { isOrgRoute, matchesOrgId, parseOrgId, stripOrgQuery } from '@/utils/orgContext'
 import type { Organization } from '@/types/api'
+import { loadOrgLicense } from './orgLicenseCache'
 
 const ORGANIZATION_PAGE_SIZE = 10000
 
@@ -262,6 +263,15 @@ export function useOrgContextSync () {
     ],
     () => {
       void sync()
+    },
+    { immediate: true, flush: 'post' },
+  )
+
+  watch(
+    () => [route.fullPath, orgStore.contextState, orgStore.contextEpoch] as const,
+    () => {
+      if (!getToken() || !isOrgRoute(route) || orgStore.contextState !== 'ready') return
+      void loadOrgLicense()
     },
     { immediate: true, flush: 'post' },
   )

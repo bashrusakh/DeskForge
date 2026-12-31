@@ -855,10 +855,11 @@ def wait_devices(page, lang):
     expect(devices).to_be_visible()
     expect(devices.locator(".page-header h1")).to_have_text(t(lang, "OrgDevices"))
     expect(devices).to_have_attribute("aria-busy", "false")
-    expect(table_rows(devices)).to_have_count(5)
+    expect(table_rows(devices)).to_have_count(3)
     expect(devices.locator(".el-table")).to_have_attribute("aria-busy", "false")
     expect(devices).to_contain_text("clinic-laptop-01")
     expect(devices).to_contain_text("Field Laptops")
+    expect(devices).to_contain_text("#999")
     expect(devices.locator(".org-devices__snapshot")).to_contain_text("2026")
     return devices
 
@@ -1084,7 +1085,7 @@ def check_org_context(browser, width, height, lang, theme, output, report):
             label=f"{suffix}-devices", route="/org/devices", view="devices", tab=None, dialog=None,
             width=width, height=height, lang=lang, theme=theme, root_selector=".org-devices",
         )
-        validate_workspace(record, expect_filter=True, expect_table=True, rows=5, expect_footer=True)
+        validate_workspace(record, expect_filter=True, expect_table=True, rows=3, expect_footer=True)
         exercise_table_scroll(page, ".org-devices", record)
         require(devices.locator(".el-alert--error").count() == 0, f"{suffix}: devices error alert")
 
@@ -1467,7 +1468,9 @@ def run_gate_scenarios(browser, output, report, scenarios):
         gate = page.locator(".org-context-state")
         expect(gate).to_have_attribute("data-state", "select")
         expect(gate).to_contain_text(t("en", "OrgContextSelectTitle"))
-        expect(gate.locator(".org-switcher")).to_be_visible()
+        expect(page.locator(".app-header .org-switcher")).to_be_visible()
+        expect(gate.locator(".org-switcher")).to_have_count(0)
+        expect(page.locator(".org-switcher")).to_have_count(1)
         record = record_capture(
             page, output, report, revision="head", dist_path=HEAD_DIST, kind="scenario",
             label="scenario-gate-select-1280x800-en-light", route="/org/users", view="gate-select",
@@ -1475,6 +1478,8 @@ def run_gate_scenarios(browser, output, report, scenarios):
             root_selector=".org-context-state",
         )
         validate_workspace(record, expect_header=False)
+        require(record["orgContext"]["control"] == 1 and record["orgContext"]["switcher"] == 1,
+                f"selection gate duplicated org context controls: {record['orgContext']}")
         require(len([req for req in state.requests if req["path"].startswith("org/")]) == before,
                 "selection gate called an org data endpoint")
         expect(page.locator(".login-card")).to_have_count(0)
@@ -1580,7 +1585,7 @@ def run_expired_scenarios(browser, output, report, scenarios):
             )
             validate_workspace(record, expect_header=True)
 
-            spa(page, "/org/users")
+            goto(page, "/org/users")
             users = wait_users(page, lang)
             expect(users.locator(".el-alert--error")).to_contain_text(
                 t(lang, "OrgHomeLicenseExpiredAlert"))

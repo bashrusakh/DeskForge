@@ -720,9 +720,9 @@
     assignDialog.errorKey = ''
   })
   const ownerSelectOptions = computed<OrgDeviceOwnerOption[]>(() =>
-    orgDeviceOwnerOptions(users.value, assignDialog.row?.user_id))
+    orgDeviceOwnerOptions(users.value, assignDialog.userId))
   const groupSelectOptions = computed<OrgDeviceGroupOption[]>(() =>
-    orgDeviceGroupOptions(deviceGroups.value, assignDialog.row?.group_id))
+    orgDeviceGroupOptions(deviceGroups.value, assignDialog.groupId))
   const ownerOptionLabel = (option: OrgDeviceOwnerOption): string =>
     option.blocked ? T('OrgDeviceOwnerBlockedOption', { username: option.label }) : option.label
   const assignCanVerifyOwner = computed(() =>

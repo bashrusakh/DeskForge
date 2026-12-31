@@ -101,6 +101,15 @@ export interface OrgAuditUserFilterResolution {
   fallbackError: boolean
 }
 
+export class OrgAuditFilterValidationError extends Error {
+  readonly code = 'org_audit_user_id_invalid'
+
+  constructor () {
+    super('Invalid organization audit user ID fallback')
+    this.name = 'OrgAuditFilterValidationError'
+  }
+}
+
 export function resolveOrgAuditUserFilter (
   selected: unknown,
   fallbackInput: unknown,
@@ -111,6 +120,15 @@ export function resolveOrgAuditUserFilter (
     return { userId: parsed, fallbackError: parsed === null }
   }
   return { userId: parseOrgAuditUserIdFallback(selected), fallbackError: false }
+}
+
+export function orgAuditUserFilterErrorKey (
+  selected: unknown,
+  fallbackInput: unknown,
+): string {
+  return resolveOrgAuditUserFilter(selected, fallbackInput).fallbackError
+    ? 'OrgAuditUserIdInvalid'
+    : ''
 }
 
 export interface OrgAuditUserOption {
@@ -159,6 +177,7 @@ export function orgAuditLoginPeerLabel (row: Record<string, unknown> | null | un
 export function orgLoginLogQuery (params: Record<string, unknown>): OrgLoginLogQuery {
   const query: OrgLoginLogQuery = orgAuditBaseQuery(params)
   const user = resolveOrgAuditUserFilter(params.user_id, params.user_id_fallback)
+  if (user.fallbackError) throw new OrgAuditFilterValidationError()
   if (user.userId !== null) query.user_id = user.userId
   assignSort(query, params, ORG_AUDIT_LOGIN_SORT_FIELDS)
   return query

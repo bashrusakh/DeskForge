@@ -5027,6 +5027,9 @@
   "OrgAuditUserIdFallbackPlaceholder": {
     "One": "#ID"
   },
+  "OrgAuditUserIdInvalid": {
+    "One": "请输入正数形式的用户 ID。"
+  },
   "OrgAuditColumnTime": {
     "One": "时间"
   },

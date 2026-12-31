@@ -248,3 +248,29 @@ export function defaultLandingRoute (principal: LandingPrincipal, redirect?: unk
   }
   return DASHBOARD_PATH
 }
+
+const LANDING_ROUTE_NAMES: Record<string, string> = {
+  [ORG_HOME_PATH]: 'OrgHome',
+  [DASHBOARD_PATH]: 'DashboardHome',
+  [MY_INFO_PATH]: 'MyInfo',
+}
+
+// A principal's tag/navigation fallback must stay on a route the server
+// authorized. Flag-off self-service users have no DashboardHome, so prefer
+// their accessible personal landing while preserving the normal matrix.
+export function accessibleLandingRoute (principal: LandingPrincipal): string {
+  const organizationsEnabled = (principal.organizationsEnabled ?? principal.organizations_enabled) === true
+  const routeNames = principal.routeNames ?? principal.route_names ?? []
+  const allowed = (name: string): boolean =>
+    Array.isArray(routeNames) && (routeNames.includes('*') || routeNames.includes(name))
+  const preferred = defaultLandingRoute(principal)
+  const preferredName = LANDING_ROUTE_NAMES[preferred]
+  if (preferredName && allowed(preferredName) &&
+      (preferred !== ORG_HOME_PATH || organizationsEnabled)) {
+    return preferred
+  }
+  if (allowed('DashboardHome')) return DASHBOARD_PATH
+  if (allowed('MyInfo')) return MY_INFO_PATH
+  if (organizationsEnabled && allowed('OrgHome')) return ORG_HOME_PATH
+  return DASHBOARD_PATH
+}

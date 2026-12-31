@@ -17,7 +17,7 @@
   import { useUserStore } from '@/store/user'
   import { useOrgStore } from '@/store/org'
   import { canAccessRoute } from '@/layout/components/menu/sidebarRoutes'
-  import { defaultLandingRoute, isOrgRoute, orgLocation, safeInternalRedirect, type OrgLocation } from '@/utils/orgContext'
+  import { accessibleLandingRoute, isOrgRoute, orgLocation, safeInternalRedirect, type OrgLocation } from '@/utils/orgContext'
   import { useRoute, useRouter, type RouteLocationNormalizedLoaded } from 'vue-router'
   import { T } from '@/utils/i18n'
   import type { Tag } from '@/store/tags'
@@ -41,7 +41,7 @@
 
       const tagTarget = (tag: Tag): string | OrgLocation => {
         if (!canAccessRoute(userStore.route_names, tag.name)) {
-          return defaultLandingRoute(principal())
+          return accessibleLandingRoute(principal())
         }
         const fullPath = safeInternalRedirect(tag.fullPath) ?? safeInternalRedirect(tag.path)
         if (fullPath) return fullPath
@@ -65,13 +65,13 @@
         if (next) {
           navigateTag(next)
         } else {
-          void router.push(defaultLandingRoute(principal()))
+          void router.push(accessibleLandingRoute(principal()))
         }
       }
       const toLastTag = () => {
         const last = tags.value[tags.value.length - 1]
         if (last) navigateTag(last)
-        else void router.push(defaultLandingRoute(principal()))
+        else void router.push(accessibleLandingRoute(principal()))
       }
       const init = () => {
         if (!tagsStore.tags.length) {

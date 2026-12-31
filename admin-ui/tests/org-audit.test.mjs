@@ -11,11 +11,13 @@ import {
   ORG_AUDIT_LOGIN_SORT_FIELDS,
   ORG_AUDIT_PAGE_SIZES,
   ORG_AUDIT_TAB_IDS,
+  OrgAuditFilterValidationError,
   orgAuditBaseQuery,
   orgAuditConnQuery,
   orgAuditFileQuery,
   orgAuditLoginPeerLabel,
   orgAuditTabLocation,
+  orgAuditUserFilterErrorKey,
   orgAuditUserLabel,
   orgAuditUserOptions,
   orgLoginLogQuery,
@@ -106,12 +108,10 @@ test('audit query builders omit undefined filters and forward allowed parameters
   }), {
     page: 1, page_size: 10, user_id: 8, sort_by: 'created_at', sort_order: 'asc',
   })
-  assert.deepEqual(orgLoginLogQuery({
+  assert.throws(() => orgLoginLogQuery({
     page: 1, page_size: 10, user_id: 7, user_id_fallback: 'bad',
     sort_by: 'created_at', sort_order: 'desc',
-  }), {
-    page: 1, page_size: 10, sort_by: 'created_at', sort_order: 'desc',
-  })
+  }), OrgAuditFilterValidationError)
   assert.deepEqual(orgLoginLogQuery({
     page: 1, page_size: 10, user_id_fallback: 0, sort_by: 'email', sort_order: 'desc',
   }), { page: 1, page_size: 10 })
@@ -172,6 +172,9 @@ test('login user fallback parses positive ids and labels unknown users as #id', 
   assert.deepEqual(resolveOrgAuditUserFilter(7, 'x'), { userId: null, fallbackError: true })
   assert.deepEqual(resolveOrgAuditUserFilter(7, ''), { userId: 7, fallbackError: false })
   assert.deepEqual(resolveOrgAuditUserFilter('0', '   '), { userId: null, fallbackError: false })
+  assert.equal(orgAuditUserFilterErrorKey(7, 'bad'), 'OrgAuditUserIdInvalid')
+  assert.equal(orgAuditUserFilterErrorKey(7, ' 8 '), '')
+  assert.equal(orgAuditUserFilterErrorKey(7, ''), '')
 
   const users = [
     { id: 2, username: 'alice' },
@@ -276,7 +279,7 @@ test('all backend server-audit actions and results have labels in every locale',
     'OrgAuditTabLogin', 'OrgAuditTabConnections', 'OrgAuditTabFiles', 'OrgAuditTabServer',
     'OrgAuditLoading', 'OrgAuditLoadFailed', 'OrgAuditEmptyTitle', 'OrgAuditEmptyHelp',
     'OrgAuditUserDirectoryUnavailable', 'OrgAuditUserDirectoryFallback',
-    'OrgAuditUserIdFallback', 'OrgAuditUserIdFallbackPlaceholder',
+    'OrgAuditUserIdFallback', 'OrgAuditUserIdFallbackPlaceholder', 'OrgAuditUserIdInvalid',
     'OrgAuditColumnTime', 'OrgAuditColumnAction', 'OrgAuditColumnOperator',
     'OrgAuditColumnObject', 'OrgAuditColumnResult', 'OrgAuditColumnContext',
     'OrgAuditFilterObjectId', 'OrgAuditFilterObjectGuid', 'OrgAuditOperatorSystem',
@@ -385,7 +388,9 @@ test('org audit view uses only read-only org endpoints and shared accessible pri
     '<app-tabs', 'historyRangeField(T)', 'createLatestListLoader',
     'orgErrorKey(error, orgStore.license)', 'directory-feedback', 'userDirectory.error',
     "T('OrgAuditUserDirectoryFallback')", "T('OrgAuditUserIdFallback')",
-    'orgAuditUserOptions(', 'orgAuditUserLabel(', 'orgAuditLoginPeerLabel(',
+    'orgAuditUserFilterErrorKey(', 'loginFallbackErrorText', 'loginFallbackErrorKey',
+    '#field-user_id_fallback', 'org-audit-user-id-fallback-error', 'org-audit__field-error',
+    "aria-invalid", "aria-describedby", 'orgAuditUserOptions(', 'orgAuditUserLabel(', 'orgAuditLoginPeerLabel(',
     'formatAuditConnRow', "T('AuditUnknownTimezone')", 'normalizeFileAuditRow',
     'CellText', '<cell-text', 'DisclosureTooltip', '<disclosure-tooltip',
     'serverAuditActionOptions(T, serverQuery.action)',

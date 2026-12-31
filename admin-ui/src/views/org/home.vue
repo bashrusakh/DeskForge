@@ -4,8 +4,8 @@
       <template #actions>
         <el-button :icon="Refresh" :loading="refreshing" :disabled="refreshing" @click="refreshAll">{{ T('Refresh') }}</el-button>
         <router-link
-            v-if="canAccess('OrgUsers')"
-            :to="orgLink('OrgUsers')"
+            v-if="addMemberLocation"
+            :to="addMemberLocation"
             custom
             v-slot="{ href, navigate }"
         >
@@ -190,7 +190,8 @@
   import { useOrgStore } from '@/store/org'
   import { useUserStore } from '@/store/user'
   import { canAccessRoute } from '@/layout/components/menu/sidebarRoutes'
-  import { orgCurrent, orgDashboard, orgLicense } from '@/api/client'
+  import { orgCurrent, orgDashboard } from '@/api/client'
+  import { loadOrgLicense as loadLicense } from './composables/orgLicenseCache'
   import { matchesOrgId, orgLocation } from '@/utils/orgContext'
   import { useDisplayTime } from '@/composables/useDisplayTime'
   import {
@@ -263,6 +264,11 @@
   const canAccess = (name: string): boolean => canAccessRoute(userStore.route_names, name)
   const hasQuickLinks = computed(() => canAccess('OrgUsers') || canAccess('OrgDevices') || canAccess('OrgAudit'))
   const orgLink = (name: string) => orgLocation(name, orgStore.isGlobalAdmin, orgStore.selectedOrgId)
+  const addMemberLocation = computed(() => {
+    if (canAccess('OrgUserAdd')) return orgLink('OrgUserAdd')
+    if (canAccess('OrgUsers')) return orgLink('OrgUsers')
+    return null
+  })
 
   const errorDetail = (key: string): string => (key ? T(key) : '')
   const stateReasonLabel = (reason: string): string => licenseStateReasonLabel(reason, translate)
@@ -315,32 +321,6 @@
       orgStore.invalidateDashboard()
     } finally {
       if (orgStore.contextEpoch === epoch) orgStore.setDashboardLoading(false)
-    }
-  }
-
-  const loadLicense = async (force = false): Promise<void> => {
-    if (orgStore.licenseLoading) return
-    if (!force && orgStore.license && !orgStore.licenseStale) return
-    const epoch = orgStore.contextEpoch
-    orgStore.setLicenseLoading(true)
-    orgStore.setLicenseError('')
-    if (force) orgStore.invalidateLicense()
-    try {
-      const res = await orgLicense()
-      if (orgStore.contextEpoch !== epoch) return
-      const data = res?.data
-      if (!data || typeof data !== 'object') {
-        orgStore.setLicenseError(ORG_ERROR_FALLBACK)
-        orgStore.invalidateLicense()
-        return
-      }
-      orgStore.setLicenseCache(data)
-    } catch (error) {
-      if (orgStore.contextEpoch !== epoch) return
-      orgStore.setLicenseError(orgErrorKey(error, orgStore.license))
-      orgStore.invalidateLicense()
-    } finally {
-      if (orgStore.contextEpoch === epoch) orgStore.setLicenseLoading(false)
     }
   }
 

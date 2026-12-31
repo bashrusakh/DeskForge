@@ -172,7 +172,7 @@
   import { Refresh } from '@element-plus/icons-vue'
   import { T } from '@/utils/i18n'
   import { useOrgStore } from '@/store/org'
-  import { orgLicense } from '@/api/client'
+  import { loadOrgLicense as loadLicense } from './composables/orgLicenseCache'
   import { useDisplayTime } from '@/composables/useDisplayTime'
   import {
     formatLicenseTime,
@@ -190,7 +190,6 @@
     type LicenseTranslate,
     type LicenseWarningLike,
   } from '@/views/license/licenseLabels'
-  import { ORG_ERROR_FALLBACK, orgErrorKey } from './orgErrors'
   import {
     orgOverQuotaEntries,
     orgQuotaLimitText,
@@ -234,32 +233,6 @@
   const quotaLimitText = (row: OrgQuotaRow): string => orgQuotaLimitText(row, translate)
   const quotaUsedText = (row: OrgQuotaRow): string => orgQuotaUsedText(row)
   const quotaRemainingText = (row: OrgQuotaRow): string => orgQuotaRemainingText(row)
-
-  const loadLicense = async (force = false): Promise<void> => {
-    if (orgStore.licenseLoading) return
-    if (!force && orgStore.license && !orgStore.licenseStale) return
-    const epoch = orgStore.contextEpoch
-    orgStore.setLicenseLoading(true)
-    orgStore.setLicenseError('')
-    if (force) orgStore.invalidateLicense()
-    try {
-      const res = await orgLicense()
-      if (orgStore.contextEpoch !== epoch) return
-      const data = res?.data
-      if (!data || typeof data !== 'object') {
-        orgStore.setLicenseError(ORG_ERROR_FALLBACK)
-        orgStore.invalidateLicense()
-        return
-      }
-      orgStore.setLicenseCache(data)
-    } catch (error) {
-      if (orgStore.contextEpoch !== epoch) return
-      orgStore.setLicenseError(orgErrorKey(error, orgStore.license))
-      orgStore.invalidateLicense()
-    } finally {
-      if (orgStore.contextEpoch === epoch) orgStore.setLicenseLoading(false)
-    }
-  }
 
   onMounted(() => {
     void loadLicense()

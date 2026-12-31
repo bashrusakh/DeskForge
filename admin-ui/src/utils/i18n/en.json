@@ -5041,6 +5041,9 @@
   "OrgAuditUserIdFallbackPlaceholder": {
     "One": "#ID"
   },
+  "OrgAuditUserIdInvalid": {
+    "One": "Enter a positive numeric user ID."
+  },
   "OrgAuditColumnTime": {
     "One": "Time"
   },

@@ -5070,6 +5070,9 @@
   "OrgAuditUserIdFallbackPlaceholder": {
     "One": "#ID"
   },
+  "OrgAuditUserIdInvalid": {
+    "One": "Введите положительный числовой ID пользователя."
+  },
   "OrgAuditColumnTime": {
     "One": "Время"
   },

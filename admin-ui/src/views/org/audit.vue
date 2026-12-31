@@ -19,7 +19,18 @@
     <app-tabs :model-value="activeTab" :label="T('OrgAuditTabsLabel')" @update:model-value="changeTab">
       <el-tab-pane :label="T('OrgAuditTabLogin')" name="login" lazy>
         <page-section>
-          <filter-bar :fields="loginFilterFields" :filters="loginQuery" @filter="loginHandlerQuery" />
+          <filter-bar :fields="loginFilterFields" :filters="loginQuery" @filter="loginHandlerQuery">
+            <template #field-user_id_fallback>
+              <p
+                  v-if="loginFallbackErrorText"
+                  id="org-audit-user-id-fallback-error"
+                  class="org-audit__field-error"
+                  role="alert"
+              >
+                {{ loginFallbackErrorText }}
+              </p>
+            </template>
+          </filter-bar>
 
           <div v-if="userDirectory.loading || userDirectory.error" class="org-audit__directory">
             <el-alert
@@ -368,6 +379,7 @@
     orgAuditFileQuery,
     orgAuditLoginPeerLabel,
     orgAuditTabLocation,
+    orgAuditUserFilterErrorKey,
     orgAuditUserLabel,
     orgAuditUserOptions,
     orgLoginLogQuery,
@@ -478,6 +490,11 @@
     sort_by: 'created_at',
     sort_order: 'desc',
   })
+  const loginFallbackErrorKey = computed(() => userDirectory.error
+    ? orgAuditUserFilterErrorKey(loginQuery.user_id, loginQuery.user_id_fallback)
+    : '')
+  const loginFallbackErrorText = computed(() =>
+    loginFallbackErrorKey.value ? T(loginFallbackErrorKey.value) : '')
   const connQuery = reactive({
     page: 1,
     page_size: 10,
@@ -517,7 +534,7 @@
   const fileErrorKey = ref('')
   const serverErrorKey = ref('')
 
-  const getLoginList = createLatestListLoader<LoginRow, LoginRow>(
+  const loadLoginList = createLatestListLoader<LoginRow, LoginRow>(
     loginQuery,
     loginRes,
     async params => {
@@ -536,6 +553,10 @@
     },
     rows => rows.map(row => ({ ...row })),
   )
+  const getLoginList = async (): Promise<void> => {
+    if (loginFallbackErrorKey.value) return
+    await loadLoginList()
+  }
 
   const getConnList = createLatestListLoader<ConnRow, ConnRow>(
     connQuery,
@@ -667,6 +688,10 @@
           props: {
             inputmode: 'numeric',
             autocomplete: 'off',
+            'aria-invalid': loginFallbackErrorKey.value ? 'true' : undefined,
+            'aria-describedby': loginFallbackErrorKey.value
+              ? 'org-audit-user-id-fallback-error'
+              : undefined,
           },
         }]
       : []),
@@ -813,6 +838,7 @@
   })
 
   const loginHandlerQuery = (): void => {
+    if (loginFallbackErrorKey.value) return
     if (loginQuery.page === 1) {
       void getLoginList()
     } else {
@@ -957,6 +983,14 @@
   color: var(--color-muted);
   font-size: var(--font-size-secondary);
   line-height: var(--line-height-secondary);
+}
+
+.org-audit__field-error {
+  margin: var(--space-1) 0 0;
+  color: var(--color-danger);
+  font-size: var(--font-size-secondary);
+  line-height: var(--line-height-secondary);
+  overflow-wrap: anywhere;
 }
 
 .org-audit__file-list,

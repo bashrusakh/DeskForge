@@ -1323,8 +1323,17 @@ class OrgMockAPI:
                     peer["group_id"] = 0
             return self._success(route, None)
         if rel == "org/peer/list" and method == "GET":
+            # Mirror model.PeerCatalogScope: the default catalog contains
+            # matched registrations only; other states need an explicit filter.
+            catalog_match = (
+                _non_negative_int(query.get("match_state"))
+                if query.get("match_state") is not None
+                else 1
+            )
             rows = []
             for peer in peers:
+                if catalog_match is None or peer.get("match_state") != catalog_match:
+                    continue
                 if query.get("id") and query["id"] not in str(peer.get("id") or ""):
                     continue
                 if query.get("hostname") and query["hostname"].lower() not in (peer.get("hostname") or "").lower():
@@ -1339,10 +1348,6 @@ class OrgMockAPI:
                     continue
                 if query.get("presence") and query["presence"] != (peer.get("presence") or "unknown"):
                     continue
-                if query.get("match_state") is not None:
-                    expected = _non_negative_int(query.get("match_state"))
-                    if expected is not None and peer.get("match_state") != expected:
-                        continue
                 if query.get("assignment_state") is not None:
                     expected = _non_negative_int(query.get("assignment_state"))
                     if expected is not None and peer.get("assignment_state") != expected:

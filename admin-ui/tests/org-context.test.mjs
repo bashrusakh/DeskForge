@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 import { createPinia, defineStore, setActivePinia } from 'pinia'
 import {
+  accessibleLandingRoute,
   authRedirectQuery,
   defaultLandingRoute,
   filterRouteRecords,
@@ -268,6 +269,52 @@ test('defaultLandingRoute follows the principal matrix and safe explicit redirec
   assert.equal(defaultLandingRoute({ role: 'self-service', organizationsEnabled: false, routeNames: ['MyInfo', 'OrgHome'] }), '/dashboard')
 })
 
+test('accessibleLandingRoute keeps tag fallback on a permitted route for every principal', () => {
+  const flagOffSelfService = {
+    role: 'self-service',
+    organizationsEnabled: false,
+    routeNames: ['MyTagList', 'MyAddressBookList', 'MyInfo', 'MyPeer', 'MyLoginLog'],
+  }
+  assert.equal(accessibleLandingRoute(flagOffSelfService), '/my/info')
+  assert.equal(accessibleLandingRoute({ ...flagOffSelfService, routeNames: ['MyInfo', 'OrgHome'] }), '/my/info')
+  assert.equal(accessibleLandingRoute({
+    role: 'self-service',
+    orgRole: 'org_admin',
+    organizationsEnabled: true,
+    routeNames: ['MyInfo', 'OrgHome', 'OrgUsers'],
+  }), '/org')
+  assert.equal(accessibleLandingRoute({
+    role: 'self-service',
+    orgRole: 'org_member',
+    organizationsEnabled: true,
+    routeNames: ['MyInfo', 'MyPeer'],
+  }), '/my/info')
+  assert.equal(accessibleLandingRoute({
+    role: 'self-service',
+    orgRole: 'org_admin',
+    organizationsEnabled: true,
+    routeNames: ['OrgHome', 'MyInfo'],
+  }), '/org')
+  assert.equal(accessibleLandingRoute({ role: 'admin', organizationsEnabled: true, routeNames: ['*'] }), '/dashboard')
+  assert.equal(accessibleLandingRoute({ role: 'admin', organizationsEnabled: false, routeNames: ['*'] }), '/dashboard')
+  assert.equal(accessibleLandingRoute({
+    role: 'operator',
+    organizationsEnabled: true,
+    routeNames: ['MyInfo', 'DashboardHome', 'Peer'],
+  }), '/dashboard')
+  assert.equal(accessibleLandingRoute({
+    role: 'auditor',
+    organizationsEnabled: true,
+    routeNames: ['MyInfo', 'DashboardHome', 'LoginLog'],
+  }), '/dashboard')
+  assert.equal(accessibleLandingRoute({
+    role: 'self-service',
+    orgRole: 'org_admin',
+    organizationsEnabled: false,
+    routeNames: ['MyInfo'],
+  }), '/my/info')
+})
+
 test('safe redirect validation preserves fullPath and query while rejecting loops and external paths', () => {
   assert.equal(isSafeInternalPath('/org/users?org_id=2'), true)
   assert.equal(isSafeInternalPath('/dashboard?tab=1#top'), true)
@@ -347,7 +394,20 @@ test('tags store fullPath/query and clear org tags on switch or reset', () => {
   const view = src('layout/components/tags/index.vue')
   assert.match(view, /safeInternalRedirect\(tag\.fullPath\)/)
   assert.match(view, /orgLocation\(tag\.name, orgStore\.isGlobalAdmin, orgStore\.selectedOrgId, tag\.query\)/)
-  assert.match(view, /defaultLandingRoute\(principal\(\)\)/)
+  assert.match(view, /accessibleLandingRoute\(principal\(\)\)/)
+  assert.equal((view.match(/accessibleLandingRoute\(principal\(\)\)/g) || []).length, 3)
+  assert.doesNotMatch(view, /defaultLandingRoute/)
   assert.match(view, /void router\.push\(tagTarget\(tag\)\)/)
   assert.doesNotMatch(view, /router\.push\(\{\s*name:\s*tag\.name/)
+})
+
+test('org context control uses unique switcher ids and the gate does not duplicate it', () => {
+  const control = src('views/org/components/OrgContextControl.vue')
+  const gate = src('views/org/components/OrgContextState.vue')
+  assert.doesNotMatch(gate, /OrgContextControl|org-context-control|org-context-state__switcher/)
+  assert.match(control, /<script lang="ts">[\s\S]*?let switcherSequence = 0[\s\S]*?org-context-switcher-\$\{\+\+switcherSequence\}[\s\S]*?<\/script>\s*<script setup lang="ts">/)
+  assert.match(control, /const switcherId = nextSwitcherId\(\)/)
+  assert.match(control, /:for="switcherId"/)
+  assert.match(control, /:id="switcherId"/)
+  assert.match(control, /:aria-label="T\('OrgSwitcherLabel'\)"/)
 })

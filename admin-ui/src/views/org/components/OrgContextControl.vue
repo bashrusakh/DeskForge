@@ -52,6 +52,11 @@
   </div>
 </template>
 
+<script lang="ts">
+  let switcherSequence = 0
+  const nextSwitcherId = (): string => `org-context-switcher-${++switcherSequence}`
+</script>
+
 <script setup lang="ts">
   import { computed, watch } from 'vue'
   import { useRoute, useRouter } from 'vue-router'
@@ -64,8 +69,7 @@
 
   type EnabledOrganization = Organization & { id: number }
 
-  let switcherSequence = 0
-  const switcherId = `org-context-switcher-${++switcherSequence}`
+  const switcherId = nextSwitcherId()
 
   const orgStore = useOrgStore()
   const route = useRoute()

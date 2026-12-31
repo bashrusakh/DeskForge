@@ -10,9 +10,6 @@
       >
         {{ T(helpKey) }}
       </p>
-      <div v-if="isGlobalAdmin" class="org-context-state__switcher">
-        <org-context-control />
-      </div>
       <div class="org-context-state__actions">
         <el-button @click="emit('retry')">{{ T('Retry') }}</el-button>
         <el-button @click="emit('signout')">{{ T('Logout') }}</el-button>
@@ -27,7 +24,6 @@
   import LoadingState from '@/components/ui/LoadingState.vue'
   import { T } from '@/utils/i18n'
   import { useOrgStore } from '@/store/org'
-  import OrgContextControl from '@/views/org/components/OrgContextControl.vue'
 
   const emit = defineEmits<{
     (event: 'retry'): void
@@ -36,7 +32,6 @@
 
   const orgStore = useOrgStore()
   const state = computed(() => orgStore.contextState)
-  const isGlobalAdmin = computed(() => orgStore.isGlobalAdmin)
 
   const titleKey = computed(() => {
     switch (state.value) {
@@ -72,10 +67,6 @@
   margin: 0 0 16px;
   color: var(--color-muted);
   line-height: var(--line-height-body);
-}
-
-.org-context-state__switcher {
-  margin-bottom: 16px;
 }
 
 .org-context-state__actions {

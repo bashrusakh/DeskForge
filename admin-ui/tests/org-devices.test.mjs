@@ -351,8 +351,10 @@ test('device owner directory keeps username order and U4 views wire only org end
   assert.match(devices, /peerAssignPayload\(/)
   assert.match(devices, /orgDeviceActionState\(/)
   assert.match(devices, /orgDeviceListQuery\(/)
-  assert.match(devices, /orgDeviceOwnerOptions\(/)
-  assert.match(devices, /orgDeviceGroupOptions\(/)
+  assert.match(devices, /orgDeviceOwnerOptions\(users\.value, assignDialog\.userId\)/)
+  assert.match(devices, /orgDeviceGroupOptions\(deviceGroups\.value, assignDialog\.groupId\)/)
+  assert.doesNotMatch(devices, /orgDeviceOwnerOptions\(users\.value, assignDialog\.row\?\.user_id\)/)
+  assert.doesNotMatch(devices, /orgDeviceGroupOptions\(deviceGroups\.value, assignDialog\.row\?\.group_id\)/)
   assert.match(devices, /role="alert"/)
   assert.match(devices, /role="status"/)
 

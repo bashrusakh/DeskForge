@@ -20,6 +20,7 @@ from admin_ui_fixtures import (
     LOCALE_TAGS,
     ORG_DEFAULT_ID,
     ORG_DISABLED_ID,
+    ORG_SECONDARY_ID,
     ORG_TEST_TOKEN,
     OrgMockAPI,
 )
@@ -333,6 +334,17 @@ def verify_org_admin_actor(browser):
         expect(home.locator(".org-quick-link")).to_have_count(3)
         save_shot(page, "org-admin-home-1280x900-en-light")
 
+        # The primary Add member action targets the Add member route without org_id.
+        add_member = home.locator(".page-header").get_by_role(
+            "link", name=t("en", "OrgHomeAddMember"), exact=True)
+        expect(add_member).to_be_visible()
+        add_href = add_member.get_attribute("href") or ""
+        require("/org/users/add" in add_href and "org_id" not in add_href,
+                f"org_admin Home Add member target changed: {add_href}")
+        add_member.click()
+        wait_path(page, "/org/users/add")
+        expect(page.locator(".org-user-form")).to_be_visible()
+
         # Every org request belongs to the own org and omits org_id.
         spa(page, "/org/users?org_id=99")
         wait_path(page, "/org/users")
@@ -370,6 +382,24 @@ def verify_org_admin_actor(browser):
         expect(page.locator(".org-stat-value")).to_have_text(["5", "3", "2", "3", "3", "3"])
         state.assert_query_policy()
         require(not errors, f"org_admin pageerror: {errors}")
+
+    # When OrgUserAdd is not in the route projection, Add member falls back to OrgUsers.
+    state = OrgMockAPI("org_admin")
+    state.principal["route_names"] = [
+        name for name in state.principal["route_names"] if name != "OrgUserAdd"]
+    with org_page(browser, state) as (page, errors):
+        goto(page, "/org")
+        home = wait_org_home(page, "Acme Health")
+        fallback_link = home.locator(".page-header").get_by_role(
+            "link", name=t("en", "OrgHomeAddMember"), exact=True)
+        expect(fallback_link).to_be_visible()
+        fallback_href = fallback_link.get_attribute("href") or ""
+        require("/org/users" in fallback_href and "/org/users/add" not in fallback_href,
+                f"Add member fallback target changed: {fallback_href}")
+        fallback_link.click()
+        wait_path(page, "/org/users")
+        expect(table_rows(page.locator(".org-users"))).to_have_count(5)
+        require(not errors, f"org_admin add-member fallback pageerror: {errors}")
     print("PASS org_admin actor: OrgHome landing, org menu, badge, no switcher/global, no org_id, deep links, cache invalidation", flush=True)
 
 
@@ -427,6 +457,38 @@ def verify_operator_auditor_and_flag_off(browser):
     print("PASS operator/auditor/flag-off: unchanged dashboard landing, no org menu/switcher/routes/APIs", flush=True)
 
 
+def verify_flag_off_self_service_tag_close(browser):
+    state = OrgMockAPI("flag_off_self_service")
+    with org_page(browser, state) as (page, errors):
+        goto(page, "/my/info")
+        wait_path(page, "/my/info")
+        expect(page.locator(".profile-page")).to_be_visible()
+        wait_until(page, lambda: t("en", "AccountInfo") in tag_texts(page),
+                   f"flag-off self-service tag missing: {tag_texts(page)}")
+        page.locator(".tag").filter(has_text=t("en", "AccountInfo")).locator(".el-tag__close").click()
+        wait_path(page, "/my/info")
+        expect(page.locator(".profile-page")).to_be_visible()
+        require(page.locator(".not-found-page").count() == 0,
+                "closing the last flag-off self-service tag landed on 404")
+
+        spa(page, "/my/tags")
+        wait_path(page, "/my/tags")
+        wait_until(page, lambda: t("en", "MyTags") in tag_texts(page),
+                   f"personal tag missing: {tag_texts(page)}")
+        page.locator(".tag").filter(has_text=t("en", "MyTags")).locator(".el-tag__close").click()
+        wait_path(page, "/my/info")
+        expect(page.locator(".profile-page")).to_be_visible()
+        require(page.locator(".not-found-page").count() == 0,
+                "closing the active flag-off self-service tag landed on 404")
+        require(not state.requests_for("organization/list"),
+                "flag-off self-service called organization list")
+        require(not [req for req in state.requests if req["path"].startswith("org/")],
+                "flag-off self-service called organization endpoints")
+        state.assert_query_policy()
+        require(not errors, f"flag-off self-service tags pageerror: {errors}")
+    print("PASS flag-off self-service tag close: accessible MyInfo fallback instead of 404", flush=True)
+
+
 def verify_global_admin_switcher_and_gates(browser):
     state = OrgMockAPI("global_admin", organization_page_cap=2)
     with org_page(browser, state) as (page, errors):
@@ -467,6 +529,12 @@ def verify_global_admin_switcher_and_gates(browser):
         spa(page, "/org?org_id=2")
         wait_org_home(page, "Acme Health")
         expect(page.locator(".org-stat-value")).to_have_text(["5", "4", "1", "3", "3", "3"])
+        add_link = page.locator(".org-home .page-header").get_by_role(
+            "link", name=t("en", "OrgHomeAddMember"), exact=True)
+        expect(add_link).to_be_visible()
+        add_href = add_link.get_attribute("href") or ""
+        require("/org/users/add" in add_href and "org_id=2" in add_href,
+                f"global admin Home Add member lost org_id: {add_href}")
         page.locator(".org-home").evaluate("el => { el.__orgMarker = 'org2-initial' }")
         # Switching always lands on OrgHome for the selected org and clears caches/tags.
         choose_org(page, "Beta Operations")
@@ -530,7 +598,19 @@ def verify_global_admin_switcher_and_gates(browser):
         gate = page.locator(".org-context-state")
         expect(gate).to_have_attribute("data-state", "select")
         expect(gate).to_contain_text(t("en", "OrgContextSelectTitle"))
-        expect(page.locator(".org-context-state .org-switcher")).to_be_visible()
+        expect(page.locator(".app-header .org-switcher")).to_be_visible()
+        expect(page.locator(".org-context-state .org-switcher")).to_have_count(0)
+        expect(page.locator(".org-context-control")).to_have_count(1)
+        expect(page.locator(".org-switcher")).to_have_count(1)
+        switcher_ids = page.locator(".org-context-control [id]").evaluate_all(
+            "els => els.map(el => el.id)")
+        require(len(switcher_ids) == len(set(switcher_ids)) and len(switcher_ids) > 0,
+                f"org switcher DOM ids are not unique: {switcher_ids}")
+        switcher_label = page.locator(".app-header .org-switcher__label")
+        expect(switcher_label).to_have_count(1)
+        label_target = switcher_label.get_attribute("for")
+        require(label_target in switcher_ids,
+                f"org switcher label is not associated: {label_target} / {switcher_ids}")
         require(len([req for req in state.requests if req["path"].startswith("org/")]) == before_org,
                 "select gate called org data endpoints")
         spa(page, "/org/users?org_id=abc")
@@ -1266,18 +1346,50 @@ def verify_org_license_states(browser):
         save_shot(page, "org-license-over-quota-1280x900-en-light")
         require(not errors, f"license over-quota pageerror: {errors}")
 
-    # Expired license: read-only view plus persistent home/users banners.
+    # Expired license: read-only view plus persistent direct-load banners.
     state = OrgMockAPI("org_admin", license_state="expired")
     with org_page(browser, state) as (page, errors):
-        goto(page, "/org")
+        direct_count = 0
+
+        def direct(route):
+            nonlocal direct_count
+            direct_count += 1
+            page.goto(f"{BASE}/admin/?direct={direct_count}#{route}", wait_until="domcontentloaded")
+
+        # Direct load of /org/users hydrates the license cache and shows the banner.
+        goto(page, "/org/users")
+        users = page.locator(".org-users")
+        expect(users).to_be_visible()
+        expect(table_rows(users)).to_have_count(5)
+        expect(users.locator(".el-alert--error")).to_contain_text(
+            t("en", "OrgHomeLicenseExpiredAlert"))
+        license_req = state.requests_for("org/license", "GET")[-1]
+        require("org_id" not in license_req["query"], "org_admin license request sent org_id")
+
+        # Reloading the deep link keeps the banner.
+        page.reload(wait_until="domcontentloaded")
+        users = page.locator(".org-users")
+        expect(users).to_be_visible()
+        expect(table_rows(users)).to_have_count(5)
+        expect(users.locator(".el-alert--error")).to_contain_text(
+            t("en", "OrgHomeLicenseExpiredAlert"))
+
+        # Direct add/edit loads show the expired banner without visiting home/license first.
+        direct("/org/users/add")
+        expect(user_form(page)).to_be_visible()
+        expect(page.locator(".org-user-form-page .el-alert--error")).to_contain_text(
+            t("en", "OrgHomeLicenseExpiredAlert"))
+        direct("/org/users/edit/102")
+        form = user_form(page)
+        expect(form_item(form, t("en", "Group"))).to_contain_text("Clinical Ops")
+        expect(page.locator(".org-user-form-page .el-alert--error")).to_contain_text(
+            t("en", "OrgHomeLicenseExpiredAlert"))
+
+        direct("/org")
         home = wait_org_home(page, "Acme Health")
         expect(home.locator(".el-alert--error")).to_contain_text(t("en", "OrgHomeLicenseExpiredAlert"))
         expect(home).to_contain_text("4 / 5")
-        spa(page, "/org/users")
-        expect(page.locator(".org-users")).to_be_visible()
-        expect(page.locator(".org-users .el-alert--error")).to_contain_text(
-            t("en", "OrgHomeLicenseExpiredAlert"))
-        spa(page, "/org/license")
+        direct("/org/license")
         view = assert_read_only(page)
         expect(view).to_contain_text(t("en", "LicenseStateExpired"))
         expect(view).to_contain_text(t("en", "LicenseWarningExpired"))
@@ -1285,7 +1397,47 @@ def verify_org_license_states(browser):
         state.assert_query_policy()
         save_shot(page, "org-license-expired-1280x900-en-light")
         require(not errors, f"license expired pageerror: {errors}")
-    print("PASS OrgLicense: valid/grace/expired/over-quota, read-only controls, forbidden fields, home/users expired banners", flush=True)
+
+    # A failed license hydration never blocks the org context gate or member list.
+    state = OrgMockAPI("org_admin", license_state="expired")
+    state.fail["org/license"] = (500, "license failed")
+    with org_page(browser, state) as (page, errors):
+        goto(page, "/org/users")
+        users = page.locator(".org-users")
+        expect(users).to_be_visible()
+        expect(table_rows(users)).to_have_count(5)
+        expect(page.locator(".org-context-state")).to_have_count(0)
+        expect(users.locator(".el-alert--error")).to_have_count(0)
+        require(state.requests_for("org/license", "GET"), "license hydration was not attempted")
+        state.assert_query_policy()
+        require(not errors, f"license failure pageerror: {errors}")
+
+    # Switching organizations drops the previous org's expired license cache.
+    state = OrgMockAPI("global_admin", license_state="expired")
+    state.set_license("valid", ORG_SECONDARY_ID)
+    with org_page(browser, state) as (page, errors):
+        goto(page, "/org/users?org_id=2")
+        users = page.locator(".org-users")
+        expect(users).to_be_visible()
+        expect(table_rows(users)).to_have_count(5)
+        expect(users.locator(".el-alert--error")).to_contain_text(
+            t("en", "OrgHomeLicenseExpiredAlert"))
+        choose_org(page, "Beta Operations")
+        wait_path(page, "/org", {"org_id": "3"})
+        home3 = wait_org_home(page, "Beta Operations")
+        expect(home3.locator(".el-alert--error")).to_have_count(0)
+        expect(home3).to_contain_text(t("en", "LicenseStateValid"))
+        spa(page, "/org/users?org_id=3")
+        expect(table_rows(page.locator(".org-users"))).to_have_count(2)
+        expect(page.locator(".org-users .el-alert--error")).to_have_count(0)
+        choose_org(page, "Acme Health #2")
+        wait_path(page, "/org", {"org_id": "2"})
+        home2 = wait_org_home(page, "Acme Health")
+        expect(home2.locator(".el-alert--error")).to_contain_text(
+            t("en", "OrgHomeLicenseExpiredAlert"))
+        state.assert_query_policy()
+        require(not errors, f"license switch pageerror: {errors}")
+    print("PASS OrgLicense: valid/grace/expired/over-quota, direct-load/reload expired banners, read-only controls, forbidden fields, failed hydration, org-switch cache reset", flush=True)
 
 
 def verify_org_audit(browser):
@@ -1409,12 +1561,36 @@ def verify_org_audit(browser):
         expect(table_rows(pane)).to_have_count(2)
         expect(table_rows(pane).first).to_contain_text("#102")
         filter_bar = pane.locator(".filter-bar")
-        fill_field(filter_bar, t("en", "OrgAuditUserIdFallback"), "102")
+        fallback_input = fill_field(filter_bar, t("en", "OrgAuditUserIdFallback"), "abc")
+        error = pane.locator(".org-audit__field-error")
+        expect(error).to_have_text(t("en", "OrgAuditUserIdInvalid"))
+        expect(error).to_have_attribute("role", "alert")
+        expect(error).to_have_attribute("id", "org-audit-user-id-fallback-error")
+        require(fallback_input.get_attribute("aria-invalid") == "true",
+                "invalid fallback input was not marked aria-invalid")
+        require(fallback_input.get_attribute("aria-describedby") == "org-audit-user-id-fallback-error",
+                "invalid fallback input was not described by the error")
+        before_logins = len(state.requests_for("org/login_log/list", "GET"))
+        filter_bar.get_by_role("button", name=t("en", "Filter"), exact=True).click()
+        page.wait_for_timeout(200)
+        require(len(state.requests_for("org/login_log/list", "GET")) == before_logins,
+                "invalid fallback posted a login log request")
+        expect(table_rows(pane)).to_have_count(2)
+
+        fallback_input = fill_field(filter_bar, t("en", "OrgAuditUserIdFallback"), "102")
+        expect(pane.locator(".org-audit__field-error")).to_have_count(0)
         filter_bar.get_by_role("button", name=t("en", "Filter"), exact=True).click()
         expect(table_rows(pane)).to_have_count(1)
         expect(table_rows(pane).first).to_contain_text("#102")
         require(state.requests_for("org/login_log/list", "GET")[-1]["query"].get("user_id") == "102",
                 "login ID fallback did not filter the list")
+
+        # Clearing the fallback returns to the normal unfiltered list.
+        fill_field(filter_bar, t("en", "OrgAuditUserIdFallback"), "")
+        filter_bar.get_by_role("button", name=t("en", "Filter"), exact=True).click()
+        expect(table_rows(pane)).to_have_count(2)
+        require("user_id" not in state.requests_for("org/login_log/list", "GET")[-1]["query"],
+                "cleared fallback left a user filter in the query")
         state.assert_query_policy()
         require(not errors, f"OrgAudit directory fallback pageerror: {errors}")
     print("PASS OrgAudit: read-only tabs, deep link/query with org_id, file/connection formatting, server labels/operator/context, directory fallback", flush=True)
@@ -1427,8 +1603,11 @@ def verify_org_devices_flows(browser):
         devices = page.locator(".org-devices")
         expect(devices).to_be_visible()
         expect(devices.locator(".page-header h1")).to_have_text(t("en", "OrgDevices"))
-        expect(table_rows(devices)).to_have_count(5)
+        expect(table_rows(devices)).to_have_count(3)
         expect(devices.locator(".org-devices__snapshot")).to_contain_text("Presence snapshot:")
+        default_query = state.requests_for("org/peer/list", "GET")[-1]["query"]
+        require("match_state" not in default_query,
+                f"default device catalog sent explicit match_state: {default_query}")
         user_dir = state.requests_for("org/users", "GET")[-1]["query"]
         require(user_dir.get("sort_by") == "username" and user_dir.get("page_size") == "1000",
                 f"device owner directory query changed: {user_dir}")
@@ -1449,12 +1628,10 @@ def verify_org_devices_flows(browser):
         expect(row2).to_contain_text(t("en", "DeviceOffline"))
         expect(row2).to_contain_text(t("en", "PeerStatusDisabled"))
         expect(row2).to_contain_text(t("en", "PeerAssignmentUnverified"))
-        row3 = row_with(devices, "quarantined-03")
-        expect(row3).to_contain_text(t("en", "PeerMatchStateQuarantined"))
-        expect(row3).to_contain_text("duplicate_guid")
-        expect(row3).to_contain_text(t("en", "DashboardUnknown"))
-        require(row3.locator(".row-actions__trigger").count() == 0,
-                "quarantined device should not expose mutation actions")
+        require(table_rows(devices).filter(has_text="quarantined-03").count() == 0,
+                "default device catalog exposed a quarantined row")
+        require(table_rows(devices).filter(has_text="gone-04").count() == 0,
+                "default device catalog exposed a registration-gone row")
         row5 = row_with(devices, "unknown-owner-05")
         expect(row5).to_contain_text("#999")
         expect(row5).to_contain_text("#99")
@@ -1469,7 +1646,7 @@ def verify_org_devices_flows(browser):
         require(state.requests_for("org/peer/list", "GET")[-1]["query"].get("hostname") == "clinic",
                 "hostname filter was not sent")
         filter_bar.get_by_role("button", name=t("en", "Reset"), exact=True).click()
-        expect(table_rows(devices)).to_have_count(5)
+        expect(table_rows(devices)).to_have_count(3)
         filter_snapshot = state.requests_for("org/peer/list", "GET")[-1]["query"]
         require("hostname" not in filter_snapshot, "reset kept hostname filter")
         choose_select(page, filter_bar, t("en", "Status"), t("en", "DeviceOffline"))
@@ -1479,7 +1656,35 @@ def verify_org_devices_flows(browser):
         require(state.requests_for("org/peer/list", "GET")[-1]["query"].get("presence") == "offline",
                 "presence filter was not sent")
         filter_bar.get_by_role("button", name=t("en", "Reset"), exact=True).click()
-        expect(table_rows(devices)).to_have_count(5)
+        expect(table_rows(devices)).to_have_count(3)
+
+        # Catalog exclusion matches production: non-catalog rows need an explicit match_state filter.
+        choose_select(page, filter_bar, t("en", "DeviceRegistrationState"),
+                      t("en", "PeerMatchStateQuarantined"))
+        filter_bar.get_by_role("button", name=t("en", "Filter"), exact=True).click()
+        quarantined = row_with(devices, "quarantined-03")
+        expect(table_rows(devices)).to_have_count(1)
+        expect(quarantined).to_contain_text(t("en", "PeerMatchStateQuarantined"))
+        expect(quarantined).to_contain_text("duplicate_guid")
+        expect(quarantined).to_contain_text(t("en", "DashboardUnknown"))
+        require(quarantined.locator(".row-actions__trigger").count() == 0,
+                "quarantined device should not expose mutation actions")
+        require(state.requests_for("org/peer/list", "GET")[-1]["query"].get("match_state") == "2",
+                "quarantined filter did not request match_state=2")
+        choose_select(page, filter_bar, t("en", "DeviceRegistrationState"),
+                      t("en", "PeerMatchStateRegistrationGone"))
+        filter_bar.get_by_role("button", name=t("en", "Filter"), exact=True).click()
+        gone = row_with(devices, "gone-04")
+        expect(table_rows(devices)).to_have_count(1)
+        expect(gone).to_contain_text(t("en", "PeerMatchStateRegistrationGone"))
+        require(gone.locator(".row-actions__trigger").count() == 0,
+                "registration-gone device should not expose mutation actions")
+        require(state.requests_for("org/peer/list", "GET")[-1]["query"].get("match_state") == "3",
+                "registration-gone filter did not request match_state=3")
+        filter_bar.get_by_role("button", name=t("en", "Reset"), exact=True).click()
+        expect(table_rows(devices)).to_have_count(3)
+        require("match_state" not in state.requests_for("org/peer/list", "GET")[-1]["query"],
+                "reset kept match_state filter")
 
         # Detail drawer loading state (held request), fields, read-only content.
         detail_pattern = re.compile(r"/api/admin/org/peer/detail/1(?:\?.*)?$")
@@ -1613,7 +1818,8 @@ def verify_org_devices_flows(browser):
         expect(row_with(page.locator(".org-devices"), "clinic-laptop-01")).to_contain_text(
             t("en", "PeerStatusEnabled"))
 
-        # Delete success keeps the row as history; unknown outcome leaves it unchanged.
+        # Delete success removes the matched row from the default catalog;
+        # its history row remains reachable through the registration-gone filter.
         click_row_action(page, row_with(page.locator(".org-devices"), "field-tablet-02"), t("en", "Delete"))
         dialog = dialog_locator(page, t("en", "OrgDeviceDeleteTitle"))
         expect(dialog).to_contain_text(t("en", "PeerDeleteConfirm", {"id": "123456781"}))
@@ -1622,10 +1828,22 @@ def verify_org_devices_flows(browser):
         toast(page, "success", t("en", "PeerDeleteDone"))
         require(state.requests_for("org/peer/delete", "POST")[-1]["body"] == {"row_id": 2},
                 "device delete payload changed")
+        expect(table_rows(page.locator(".org-devices"))).to_have_count(2)
+        require(table_rows(page.locator(".org-devices")).filter(has_text="field-tablet-02").count() == 0,
+                "deleted device remained in the default catalog")
+        filter_bar = page.locator(".org-devices .filter-bar")
+        choose_select(page, filter_bar, t("en", "DeviceRegistrationState"),
+                      t("en", "PeerMatchStateRegistrationGone"))
+        filter_bar.get_by_role("button", name=t("en", "Filter"), exact=True).click()
+        expect(table_rows(page.locator(".org-devices"))).to_have_count(2)
         deleted_row = row_with(page.locator(".org-devices"), "field-tablet-02")
         expect(deleted_row).to_contain_text(t("en", "PeerMatchStateRegistrationGone"))
         expect(deleted_row.locator(".row-actions__trigger")).to_have_count(0)
-        expect(table_rows(page.locator(".org-devices"))).to_have_count(5)
+        expect(row_with(page.locator(".org-devices"), "gone-04")).to_be_visible()
+        require(state.requests_for("org/peer/list", "GET")[-1]["query"].get("match_state") == "3",
+                "deleted row history filter did not request match_state=3")
+        filter_bar.get_by_role("button", name=t("en", "Reset"), exact=True).click()
+        expect(table_rows(page.locator(".org-devices"))).to_have_count(2)
 
         state.peer_delete_result = "unknown"
         state.peer_delete_reason = "hbbs_unavailable"
@@ -1658,7 +1876,7 @@ def verify_org_devices_directory_fallback(browser):
     with org_page(browser, state) as (page, errors):
         goto(page, "/org/devices")
         devices = page.locator(".org-devices")
-        expect(table_rows(devices)).to_have_count(5)
+        expect(table_rows(devices)).to_have_count(3)
         expect(devices.locator(".el-alert--warning").filter(
             has_text=t("en", "OrgErrorFeatureNotIncluded"))).to_be_visible()
         expect(devices).to_contain_text(t("en", "OrgDevicesGroupDirectoryFallback"))
@@ -1799,7 +2017,50 @@ def verify_org_devices_directory_fallback(browser):
         expect(page.locator(".el-dialog.app-dialog:visible")).to_have_count(0)
         state.assert_query_policy()
         require(not errors, f"device owner directory fallback pageerror: {errors}")
-    print("PASS OrgDevices directory fallback: 402/500 group-directory owner-only assign/clear, explicit #id fallback, user-directory group-only/clear/fallback", flush=True)
+
+    # Directory retry keeps an entered #id fallback selectable when absent from the directory.
+    state = OrgMockAPI("org_admin")
+    state.fail["org/users"] = (500, "directory failed")
+    state.fail["org/device_group/list"] = (500, "directory failed")
+    with org_page(browser, state) as (page, errors):
+        goto(page, "/org/devices")
+        devices = page.locator(".org-devices")
+        expect(table_rows(devices)).to_have_count(3)
+        click_row_action(page, row_with(devices, "clinic-laptop-01"), t("en", "Assign"))
+        dialog = dialog_locator(page, t("en", "PeerAssignTitle"))
+        fill_field(dialog, t("en", "OrgDeviceOwnerIdFallback"), "888")
+        fill_field(dialog, t("en", "OrgDeviceGroupIdFallback"), "77")
+        state.clear_fail("org/users")
+        state.clear_fail("org/device_group/list")
+        owner_item = form_item(dialog, t("en", "PeerAssignUser"))
+        owner_item.get_by_role("button", name=t("en", "Refresh"), exact=True).click()
+        expect(owner_item).to_contain_text("#888")
+        group_item = form_item(dialog, t("en", "PeerAssignGroup"))
+        group_item.get_by_role("button", name=t("en", "Refresh"), exact=True).click()
+        expect(group_item).to_contain_text("#77")
+        expect(dialog.locator(".el-form-item__label").filter(
+            has_text=t("en", "OrgDeviceOwnerIdFallback"))).to_have_count(0)
+        expect(dialog.locator(".el-form-item__label").filter(
+            has_text=t("en", "OrgDeviceGroupIdFallback"))).to_have_count(0)
+        owner_item.locator(".el-select__wrapper").click()
+        expect(page.locator(".el-select-dropdown:visible")).to_be_visible()
+        owner_options = page.locator(".el-select-dropdown__item:visible").evaluate_all(
+            "els => els.map(el => (el.innerText || '').replace(/\\s+/g, ' ').trim())")
+        require("#888" in owner_options, f"retried owner fallback option missing: {owner_options}")
+        page.keyboard.press("Escape")
+        expect(page.locator(".el-select-dropdown:visible")).to_have_count(0)
+        group_item.locator(".el-select__wrapper").click()
+        expect(page.locator(".el-select-dropdown:visible")).to_be_visible()
+        group_options = page.locator(".el-select-dropdown__item:visible").evaluate_all(
+            "els => els.map(el => (el.innerText || '').replace(/\\s+/g, ' ').trim())")
+        require("#77" in group_options, f"retried group fallback option missing: {group_options}")
+        page.keyboard.press("Escape")
+        expect(page.locator(".el-select-dropdown:visible")).to_have_count(0)
+        dialog.locator(".app-dialog__footer .el-button").first.click()
+        expect(page.locator(".el-dialog.app-dialog:visible")).to_have_count(0)
+        state.assert_query_policy()
+        require(not errors, f"device directory retry fallback pageerror: {errors}")
+    print("PASS OrgDevices directory fallback: 402/500 group-directory owner-only assign/clear, explicit #id fallback, user-directory group-only/clear/fallback, retry keeps #id option", flush=True)
 
 
 def verify_org_device_groups(browser):
@@ -1977,7 +2238,7 @@ def verify_responsive_keyboard_localization(browser):
                 ("/org/users/add", lambda: expect(page.locator(".org-user-form")).to_be_visible()),
                 ("/org/license", lambda: expect(page.locator(".org-license .org-quota-table")).to_be_visible()),
                 ("/org/audit", lambda: expect(table_rows(page.locator(".org-audit"))).to_have_count(2)),
-                ("/org/devices", lambda: expect(table_rows(page.locator(".org-devices"))).to_have_count(5)),
+                ("/org/devices", lambda: expect(table_rows(page.locator(".org-devices"))).to_have_count(3)),
                 ("/org/device-groups", lambda: expect(table_rows(page.locator(".org-device-groups"))).to_have_count(3)),
             ]
             for index, (route, ready) in enumerate(checks):
@@ -2056,7 +2317,7 @@ def verify_responsive_keyboard_localization(browser):
         # Drawer read-only focus containment and trigger restoration.
         spa(page, "/org/devices")
         devices = page.locator(".org-devices")
-        expect(table_rows(devices)).to_have_count(5)
+        expect(table_rows(devices)).to_have_count(3)
         details = row_with(devices, "clinic-laptop-01").locator(".row-actions > .el-button").first
         expect(details).to_have_text(t("en", "OrgDeviceDetails"))
         details.focus()
@@ -2139,7 +2400,7 @@ def verify_responsive_keyboard_localization(browser):
             if lang == "zh-CN":
                 spa(page, "/org/devices")
                 devices = page.locator(".org-devices")
-                expect(table_rows(devices)).to_have_count(5)
+                expect(table_rows(devices)).to_have_count(3)
                 row_with(devices, "clinic-laptop-01").locator(".row-actions > .el-button").first.click()
                 drawer = page.locator(".el-drawer:visible")
                 expect(drawer.locator(".el-drawer__title")).to_have_text(t(lang, "OrgDeviceDetailTitle"))
@@ -2156,6 +2417,7 @@ def main():
         verify_org_admin_actor(browser)
         verify_org_member_actor(browser)
         verify_operator_auditor_and_flag_off(browser)
+        verify_flag_off_self_service_tag_close(browser)
         verify_global_admin_switcher_and_gates(browser)
         verify_auth_landing(browser)
         verify_tags_and_logout(browser)
