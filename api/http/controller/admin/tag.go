@@ -57,6 +57,10 @@ func (ct *Tag) Detail(c *gin.Context) {
 // @Router /admin/tag/create [post]
 // @Security token
 func (ct *Tag) Create(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	f := &admin.TagForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -72,8 +76,19 @@ func (ct *Tag) Create(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
-	err := service.AllService.TagService.Create(t)
+	if service.OrganizationsFeatureEnabled() {
+		t.Id = 0
+	}
+	var err error
+	if service.OrganizationsFeatureEnabled() {
+		err = service.AllService.TagService.CreateInScope(scope, t)
+	} else {
+		err = service.AllService.TagService.Create(t)
+	}
 	if err != nil {
+		if failAdminValidation(c, err) {
+			return
+		}
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}
@@ -139,6 +154,10 @@ func (ct *Tag) List(c *gin.Context) {
 // @Router /admin/tag/update [post]
 // @Security token
 func (ct *Tag) Update(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	f := &admin.TagForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -159,8 +178,16 @@ func (ct *Tag) Update(c *gin.Context) {
 		return
 	}
 	t := f.ToTag()
-	err := service.AllService.TagService.Update(t)
+	var err error
+	if service.OrganizationsFeatureEnabled() {
+		err = service.AllService.TagService.UpdateInScope(scope, t)
+	} else {
+		err = service.AllService.TagService.Update(t)
+	}
 	if err != nil {
+		if failAdminValidation(c, err) {
+			return
+		}
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}
@@ -179,6 +206,10 @@ func (ct *Tag) Update(c *gin.Context) {
 // @Router /admin/tag/delete [post]
 // @Security token
 func (ct *Tag) Delete(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	f := &admin.TagForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -195,9 +226,17 @@ func (ct *Tag) Delete(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
-	err := service.AllService.TagService.Delete(ex)
+	var err error
+	if service.OrganizationsFeatureEnabled() {
+		err = service.AllService.TagService.DeleteInScope(scope, ex)
+	} else {
+		err = service.AllService.TagService.Delete(ex)
+	}
 	if err == nil {
 		response.Success(c, nil)
+		return
+	}
+	if service.OrganizationsFeatureEnabled() && failAdminValidation(c, err) {
 		return
 	}
 	response.Fail(c, 101, err.Error())

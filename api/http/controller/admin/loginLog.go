@@ -44,6 +44,10 @@ func (ct *LoginLog) Detail(c *gin.Context) {
 // @Router /admin/login_log/list [get]
 // @Security token
 func (ct *LoginLog) List(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	query := &admin.LoginLogQuery{}
 	if err := c.ShouldBindQuery(query); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -59,7 +63,7 @@ func (ct *LoginLog) List(c *gin.Context) {
 		response.Fail(c, 101, err.Error())
 		return
 	}
-	res, err := service.AllService.LoginLogService.ListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
+	res, err := service.AllService.LoginLogService.ListChecked(scope, query.Page, query.PageSize, func(tx *gorm.DB) {
 		admin.ApplyHistoryRange(tx, from, to)
 		if query.UserId > 0 {
 			tx.Where("user_id = ?", query.UserId)
@@ -86,6 +90,10 @@ func (ct *LoginLog) List(c *gin.Context) {
 // @Router /admin/login_log/delete [post]
 // @Security token
 func (ct *LoginLog) Delete(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	f := &model.LoginLog{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -97,17 +105,14 @@ func (ct *LoginLog) Delete(c *gin.Context) {
 		response.Fail(c, 101, errList[0])
 		return
 	}
-	l := service.AllService.LoginLogService.InfoById(f.Id)
-	if l.Id == 0 {
-		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+	if err := service.AllService.LoginLogService.Delete(scope, id); err != nil {
+		if failAdminValidation(c, err) {
+			return
+		}
+		response.Fail(c, 101, err.Error())
 		return
 	}
-	err := service.AllService.LoginLogService.Delete(l)
-	if err == nil {
-		response.Success(c, nil)
-		return
-	}
-	response.Fail(c, 101, err.Error())
+	response.Success(c, nil)
 }
 
 // BatchDelete
@@ -122,6 +127,10 @@ func (ct *LoginLog) Delete(c *gin.Context) {
 // @Router /admin/login_log/batchDelete [post]
 // @Security token
 func (ct *LoginLog) BatchDelete(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	f := &admin.LoginLogIds{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -136,11 +145,12 @@ func (ct *LoginLog) BatchDelete(c *gin.Context) {
 		return
 	}
 
-	err := service.AllService.LoginLogService.BatchDelete(f.Ids)
-	if err == nil {
-		response.Success(c, nil)
+	if err := service.AllService.LoginLogService.BatchDelete(scope, f.Ids); err != nil {
+		if failAdminValidation(c, err) {
+			return
+		}
+		response.Fail(c, 101, err.Error())
 		return
 	}
-	response.Fail(c, 101, err.Error())
-	return
+	response.Success(c, nil)
 }

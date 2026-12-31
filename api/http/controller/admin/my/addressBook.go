@@ -2,6 +2,7 @@ package my
 
 import (
 	"encoding/json"
+	"errors"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"rustdesk-server/api/global"
@@ -33,6 +34,10 @@ type AddressBook struct{}
 // @Router /admin/my/address_book/list [get]
 // @Security token
 func (ct *AddressBook) List(c *gin.Context) {
+	scope, ok := requestScope(c)
+	if !ok {
+		return
+	}
 	query := &admin.AddressBookQuery{}
 	if err := c.ShouldBindQuery(query); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -45,7 +50,7 @@ func (ct *AddressBook) List(c *gin.Context) {
 		response.Fail(c, 101, err.Error())
 		return
 	}
-	res, err := service.AllService.AddressBookService.ListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
+	res, err := service.AllService.AddressBookService.ListInScope(scope, query.Page, query.PageSize, func(tx *gorm.DB) {
 
 		tx.Preload("Collection", func(txc *gorm.DB) *gorm.DB {
 			return txc.Select("id,name")
@@ -69,7 +74,7 @@ func (ct *AddressBook) List(c *gin.Context) {
 		response.FailStatus(c, 500, 500, "failed to load directory")
 		return
 	}
-	if err := service.AllService.AddressBookService.MarkDeletedPeerDevices(res.AddressBooks); err != nil {
+	if err := service.AllService.AddressBookService.MarkDeletedPeerDevicesInScope(scope, res.AddressBooks); err != nil {
 		response.FailStatus(c, 500, 500, "failed to load directory")
 		return
 	}
@@ -93,6 +98,10 @@ func (ct *AddressBook) List(c *gin.Context) {
 // @Router /admin/my/address_book/create [post]
 // @Security token
 func (ct *AddressBook) Create(c *gin.Context) {
+	scope, ok := requestScope(c)
+	if !ok {
+		return
+	}
 	f := &admin.AddressBookForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -117,9 +126,13 @@ func (ct *AddressBook) Create(c *gin.Context) {
 		return
 	}
 
-	err := service.AllService.AddressBookService.Create(t)
+	err := service.AllService.AddressBookService.CreateInScope(scope, t)
 	if err != nil {
 		if response.FailEntitlement(c, err) {
+			return
+		}
+		if errors.Is(err, service.ErrPeerOrganizationMismatch) {
+			response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 			return
 		}
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
@@ -140,6 +153,10 @@ func (ct *AddressBook) Create(c *gin.Context) {
 // @Router /admin/my/address_book/update [post]
 // @Security token
 func (ct *AddressBook) Update(c *gin.Context) {
+	scope, ok := requestScope(c)
+	if !ok {
+		return
+	}
 	f := &admin.AddressBookForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -155,27 +172,44 @@ func (ct *AddressBook) Update(c *gin.Context) {
 		return
 	}
 	u := service.AllService.UserService.CurUser(c)
-	if f.UserId != u.Id {
+	flagOn := service.OrganizationsFeatureEnabled()
+	if flagOn {
+		f.UserId = u.Id
+	} else if f.UserId != u.Id {
 		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
 		return
 	}
 
-	ex := service.AllService.AddressBookService.InfoByRowId(f.RowId)
+	var ex *model.AddressBook
+	if flagOn {
+		ex = service.AllService.AddressBookService.InfoByRowIdInScope(scope, f.RowId)
+	} else {
+		ex = service.AllService.AddressBookService.InfoByRowId(f.RowId)
+	}
 	if ex.RowId == 0 {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
 	if ex.UserId != u.Id {
-		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+		if flagOn {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		} else {
+			response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+		}
 		return
 	}
 	t := f.ToAddressBook()
+	t.UserId = u.Id
 	if t.CollectionId > 0 && !service.AllService.AddressBookService.CheckCollectionOwner(t.UserId, t.CollectionId) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
-	err := service.AllService.AddressBookService.UpdateOwned(t, u.Id)
+	err := service.AllService.AddressBookService.UpdateOwnedInScope(scope, t, u.Id)
 	if err != nil {
+		if errors.Is(err, service.ErrPeerOrganizationMismatch) {
+			response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+			return
+		}
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}
@@ -194,6 +228,10 @@ func (ct *AddressBook) Update(c *gin.Context) {
 // @Router /admin/my/address_book/delete [post]
 // @Security token
 func (ct *AddressBook) Delete(c *gin.Context) {
+	scope, ok := requestScope(c)
+	if !ok {
+		return
+	}
 	f := &admin.AddressBookForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -205,17 +243,32 @@ func (ct *AddressBook) Delete(c *gin.Context) {
 		response.Fail(c, 101, errList[0])
 		return
 	}
-	ex := service.AllService.AddressBookService.InfoByRowId(f.RowId)
+	flagOn := service.OrganizationsFeatureEnabled()
+	var ex *model.AddressBook
+	if flagOn {
+		ex = service.AllService.AddressBookService.InfoByRowIdInScope(scope, f.RowId)
+	} else {
+		ex = service.AllService.AddressBookService.InfoByRowId(f.RowId)
+	}
 	if ex.RowId == 0 {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
 	u := service.AllService.UserService.CurUser(c)
 	if ex.UserId != u.Id {
-		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+		if flagOn {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		} else {
+			response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+		}
 		return
 	}
-	err := service.AllService.AddressBookService.Delete(ex)
+	var err error
+	if flagOn {
+		err = service.AllService.AddressBookService.DeleteInScope(scope, ex)
+	} else {
+		err = service.AllService.AddressBookService.Delete(ex)
+	}
 	if err == nil {
 		response.Success(c, nil)
 		return
@@ -236,12 +289,17 @@ func (ct *AddressBook) Delete(c *gin.Context) {
 // @Router /admin/my/address_book/batchCreateFromPeers [post]
 // @Security token
 func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
+	scope, ok := requestScope(c)
+	if !ok {
+		return
+	}
 	f := &admin.BatchCreateFromPeersForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
 	u := service.AllService.UserService.CurUser(c)
+	flagOn := service.OrganizationsFeatureEnabled()
 
 	if f.CollectionId != 0 {
 		collection := service.AllService.AddressBookService.CollectionInfoById(f.CollectionId)
@@ -250,7 +308,11 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 			return
 		}
 		if collection.UserId != u.Id {
-			response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+			if flagOn {
+				response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			} else {
+				response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+			}
 			return
 		}
 	}
@@ -268,6 +330,9 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 		tx.Where("assignment_state = ?", model.PeerAssignmentStateVerified)
 		tx.Where("row_id in ?", f.PeerIds)
 		tx.Where("user_id = ?", u.Id)
+		if flagOn && !scope.Global {
+			tx.Where("organization_id = ?", scope.OrgId)
+		}
 	})
 	if err != nil {
 		response.FailStatus(c, 500, 500, "failed to load directory")
@@ -284,24 +349,25 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 		ab := service.AllService.AddressBookService.FromPeer(peer)
 		ab.Tags = tags
 		ab.CollectionId = f.CollectionId
+		ab.UserId = u.Id
 		ex := service.AllService.AddressBookService.InfoByUserIdAndIdAndCid(u.Id, ab.Id, ab.CollectionId)
 		if ex.RowId != 0 {
 			continue
 		}
 		candidates = append(candidates, ab)
 	}
-	if err := service.AllService.LicenseService.CheckQuotaAdditional(model.LicenseQuotaAddressBookEntries, uint64(len(candidates))); err != nil {
-		response.FailEntitlementOrInternal(c, err)
-		return
-	}
-	for _, ab := range candidates {
-		if err := service.AllService.AddressBookService.Create(ab); err != nil {
-			if response.FailEntitlement(c, err) {
+	if flagOn {
+		if _, _, err := service.AllService.AddressBookService.CreateBatchInScope(scope, candidates); err != nil {
+			if errors.Is(err, service.ErrPeerOrganizationMismatch) {
+				response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 				return
 			}
-			response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed"))
+			response.FailEntitlementOrInternal(c, err)
 			return
 		}
+	} else if _, _, err := service.AllService.AddressBookService.CreateBatch(candidates); err != nil {
+		response.FailEntitlementOrInternal(c, err)
+		return
 	}
 	response.Success(c, nil)
 }
@@ -318,26 +384,49 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 // @Router /admin/my/address_book/batchUpdateTags [post]
 // @Security token
 func (ct *AddressBook) BatchUpdateTags(c *gin.Context) {
+	scope, ok := requestScope(c)
+	if !ok {
+		return
+	}
 	f := &admin.BatchUpdateTagsForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
 		return
 	}
 	u := service.AllService.UserService.CurUser(c)
+	flagOn := service.OrganizationsFeatureEnabled()
 
 	if err := admin.CheckBatchIDs(len(f.RowIds)); err != nil {
 		response.Fail(c, 101, err.Error())
 		return
 	}
-	abs, err := service.AllService.AddressBookService.ListChecked(1, admin.MaxBatchIDs, func(tx *gorm.DB) {
-		tx.Where("row_id in ?", f.RowIds)
-		tx.Where("user_id = ?", u.Id)
-	})
+	var abs *model.AddressBookList
+	var err error
+	if flagOn {
+		abs, err = service.AllService.AddressBookService.ListInScope(scope, 1, admin.MaxBatchIDs, func(tx *gorm.DB) {
+			tx.Where("row_id in ?", f.RowIds)
+			tx.Where("user_id = ?", u.Id)
+		})
+	} else {
+		abs, err = service.AllService.AddressBookService.ListChecked(1, admin.MaxBatchIDs, func(tx *gorm.DB) {
+			tx.Where("row_id in ?", f.RowIds)
+			tx.Where("user_id = ?", u.Id)
+		})
+	}
 	if err != nil {
 		response.FailStatus(c, 500, 500, "failed to load directory")
 		return
 	}
-	if abs.Total == 0 {
+	if flagOn {
+		unique := make(map[uint]struct{}, len(f.RowIds))
+		for _, id := range f.RowIds {
+			unique[id] = struct{}{}
+		}
+		if abs.Total != int64(len(unique)) {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+	} else if abs.Total == 0 {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}

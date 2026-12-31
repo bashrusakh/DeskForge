@@ -128,6 +128,9 @@ func TestOrgUserProvisioningHelperAndProvisioningPaths(t *testing.T) {
 			t.Fatalf("LDAP created user = %+v", created)
 		}
 		existing := env.createUser("ldap-existing", model.RoleSelfService, defaultOrg.Id, model.OrgRoleAdmin, model.COMMON_STATUS_ENABLE)
+		if err := env.db.Model(existing).Update("username_key", *CanonicalIdentityKey(existing.Username)).Error; err != nil {
+			t.Fatal(err)
+		}
 		env.addToken(existing, "existing-ldap-token")
 		if err := env.db.Model(&model.Organization{}).Where("id = ?", defaultOrg.Id).
 			Update("seat_limit", countOrgSeatsMust(t, env.db, defaultOrg.Id)).Error; err != nil {
@@ -185,6 +188,9 @@ func TestOrgUserProvisioningHelperAndProvisioningPaths(t *testing.T) {
 		env.createUser("seat-one", model.RoleSelfService, defaultOrg.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
 		env.createUser("seat-two", model.RoleSelfService, defaultOrg.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
 		blocked := env.createUser("ldap-blocked", model.RoleSelfService, defaultOrg.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+		if err := env.db.Model(blocked).Update("username_key", *CanonicalIdentityKey(blocked.Username)).Error; err != nil {
+			t.Fatal(err)
+		}
 		env.addToken(blocked, "blocked-token")
 		if _, err := UpdateOrgUserStatusAudited(env.db, actor.Id, env.scope(defaultOrg.Id), OrgUserStatusInput{
 			Id: blocked.Id, Status: model.COMMON_STATUS_DISABLED,
@@ -230,7 +236,10 @@ func TestOrgUserProvisioningHelperAndProvisioningPaths(t *testing.T) {
 		}
 
 		// Directory disable must not locally disable an enabled account either.
-		enabled := env.createUser("ldap-enabled-profile", model.RoleSelfService, 0, "", model.COMMON_STATUS_ENABLE)
+		enabled := env.createUser("ldap-enabled-profile", model.RoleSelfService, defaultOrg.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+		if err := env.db.Model(enabled).Update("username_key", *CanonicalIdentityKey(enabled.Username)).Error; err != nil {
+			t.Fatal(err)
+		}
 		env.addToken(enabled, "enabled-token")
 		updated, err = (&LdapService{}).mapToLocalUser(&env.cfg.Ldap, &LdapUser{
 			Username: enabled.Username, Email: "ldap-enabled@example.com", Enabled: false,
@@ -346,37 +355,89 @@ func TestOrgUserProvisioningHelperAndProvisioningPaths(t *testing.T) {
 		}
 	})
 
-	t.Run("OAuth flag on existing email links existing account unchanged", func(t *testing.T) {
+	t.Run("OAuth flag on verified email links only default org eligible account", func(t *testing.T) {
 		env, defaultOrg := newOrgUsersProvisioningEnv(t, true)
 		secondOrg := &model.Organization{}
 		if err := env.db.Where("name = ?", "Second Org").First(secondOrg).Error; err != nil {
 			t.Fatal(err)
 		}
-		existing := env.createUser("existing-email-user", model.RoleSelfService, secondOrg.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
-		if err := env.db.Model(existing).Update("email", "existing@example.com").Error; err != nil {
+		otherOrgUser := env.createUser("existing-email-user", model.RoleSelfService, secondOrg.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+		otherKey := CanonicalIdentityKey("existing@example.com")
+		if err := env.db.Model(otherOrgUser).Updates(map[string]any{
+			"email": "existing@example.com", "email_link_eligible": true, "email_key": *otherKey,
+		}).Error; err != nil {
 			t.Fatal(err)
 		}
 		if err := env.db.Create(&model.Oauth{Op: "github", OauthType: "github"}).Error; err != nil {
+			t.Fatal(err)
+		}
+		before := countAllOrgUsers(t, env.db)
+		err, user := AllService.UserService.RegisterByOauth(&model.OauthUser{
+			OpenId: "open-other-org-email", Username: "oauth-existing", Email: "Existing@Example.com",
+			VerifiedEmail: true,
+		}, "github")
+		if err != nil || user == nil || user.Id == otherOrgUser.Id || user.OrganizationId != defaultOrg.Id {
+			t.Fatalf("OAuth other-org email link err=%v user=%+v", err, user)
+		}
+		if countAllOrgUsers(t, env.db) != before+1 || env.userCount("oauth-existing") != 1 {
+			t.Fatal("OAuth other-org email did not create a new default-org user")
+		}
+		if orgUsersCountRows(t, env.db, &model.UserThird{}, "open_id = ? AND user_id = ?", "open-other-org-email", otherOrgUser.Id) != 0 {
+			t.Fatal("OAuth linked a foreign-org account")
+		}
+
+		target := env.createUser("default-link-target", model.RoleSelfService, defaultOrg.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+		targetKey := CanonicalIdentityKey("default-target@example.com")
+		if err := env.db.Model(target).Updates(map[string]any{
+			"email": "default-target@example.com", "email_link_eligible": true, "email_key": *targetKey,
+		}).Error; err != nil {
 			t.Fatal(err)
 		}
 		if err := env.db.Model(&model.Organization{}).Where("id = ?", defaultOrg.Id).
 			Update("seat_limit", countOrgSeatsMust(t, env.db, defaultOrg.Id)).Error; err != nil {
 			t.Fatal(err)
 		}
-		before := countAllOrgUsers(t, env.db)
-		err, user := AllService.UserService.RegisterByOauth(&model.OauthUser{
-			OpenId: "open-existing-email", Username: "oauth-existing", Email: "Existing@Example.com",
+		before = countAllOrgUsers(t, env.db)
+		err, user = AllService.UserService.RegisterByOauth(&model.OauthUser{
+			OpenId: "open-default-email", Username: "oauth-default", Email: "Default-Target@Example.com",
+			VerifiedEmail: true,
 		}, "github")
-		if err != nil || user == nil || user.Id != existing.Id {
-			t.Fatalf("OAuth existing email link err=%v user=%+v", err, user)
+		if err != nil || user == nil || user.Id != target.Id {
+			t.Fatalf("OAuth default-org email link err=%v user=%+v", err, user)
 		}
-		if countAllOrgUsers(t, env.db) != before || env.userCount("oauth-existing") != 0 {
-			t.Fatal("OAuth existing email created a new user")
+		if countAllOrgUsers(t, env.db) != before || env.userCount("oauth-default") != 0 {
+			t.Fatal("OAuth verified email link created a new user")
 		}
 		var linked model.UserThird
-		if err := env.db.Where("op = ? AND open_id = ?", "github", "open-existing-email").First(&linked).Error; err != nil ||
-			linked.UserId != existing.Id {
+		if err := env.db.Where("op = ? AND open_id = ?", "github", "open-default-email").First(&linked).Error; err != nil ||
+			linked.UserId != target.Id {
 			t.Fatalf("OAuth existing email link third=%+v err=%v", linked, err)
+		}
+	})
+
+	t.Run("OAuth flag off preserves legacy email linking", func(t *testing.T) {
+		env, _ := newOrgUsersProvisioningEnv(t, false)
+		if err := env.db.Create(&model.Oauth{Op: "github", OauthType: "github"}).Error; err != nil {
+			t.Fatal(err)
+		}
+		existing, err := AllService.UserService.RegisterChecked("legacy-email-user", "legacy@example.com", "password", model.COMMON_STATUS_ENABLE)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := countAllOrgUsers(t, env.db)
+		err, user := AllService.UserService.RegisterByOauth(&model.OauthUser{
+			OpenId: "open-legacy-email", Username: "oauth-legacy-email", Email: "Legacy@Example.com",
+		}, "github")
+		if err != nil || user == nil || user.Id != existing.Id {
+			t.Fatalf("legacy OAuth email link err=%v user=%+v", err, user)
+		}
+		if countAllOrgUsers(t, env.db) != before {
+			t.Fatal("legacy OAuth email link created a new user")
+		}
+		var linked model.UserThird
+		if err := env.db.Where("op = ? AND open_id = ?", "github", "open-legacy-email").First(&linked).Error; err != nil ||
+			linked.UserId != existing.Id {
+			t.Fatalf("legacy OAuth email link third=%+v err=%v", linked, err)
 		}
 	})
 

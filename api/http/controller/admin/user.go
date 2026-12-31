@@ -1,6 +1,10 @@
 package admin
 
 import (
+	"errors"
+	"strconv"
+	"strings"
+
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"rustdesk-server/api/global"
@@ -10,8 +14,6 @@ import (
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/service"
 	"rustdesk-server/api/utils"
-	"strconv"
-	"strings"
 )
 
 type User struct {
@@ -63,7 +65,7 @@ func (ct *User) Create(c *gin.Context) {
 		return
 	}
 	u := f.ToUser()
-	err := service.AllService.UserService.Create(u)
+	err := service.AllService.UserService.CreateAdmin(u)
 	if err != nil {
 		if response.FailEntitlement(c, err) {
 			return
@@ -280,6 +282,9 @@ func (ct *User) UpdatePassword(c *gin.Context) {
 // @Router /admin/user/current [get]
 // @Security token
 func (ct *User) Current(c *gin.Context) {
+	if _, ok := adminRequestScope(c); !ok {
+		return
+	}
 	u := service.AllService.UserService.CurUser(c)
 	token, _ := c.Get("token")
 	t := token.(string)
@@ -298,6 +303,9 @@ func (ct *User) Current(c *gin.Context) {
 // @Router /admin/user/changeCurPwd [post]
 // @Security token
 func (ct *User) ChangeCurPwd(c *gin.Context) {
+	if _, ok := adminRequestScope(c); !ok {
+		return
+	}
 	f := &admin.ChangeCurPasswordForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -349,6 +357,9 @@ func (ct *User) ChangeCurPwd(c *gin.Context) {
 // @Router /admin/user/updateCurrent [post]
 // @Security token
 func (ct *User) UpdateCurrent(c *gin.Context) {
+	if _, ok := adminRequestScope(c); !ok {
+		return
+	}
 	f := &admin.UpdateCurrentForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -365,7 +376,7 @@ func (ct *User) UpdateCurrent(c *gin.Context) {
 		return
 	}
 	email := strings.TrimSpace(f.Email)
-	if email != "" && email != u.Email {
+	if !service.OrganizationsFeatureEnabled() && email != "" && email != u.Email {
 		if ex := service.AllService.UserService.InfoByEmail(email); ex.Id != 0 && ex.Id != u.Id {
 			response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+"email already in use")
 			return
@@ -389,6 +400,9 @@ func (ct *User) UpdateCurrent(c *gin.Context) {
 // @Router /admin/user/myOauth [post]
 // @Security token
 func (ct *User) MyOauth(c *gin.Context) {
+	if _, ok := adminRequestScope(c); !ok {
+		return
+	}
 	u := service.AllService.UserService.CurUser(c)
 	if u == nil || u.Id == 0 {
 		response.Fail(c, 403, response.TranslateMsg(c, "NeedLogin"))
@@ -452,12 +466,23 @@ func (ct *User) GroupUsers(c *gin.Context) {
 // @Router /admin/my/groupUsers [post]
 // @Security token
 func (ct *User) GroupUsersForShare(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	cu := service.AllService.UserService.CurUser(c)
 	if cu == nil || cu.Id == 0 {
 		response.Fail(c, 403, response.TranslateMsg(c, "NeedLogin"))
 		return
 	}
-	groups, users, err := service.AllService.UserService.GroupUsersForShareChecked(cu)
+	var groups []*model.Group
+	var users []*model.User
+	var err error
+	if service.OrganizationsFeatureEnabled() {
+		groups, users, err = service.AllService.UserService.GroupUsersForShareInScope(scope, cu)
+	} else {
+		groups, users, err = service.AllService.UserService.GroupUsersForShareChecked(cu)
+	}
 	if err != nil {
 		response.FailStatus(c, 500, 500, "failed to load recipients")
 		return
@@ -515,20 +540,19 @@ func (ct *User) Register(c *gin.Context) {
 		regStatus = model.COMMON_STATUS_ENABLE
 	}
 
-	// Register returns only the account, so report an entitlement rejection
-	// here with its distinct envelope instead of a generic failure. A quota
-	// check that failed for a database reason is a 500, never an empty 200.
-	if err := service.AllService.LicenseService.CheckQuota(model.LicenseQuotaUsers); err != nil {
-		response.FailEntitlementOrInternal(c, err)
-		return
-	}
-
+	// RegisterChecked creates through the guarded transactional quota/expiry
+	// path; entitlement rejections keep their distinct envelope instead of
+	// collapsing into a generic failure.
 	u, err := service.AllService.UserService.RegisterChecked(f.Username, f.Email, f.Password, regStatus)
 	if err != nil {
 		if response.FailEntitlement(c, err) {
 			return
 		}
-		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed"))
+		if errors.Is(err, service.ErrUsernameExists) || errors.Is(err, service.ErrInvalidRole) {
+			response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed"))
+			return
+		}
+		response.FailEntitlementOrInternal(c, err)
 		return
 	}
 	if u == nil || u.Id == 0 {

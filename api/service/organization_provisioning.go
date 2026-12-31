@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/utils"
@@ -15,20 +14,22 @@ import (
 // non-admin provisioning path (register, OAuth or LDAP) while organization
 // administration is enabled.
 type DefaultOrgUserProvisionInput struct {
-	Username    string
-	Email       string
-	Nickname    string
-	Avatar      string
-	Remark      string
-	Password    string
-	Status      model.StatusCode
-	AfterCreate func(tx *gorm.DB, user *model.User) error
+	Username          string
+	Email             string
+	Nickname          string
+	Avatar            string
+	Remark            string
+	Password          string
+	Status            model.StatusCode
+	EmailLinkEligible bool
+	AfterCreate       func(tx *gorm.DB, user *model.User) error
 }
 
 // ProvisionDefaultOrgUser creates a self-service org_member in the
-// lowest-id (default) organization. It shares the organization mutation lock
-// order: quota lock, transaction, default organization row lock, expiry,
-// seat, global users quota, insert and optional dependent rows.
+// lowest-id (default) organization. It follows the mutation lock order:
+// global guard (when an enforced global quota is checked), default
+// organization UPDATE lock, expiry gate, seat, global users quota, insert and
+// optional dependent rows in one transaction.
 func ProvisionDefaultOrgUser(db *gorm.DB, input DefaultOrgUserProvisionInput) (*model.User, error) {
 	if db == nil {
 		return nil, errors.New("default organization provisioning: database is nil")
@@ -51,22 +52,39 @@ func ProvisionDefaultOrgUser(db *gorm.DB, input DefaultOrgUserProvisionInput) (*
 			return nil, err
 		}
 	}
+	defaultOrg, err := defaultOrganization(db)
+	if err != nil {
+		return nil, fmt.Errorf("load default organization: %w", err)
+	}
 	var created *model.User
-	err := license().WithQuotaLock(func(func(string, uint64) error) error {
-		return db.Transaction(func(tx *gorm.DB) error {
-			var org model.Organization
-			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Order("id asc").First(&org).Error; err != nil {
-				return fmt.Errorf("load default organization: %w", err)
+	for attempt := 0; attempt < 2; attempt++ {
+		pre, err := effectiveEntitlementsForTx(db)
+		if err != nil {
+			return nil, err
+		}
+		needsGlobalGuard := pre.Enforced
+		err = db.Transaction(func(tx *gorm.DB) error {
+			if needsGlobalGuard {
+				if err := LockMutationGuardGlobal(tx); err != nil {
+					return err
+				}
+			}
+			org, err := LockOrganizationForUpdate(tx, defaultOrg.Id)
+			if err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return fmt.Errorf("load default organization: %w", err)
+				}
+				return err
 			}
 			if org.Status != model.OrganizationStatusEnabled {
 				return ErrOrganizationDisabled
 			}
-			ent, err := orgMutationEntitlements(tx)
+			ent, err := evaluateMutationEntitlementsTx(tx, true, needsGlobalGuard)
 			if err != nil {
 				return err
 			}
 			occupies := orgUserOccupiesSeat(model.RoleSelfService, model.OrgRoleMember, status)
-			if err := checkOrgSeatCapacityTx(tx, &org, false, occupies); err != nil {
+			if err := checkOrgSeatCapacityTx(tx, org, false, occupies); err != nil {
 				return err
 			}
 			if err := checkGlobalUsersQuotaTx(tx, ent, 1); err != nil {
@@ -89,6 +107,9 @@ func ProvisionDefaultOrgUser(db *gorm.DB, input DefaultOrgUserProvisionInput) (*
 				OrgRole:        model.OrgRoleMember,
 				Status:         status,
 			}
+			if err := applyIdentityForCreate(tx, user, input.EmailLinkEligible); err != nil {
+				return err
+			}
 			if err := tx.Create(user).Error; err != nil {
 				return mapOrgUserDuplicateError(err)
 			}
@@ -103,9 +124,13 @@ func ProvisionDefaultOrgUser(db *gorm.DB, input DefaultOrgUserProvisionInput) (*
 			created = user
 			return nil
 		})
-	})
-	if err != nil {
-		return nil, err
+		if errors.Is(err, errMutationGuardRetry) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		return created, nil
 	}
-	return created, nil
+	return nil, errMutationGuardRetry
 }

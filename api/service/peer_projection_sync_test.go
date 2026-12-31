@@ -1869,7 +1869,7 @@ func TestInsertPeerRegistrationBatchCrossEngine(t *testing.T) {
 			}
 			report := PeerSyncReport{}
 			if err := db.Transaction(func(tx *gorm.DB) error {
-				if err := insertPeerRegistrationBatch(tx, prepared, &report); err != nil {
+				if err := insertPeerRegistrationBatch(tx, prepared, map[string]uint{}, &report); err != nil {
 					return err
 				}
 				// The failed batch savepoint must leave the outer transaction

@@ -23,6 +23,9 @@ type MFA struct{}
 // @Security token
 // @Router /admin/user/2fa [get]
 func (m *MFA) Status(c *gin.Context) {
+	if _, ok := adminRequestScope(c); !ok {
+		return
+	}
 	u := service.AllService.UserService.CurUser(c)
 	response.Success(c, adResp.MFAStatusPayload{
 		Enabled: u.MFASecret != "", Configured: utils.HasSecretEncryptionKey(),
@@ -39,6 +42,9 @@ func (m *MFA) Status(c *gin.Context) {
 // @Security token
 // @Router /admin/user/2fa/setup [post]
 func (m *MFA) Setup(c *gin.Context) {
+	if _, ok := adminRequestScope(c); !ok {
+		return
+	}
 	c.Header("Cache-Control", "no-store")
 	u := service.AllService.UserService.CurUser(c)
 	token := c.GetString("token")
@@ -61,6 +67,9 @@ func (m *MFA) Setup(c *gin.Context) {
 // @Security token
 // @Router /admin/user/2fa/enable [post]
 func (m *MFA) Enable(c *gin.Context) {
+	if _, ok := adminRequestScope(c); !ok {
+		return
+	}
 	c.Header("Cache-Control", "no-store")
 	var f admin.MFAEnableForm
 	if err := c.ShouldBindJSON(&f); err != nil {
@@ -86,6 +95,9 @@ func (m *MFA) Enable(c *gin.Context) {
 // @Security token
 // @Router /admin/user/2fa/disable [post]
 func (m *MFA) Disable(c *gin.Context) {
+	if _, ok := adminRequestScope(c); !ok {
+		return
+	}
 	u := service.AllService.UserService.CurUser(c)
 	if err := service.AllService.UserService.DisableMFA(u.Id, c.GetString("token")); err != nil {
 		if errors.Is(err, service.ErrMFARequiredByPolicy) {
@@ -108,6 +120,9 @@ func (m *MFA) Disable(c *gin.Context) {
 // @Security token
 // @Router /admin/user/2fa/recovery [post]
 func (m *MFA) RegenerateRecovery(c *gin.Context) {
+	if _, ok := adminRequestScope(c); !ok {
+		return
+	}
 	c.Header("Cache-Control", "no-store")
 	u := service.AllService.UserService.CurUser(c)
 	codes, err := service.AllService.UserService.RegenerateRecoveryCodes(u.Id, c.GetString("token"))

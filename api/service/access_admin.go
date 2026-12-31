@@ -34,6 +34,13 @@ var (
 	// ErrAccessGranteeTypeInvalid rejects a grantee type other than user or
 	// group.
 	ErrAccessGranteeTypeInvalid = errors.New("access device group grant: invalid grantee type")
+	// ErrAccessRuleOrganizationInvalid rejects a flag-on user group rule whose
+	// two groups are not in the same organization > 0.
+	ErrAccessRuleOrganizationInvalid = errors.New("access user group rule: groups must belong to the same organization")
+	// ErrAccessGrantOrganizationInvalid rejects a flag-on device group grant
+	// whose device group and grantee are not in the same organization > 0, or
+	// whose user grantee is global staff.
+	ErrAccessGrantOrganizationInvalid = errors.New("access device group grant: objects must belong to the same organization")
 	// ErrMustLoginUnavailable marks a failed live HBBS MUST_LOGIN read. A
 	// report is then unavailable, never zero-filled, and policy
 	// initialization stays fail-closed for a later retry.
@@ -293,7 +300,9 @@ func accessMutationRejected(err error) bool {
 		errors.Is(err, ErrAccessPolicyUpdateConflict) ||
 		errors.Is(err, ErrAccessUserGroupRuleExists) ||
 		errors.Is(err, ErrAccessDeviceGroupGrantExists) ||
-		errors.Is(err, ErrAccessGranteeTypeInvalid)
+		errors.Is(err, ErrAccessGranteeTypeInvalid) ||
+		errors.Is(err, ErrAccessRuleOrganizationInvalid) ||
+		errors.Is(err, ErrAccessGrantOrganizationInvalid)
 }
 
 // Access list page bounds. The lists share the report's hard cap; a request
@@ -342,18 +351,26 @@ func (as *AccessService) ListUserGroupRules(page, pageSize uint, fromGroupId, to
 // CreateUserGroupRule creates one directional group rule after checking that
 // both groups exist and the pair is unique, and records one
 // user_group_rule_create audit entry in the same transaction. A self pair is
-// allowed: it is the intra-group rule.
+// allowed: it is the intra-group rule. While organizations are enabled both
+// groups must belong to the same organization > 0; legacy cross-organization
+// and organization-0 rows stay stored but are inert for tenant evaluation.
 func (as *AccessService) CreateUserGroupRule(fromGroupId, toGroupId uint, operator *model.User) (*model.UserGroupRule, error) {
 	if fromGroupId == 0 || toGroupId == 0 {
 		return nil, gorm.ErrRecordNotFound
 	}
 	var rule model.UserGroupRule
+	var orgID uint
 	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
-		if err := requireAccessGroup(tx, fromGroupId); err != nil {
+		groupOrgs, err := loadUserGroupOrganizations(tx, fromGroupId, toGroupId)
+		if err != nil {
 			return err
 		}
-		if err := requireAccessGroup(tx, toGroupId); err != nil {
-			return err
+		fromOrg, toOrg := groupOrgs[fromGroupId], groupOrgs[toGroupId]
+		if fromOrg > 0 && fromOrg == toOrg {
+			orgID = fromOrg
+		}
+		if organizationsFeatureEnabled() && (fromOrg == 0 || fromOrg != toOrg) {
+			return ErrAccessRuleOrganizationInvalid
 		}
 		var count int64
 		if err := tx.Model(&model.UserGroupRule{}).
@@ -369,10 +386,11 @@ func (as *AccessService) CreateUserGroupRule(fromGroupId, toGroupId uint, operat
 			return err
 		}
 		entry := ServerAuditEntry{
-			Operator: operator,
-			Action:   model.ServerAuditActionUserGroupRuleCreate,
-			ObjectId: strconv.FormatUint(uint64(rule.Id), 10),
-			Result:   model.ServerAuditResultSuccess,
+			OrganizationId: orgID,
+			Operator:       operator,
+			Action:         model.ServerAuditActionUserGroupRuleCreate,
+			ObjectId:       strconv.FormatUint(uint64(rule.Id), 10),
+			Result:         model.ServerAuditResultSuccess,
 		}
 		entry.Context.Count("from_group_id", int64(fromGroupId))
 		entry.Context.Count("to_group_id", int64(toGroupId))
@@ -385,31 +403,44 @@ func (as *AccessService) CreateUserGroupRule(fromGroupId, toGroupId uint, operat
 		return nil, outcome.closureErr
 	}
 	recordServerAuditBestEffort(serverAuditFailedEntry(
-		ServerAuditEntry{Operator: operator, Action: model.ServerAuditActionUserGroupRuleCreate},
+		ServerAuditEntry{
+			OrganizationId: orgID,
+			Operator:       operator,
+			Action:         model.ServerAuditActionUserGroupRuleCreate,
+		},
 		outcome, serverAuditFailureReason(outcome.closureErr), false,
 	))
 	return nil, outcome.txErr
 }
 
 // DeleteUserGroupRule deletes one rule and records one
-// user_group_rule_delete audit entry in the same transaction.
+// user_group_rule_delete audit entry in the same transaction. Deletion stays
+// allowed for legacy cross-organization and organization-0 rows; their audit
+// organization_id is 0.
 func (as *AccessService) DeleteUserGroupRule(id uint, operator *model.User) error {
 	if id == 0 {
 		return gorm.ErrRecordNotFound
 	}
 	var rule model.UserGroupRule
+	var orgID uint
 	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
 		if err := tx.Where("id = ?", id).First(&rule).Error; err != nil {
 			return err
 		}
+		org, orgErr := commonUserGroupOrganization(tx, rule.FromGroupId, rule.ToGroupId)
+		if orgErr != nil {
+			return orgErr
+		}
+		orgID = org
 		if err := tx.Delete(&rule).Error; err != nil {
 			return err
 		}
 		entry := ServerAuditEntry{
-			Operator: operator,
-			Action:   model.ServerAuditActionUserGroupRuleDelete,
-			ObjectId: strconv.FormatUint(uint64(rule.Id), 10),
-			Result:   model.ServerAuditResultSuccess,
+			OrganizationId: orgID,
+			Operator:       operator,
+			Action:         model.ServerAuditActionUserGroupRuleDelete,
+			ObjectId:       strconv.FormatUint(uint64(rule.Id), 10),
+			Result:         model.ServerAuditResultSuccess,
 		}
 		entry.Context.Count("from_group_id", int64(rule.FromGroupId))
 		entry.Context.Count("to_group_id", int64(rule.ToGroupId))
@@ -423,9 +454,10 @@ func (as *AccessService) DeleteUserGroupRule(id uint, operator *model.User) erro
 	}
 	recordServerAuditBestEffort(serverAuditFailedEntry(
 		ServerAuditEntry{
-			Operator: operator,
-			Action:   model.ServerAuditActionUserGroupRuleDelete,
-			ObjectId: strconv.FormatUint(uint64(id), 10),
+			OrganizationId: orgID,
+			Operator:       operator,
+			Action:         model.ServerAuditActionUserGroupRuleDelete,
+			ObjectId:       strconv.FormatUint(uint64(id), 10),
 		},
 		outcome, serverAuditFailureReason(outcome.closureErr), false,
 	))
@@ -464,6 +496,9 @@ func (as *AccessService) ListDeviceGroupGrants(page, pageSize uint, deviceGroupI
 // CreateDeviceGroupGrant creates one grant after checking that the device
 // group and the user or group grantee exist and the triple is unique, and
 // records one device_group_grant_create audit entry in the same transaction.
+// While organizations are enabled the device group and grantee must belong to
+// the same organization > 0, which excludes organization-0/global objects and
+// global staff user grantees.
 func (as *AccessService) CreateDeviceGroupGrant(deviceGroupId uint, granteeType model.GranteeType, granteeId uint, operator *model.User) (*model.DeviceGroupGrant, error) {
 	if deviceGroupId == 0 || granteeId == 0 {
 		return nil, gorm.ErrRecordNotFound
@@ -472,27 +507,22 @@ func (as *AccessService) CreateDeviceGroupGrant(deviceGroupId uint, granteeType 
 		return nil, ErrAccessGranteeTypeInvalid
 	}
 	var grant model.DeviceGroupGrant
+	var orgID uint
 	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
-		var count int64
-		if err := tx.Model(&model.DeviceGroup{}).Where("id = ?", deviceGroupId).Count(&count).Error; err != nil {
+		deviceGroupOrg, granteeOrg, granteeGlobal, err := loadDeviceGroupGrantOrganizations(
+			tx, deviceGroupId, granteeType, granteeId,
+		)
+		if err != nil {
 			return err
 		}
-		if count == 0 {
-			return gorm.ErrRecordNotFound
+		if deviceGroupOrg > 0 && deviceGroupOrg == granteeOrg && !granteeGlobal {
+			orgID = deviceGroupOrg
 		}
-		switch granteeType {
-		case model.GranteeTypeUser:
-			if err := tx.Model(&model.User{}).Where("id = ?", granteeId).Count(&count).Error; err != nil {
-				return err
-			}
-		case model.GranteeTypeGroup:
-			if err := tx.Model(&model.Group{}).Where("id = ?", granteeId).Count(&count).Error; err != nil {
-				return err
-			}
+		if organizationsFeatureEnabled() &&
+			(deviceGroupOrg == 0 || deviceGroupOrg != granteeOrg || granteeGlobal) {
+			return ErrAccessGrantOrganizationInvalid
 		}
-		if count == 0 {
-			return gorm.ErrRecordNotFound
-		}
+		var count int64
 		if err := tx.Model(&model.DeviceGroupGrant{}).
 			Where("device_group_id = ? AND grantee_type = ? AND grantee_id = ?", deviceGroupId, granteeType, granteeId).
 			Count(&count).Error; err != nil {
@@ -508,10 +538,11 @@ func (as *AccessService) CreateDeviceGroupGrant(deviceGroupId uint, granteeType 
 			return err
 		}
 		entry := ServerAuditEntry{
-			Operator: operator,
-			Action:   model.ServerAuditActionDeviceGroupGrantCreate,
-			ObjectId: strconv.FormatUint(uint64(grant.Id), 10),
-			Result:   model.ServerAuditResultSuccess,
+			OrganizationId: orgID,
+			Operator:       operator,
+			Action:         model.ServerAuditActionDeviceGroupGrantCreate,
+			ObjectId:       strconv.FormatUint(uint64(grant.Id), 10),
+			Result:         model.ServerAuditResultSuccess,
 		}
 		entry.Context.Count("device_group_id", int64(deviceGroupId))
 		entry.Context.State("grantee_type", string(granteeType))
@@ -525,31 +556,46 @@ func (as *AccessService) CreateDeviceGroupGrant(deviceGroupId uint, granteeType 
 		return nil, outcome.closureErr
 	}
 	recordServerAuditBestEffort(serverAuditFailedEntry(
-		ServerAuditEntry{Operator: operator, Action: model.ServerAuditActionDeviceGroupGrantCreate},
+		ServerAuditEntry{
+			OrganizationId: orgID,
+			Operator:       operator,
+			Action:         model.ServerAuditActionDeviceGroupGrantCreate,
+		},
 		outcome, serverAuditFailureReason(outcome.closureErr), false,
 	))
 	return nil, outcome.txErr
 }
 
 // DeleteDeviceGroupGrant deletes one grant and records one
-// device_group_grant_delete audit entry in the same transaction.
+// device_group_grant_delete audit entry in the same transaction. Deletion stays
+// allowed for legacy cross-organization and organization-0 rows; their audit
+// organization_id is 0.
 func (as *AccessService) DeleteDeviceGroupGrant(id uint, operator *model.User) error {
 	if id == 0 {
 		return gorm.ErrRecordNotFound
 	}
 	var grant model.DeviceGroupGrant
+	var orgID uint
 	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
 		if err := tx.Where("id = ?", id).First(&grant).Error; err != nil {
 			return err
 		}
+		org, orgErr := commonDeviceGroupGrantOrganization(
+			tx, grant.DeviceGroupId, grant.GranteeType, grant.GranteeId,
+		)
+		if orgErr != nil {
+			return orgErr
+		}
+		orgID = org
 		if err := tx.Delete(&grant).Error; err != nil {
 			return err
 		}
 		entry := ServerAuditEntry{
-			Operator: operator,
-			Action:   model.ServerAuditActionDeviceGroupGrantDelete,
-			ObjectId: strconv.FormatUint(uint64(grant.Id), 10),
-			Result:   model.ServerAuditResultSuccess,
+			OrganizationId: orgID,
+			Operator:       operator,
+			Action:         model.ServerAuditActionDeviceGroupGrantDelete,
+			ObjectId:       strconv.FormatUint(uint64(grant.Id), 10),
+			Result:         model.ServerAuditResultSuccess,
 		}
 		entry.Context.Count("device_group_id", int64(grant.DeviceGroupId))
 		entry.Context.State("grantee_type", string(grant.GranteeType))
@@ -564,25 +610,116 @@ func (as *AccessService) DeleteDeviceGroupGrant(id uint, operator *model.User) e
 	}
 	recordServerAuditBestEffort(serverAuditFailedEntry(
 		ServerAuditEntry{
-			Operator: operator,
-			Action:   model.ServerAuditActionDeviceGroupGrantDelete,
-			ObjectId: strconv.FormatUint(uint64(id), 10),
+			OrganizationId: orgID,
+			Operator:       operator,
+			Action:         model.ServerAuditActionDeviceGroupGrantDelete,
+			ObjectId:       strconv.FormatUint(uint64(id), 10),
 		},
 		outcome, serverAuditFailureReason(outcome.closureErr), false,
 	))
 	return outcome.txErr
 }
 
-// requireAccessGroup rejects a missing user group.
-func requireAccessGroup(tx *gorm.DB, id uint) error {
-	var count int64
-	if err := tx.Model(&model.Group{}).Where("id = ?", id).Count(&count).Error; err != nil {
-		return err
+// loadUserGroupOrganizations returns each requested user group's organization
+// id. A missing group returns gorm.ErrRecordNotFound.
+func loadUserGroupOrganizations(tx *gorm.DB, ids ...uint) (map[uint]uint, error) {
+	unique := make([]uint, 0, len(ids))
+	seen := make(map[uint]struct{}, len(ids))
+	for _, id := range ids {
+		if id == 0 {
+			return nil, gorm.ErrRecordNotFound
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
 	}
-	if count == 0 {
-		return gorm.ErrRecordNotFound
+	var groups []model.Group
+	if err := tx.Select("id", "organization_id").Where("id IN ?", unique).Find(&groups).Error; err != nil {
+		return nil, err
 	}
-	return nil
+	if len(groups) != len(unique) {
+		return nil, gorm.ErrRecordNotFound
+	}
+	orgs := make(map[uint]uint, len(groups))
+	for _, group := range groups {
+		orgs[group.Id] = group.OrganizationId
+	}
+	return orgs, nil
+}
+
+// commonUserGroupOrganization returns the shared organization id of a rule's
+// two existing user groups when both belong to the same organization > 0;
+// organization-0, missing or conflicting rows report 0.
+func commonUserGroupOrganization(db *gorm.DB, fromGroupId, toGroupId uint) (uint, error) {
+	if fromGroupId == 0 || toGroupId == 0 {
+		return 0, nil
+	}
+	orgs, err := loadUserGroupOrganizations(db, fromGroupId, toGroupId)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	fromOrg, toOrg := orgs[fromGroupId], orgs[toGroupId]
+	if fromOrg == 0 || fromOrg != toOrg {
+		return 0, nil
+	}
+	return fromOrg, nil
+}
+
+// loadDeviceGroupGrantOrganizations loads the device group organization and
+// the grantee organization (plus whether a user grantee is global staff). A
+// missing device group or grantee returns gorm.ErrRecordNotFound.
+func loadDeviceGroupGrantOrganizations(tx *gorm.DB, deviceGroupId uint, granteeType model.GranteeType, granteeId uint) (deviceGroupOrg, granteeOrg uint, granteeGlobal bool, err error) {
+	var deviceGroup model.DeviceGroup
+	if err = tx.Select("id", "organization_id").
+		Where("id = ?", deviceGroupId).First(&deviceGroup).Error; err != nil {
+		return 0, 0, false, err
+	}
+	switch granteeType {
+	case model.GranteeTypeUser:
+		var grantee model.User
+		if err = tx.Select("id", "organization_id", "role").
+			Where("id = ?", granteeId).First(&grantee).Error; err != nil {
+			return 0, 0, false, err
+		}
+		return deviceGroup.OrganizationId, grantee.OrganizationId,
+			isGlobalStaffRole(effectiveUserRole(&grantee)), nil
+	case model.GranteeTypeGroup:
+		var grantee model.Group
+		if err = tx.Select("id", "organization_id").
+			Where("id = ?", granteeId).First(&grantee).Error; err != nil {
+			return 0, 0, false, err
+		}
+		return deviceGroup.OrganizationId, grantee.OrganizationId, false, nil
+	default:
+		return deviceGroup.OrganizationId, 0, false, nil
+	}
+}
+
+// commonDeviceGroupGrantOrganization returns the grant's shared organization
+// when the device group and grantee belong to the same organization > 0 and a
+// user grantee is not global staff; otherwise 0.
+func commonDeviceGroupGrantOrganization(db *gorm.DB, deviceGroupId uint, granteeType model.GranteeType, granteeId uint) (uint, error) {
+	if deviceGroupId == 0 || granteeId == 0 {
+		return 0, nil
+	}
+	deviceGroupOrg, granteeOrg, granteeGlobal, err := loadDeviceGroupGrantOrganizations(
+		db, deviceGroupId, granteeType, granteeId,
+	)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	if deviceGroupOrg == 0 || deviceGroupOrg != granteeOrg || granteeGlobal {
+		return 0, nil
+	}
+	return deviceGroupOrg, nil
 }
 
 // Access report bounds. The unverified list is always paginated with an

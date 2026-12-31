@@ -1,6 +1,8 @@
 package my
 
 import (
+	"errors"
+
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"rustdesk-server/api/global"
@@ -29,6 +31,10 @@ type Tag struct{}
 // @Router /admin/my/tag/list [get]
 // @Security token
 func (ct *Tag) List(c *gin.Context) {
+	scope, ok := requestScope(c)
+	if !ok {
+		return
+	}
 	query := &admin.TagQuery{}
 	if err := c.ShouldBindQuery(query); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -41,7 +47,7 @@ func (ct *Tag) List(c *gin.Context) {
 		response.Fail(c, 101, err.Error())
 		return
 	}
-	res, err := service.AllService.TagService.ListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
+	res, err := service.AllService.TagService.ListInScope(scope, query.Page, query.PageSize, func(tx *gorm.DB) {
 		tx.Preload("Collection", func(txc *gorm.DB) *gorm.DB {
 			return txc.Select("id,name")
 		})
@@ -70,6 +76,10 @@ func (ct *Tag) List(c *gin.Context) {
 // @Router /admin/my/tag/create [post]
 // @Security token
 func (ct *Tag) Create(c *gin.Context) {
+	scope, ok := requestScope(c)
+	if !ok {
+		return
+	}
 	f := &admin.TagForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -83,8 +93,24 @@ func (ct *Tag) Create(c *gin.Context) {
 	t := f.ToTag()
 	u := service.AllService.UserService.CurUser(c)
 	t.UserId = u.Id
-	err := service.AllService.TagService.Create(t)
+	if service.OrganizationsFeatureEnabled() {
+		t.Id = 0
+		if t.CollectionId > 0 && !service.AllService.AddressBookService.CheckCollectionOwner(t.UserId, t.CollectionId) {
+			response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+			return
+		}
+	}
+	var err error
+	if service.OrganizationsFeatureEnabled() {
+		err = service.AllService.TagService.CreateInScope(scope, t)
+	} else {
+		err = service.AllService.TagService.Create(t)
+	}
 	if err != nil {
+		if service.OrganizationsFeatureEnabled() && errors.Is(err, gorm.ErrInvalidData) {
+			response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+			return
+		}
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}
@@ -103,6 +129,10 @@ func (ct *Tag) Create(c *gin.Context) {
 // @Router /admin/my/tag/update [post]
 // @Security token
 func (ct *Tag) Update(c *gin.Context) {
+	scope, ok := requestScope(c)
+	if !ok {
+		return
+	}
 	f := &admin.TagForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -119,7 +149,10 @@ func (ct *Tag) Update(c *gin.Context) {
 	}
 
 	u := service.AllService.UserService.CurUser(c)
-	if f.UserId != u.Id {
+	flagOn := service.OrganizationsFeatureEnabled()
+	if flagOn {
+		f.UserId = u.Id
+	} else if f.UserId != u.Id {
 		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
 		return
 	}
@@ -129,17 +162,31 @@ func (ct *Tag) Update(c *gin.Context) {
 		return
 	}
 	if ex.UserId != u.Id {
-		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+		if flagOn {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		} else {
+			response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+		}
 		return
 	}
 
 	t := f.ToTag()
+	t.UserId = u.Id
 	if t.CollectionId > 0 && !service.AllService.AddressBookService.CheckCollectionOwner(t.UserId, t.CollectionId) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
-	err := service.AllService.TagService.Update(t)
+	var err error
+	if flagOn {
+		err = service.AllService.TagService.UpdateInScope(scope, t)
+	} else {
+		err = service.AllService.TagService.Update(t)
+	}
 	if err != nil {
+		if flagOn && errors.Is(err, gorm.ErrInvalidData) {
+			response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+			return
+		}
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}
@@ -158,6 +205,10 @@ func (ct *Tag) Update(c *gin.Context) {
 // @Router /admin/my/tag/delete [post]
 // @Security token
 func (ct *Tag) Delete(c *gin.Context) {
+	scope, ok := requestScope(c)
+	if !ok {
+		return
+	}
 	f := &admin.TagForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -176,10 +227,19 @@ func (ct *Tag) Delete(c *gin.Context) {
 	}
 	u := service.AllService.UserService.CurUser(c)
 	if ex.UserId != u.Id {
-		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+		if service.OrganizationsFeatureEnabled() {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		} else {
+			response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+		}
 		return
 	}
-	err := service.AllService.TagService.Delete(ex)
+	var err error
+	if service.OrganizationsFeatureEnabled() {
+		err = service.AllService.TagService.DeleteInScope(scope, ex)
+	} else {
+		err = service.AllService.TagService.Delete(ex)
+	}
 	if err == nil {
 		response.Success(c, nil)
 		return

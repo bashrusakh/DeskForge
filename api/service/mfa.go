@@ -186,6 +186,13 @@ func verifyFactor(tx *gorm.DB, u *model.User, code string, now time.Time) (bool,
 	return valid, tx.Model(u).Updates(changes).Error
 }
 
+func loginLogOrganizationID(u *model.User) uint {
+	if u == nil || isGlobalStaffRole(effectiveUserRole(u)) {
+		return 0
+	}
+	return u.OrganizationId
+}
+
 func (us *UserService) issueSession(tx *gorm.DB, u *model.User, log *model.LoginLog, inheritedAuthenticatedAt *int64) (*model.UserToken, error) {
 	if us.AdminMFAEnrollmentRequired(u) {
 		return nil, ErrMFAEnrollmentRequired
@@ -206,10 +213,39 @@ func (us *UserService) issueSession(tx *gorm.DB, u *model.User, log *model.Login
 		return nil, err
 	}
 	log.UserId, log.UserTokenId = u.Id, ut.Id
+	log.OrganizationId = loginLogOrganizationID(u)
 	if err := tx.Create(log).Error; err != nil {
 		return nil, err
 	}
 	return ut, nil
+}
+
+func loginUserOrganizationID(db *gorm.DB, userID uint) (uint, error) {
+	var snapshot model.User
+	if err := db.Select("id", "organization_id").First(&snapshot, userID).Error; err != nil {
+		return 0, err
+	}
+	return snapshot.OrganizationId, nil
+}
+
+func lockLoginAccountTx(tx *gorm.DB, userID, preOrgID uint) (*model.User, error) {
+	if organizationsFeatureEnabled() && preOrgID > 0 {
+		if _, err := LockOrganizationForShare(tx, preOrgID); err != nil {
+			if errors.Is(err, ErrOrgContextDenied) || errors.Is(err, ErrOrganizationDisabled) ||
+				errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil, ErrOrganizationDisabled
+			}
+			return nil, err
+		}
+	}
+	u, err := lockedAccount(tx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if organizationsFeatureEnabled() && u.OrganizationId != preOrgID {
+		return nil, errIdentityOrganizationChanged
+	}
+	return u, nil
 }
 
 func loginDescription(value string) string {
@@ -248,56 +284,80 @@ func (us *UserService) beginLogin(authenticated *model.User, log *model.LoginLog
 	// truncating the identity fields recorded on the login log.
 	log.Client = loginDescription(log.Client)
 	log.Platform = loginDescription(log.Platform)
-	var token *model.UserToken
-	var challenge string
-	err := DB.Transaction(func(tx *gorm.DB) error {
-		u, err := lockedAccount(tx, authenticated.Id)
-		if err != nil {
-			return err
+	attempts := 1
+	if organizationsFeatureEnabled() {
+		attempts = 3
+	}
+	for attempt := 0; attempt < attempts; attempt++ {
+		var token *model.UserToken
+		var challenge string
+		var preOrgID uint
+		if organizationsFeatureEnabled() {
+			orgID, err := loginUserOrganizationID(DB, authenticated.Id)
+			if err != nil {
+				return nil, "", err
+			}
+			preOrgID = orgID
 		}
-		if u.Password != authenticated.Password {
-			return ErrMFA
-		}
-		if inheritedAuthenticatedAt != nil {
-			if _, err := validSourceSession(tx, u.Id, sourceSessionID, time.Now()); err != nil {
+		err := DB.Transaction(func(tx *gorm.DB) error {
+			var u *model.User
+			var err error
+			if organizationsFeatureEnabled() {
+				u, err = lockLoginAccountTx(tx, authenticated.Id, preOrgID)
+			} else {
+				u, err = lockedAccount(tx, authenticated.Id)
+			}
+			if err != nil {
 				return err
 			}
-		}
-		enroll := us.AdminMFAEnrollmentRequired(u)
-		if enroll {
-			// A pre-policy bearer session is not an independent first factor.
-			if !allowEnrollment || inheritedAuthenticatedAt != nil {
-				return ErrMFAEnrollmentRequired
+			if u.Password != authenticated.Password {
+				return ErrMFA
 			}
-			if !utils.HasSecretEncryptionKey() {
-				return ErrMFAEnrollmentUnavailable
+			if inheritedAuthenticatedAt != nil {
+				if _, err := validSourceSession(tx, u.Id, sourceSessionID, time.Now()); err != nil {
+					return err
+				}
 			}
-		} else if u.MFASecret == "" {
-			token, err = us.issueSession(tx, u, log, inheritedAuthenticatedAt)
-			return err
+			enroll := us.AdminMFAEnrollmentRequired(u)
+			if enroll {
+				// A pre-policy bearer session is not an independent first factor.
+				if !allowEnrollment || inheritedAuthenticatedAt != nil {
+					return ErrMFAEnrollmentRequired
+				}
+				if !utils.HasSecretEncryptionKey() {
+					return ErrMFAEnrollmentUnavailable
+				}
+			} else if u.MFASecret == "" {
+				token, err = us.issueSession(tx, u, log, inheritedAuthenticatedAt)
+				return err
+			}
+			if u.MFABlockedUntil > time.Now().Unix() {
+				return ErrMFABlocked
+			}
+			challenge, err = mfaRandom(32)
+			if err != nil {
+				return err
+			}
+			if enroll {
+				challenge = mfaEnrollmentPrefix + challenge
+			}
+			pending := &model.MFAChallenge{
+				UserId: u.Id, Digest: mfaDigest(challenge), Fingerprint: mfaFingerprint(u),
+				ExpiresAt: time.Now().Add(mfaLifetime).Unix(), Client: log.Client,
+				InheritedAuthenticatedAt: inheritedAuthenticatedAt, SourceSessionID: sourceSessionID,
+				DeviceId: log.DeviceId, Uuid: log.Uuid, Ip: log.Ip, Type: log.Type, Platform: log.Platform,
+			}
+			return tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(pending).Error
+		})
+		if errors.Is(err, errIdentityOrganizationChanged) {
+			continue
 		}
-		if u.MFABlockedUntil > time.Now().Unix() {
-			return ErrMFABlocked
-		}
-		challenge, err = mfaRandom(32)
 		if err != nil {
-			return err
+			return nil, "", err
 		}
-		if enroll {
-			challenge = mfaEnrollmentPrefix + challenge
-		}
-		pending := &model.MFAChallenge{
-			UserId: u.Id, Digest: mfaDigest(challenge), Fingerprint: mfaFingerprint(u),
-			ExpiresAt: time.Now().Add(mfaLifetime).Unix(), Client: log.Client,
-			InheritedAuthenticatedAt: inheritedAuthenticatedAt, SourceSessionID: sourceSessionID,
-			DeviceId: log.DeviceId, Uuid: log.Uuid, Ip: log.Ip, Type: log.Type, Platform: log.Platform,
-		}
-		return tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(pending).Error
-	})
-	if err != nil {
-		return nil, "", err
+		return token, challenge, nil
 	}
-	return token, challenge, nil
+	return nil, "", errIdentityOrganizationChanged
 }
 
 func (us *UserService) FinishLogin(challenge, code string) (*model.User, *model.UserToken, error) {
@@ -308,55 +368,78 @@ func (us *UserService) finishLogin(challenge, code string, clock func() time.Tim
 	if len(challenge) != 64 || len(code) > 64 || strings.TrimSpace(code) == "" {
 		return nil, nil, ErrMFA
 	}
-	var pending model.MFAChallenge
-	if err := DB.Where("digest = ?", mfaDigest(challenge)).First(&pending).Error; err != nil {
+	var initial model.MFAChallenge
+	if err := DB.Where("digest = ?", mfaDigest(challenge)).First(&initial).Error; err != nil {
 		return nil, nil, ErrMFAExpired
 	}
-	var user *model.User
-	var token *model.UserToken
-	var log model.LoginLog
-	err := DB.Transaction(func(tx *gorm.DB) error {
-		var err error
-		user, err = lockedAccount(tx, pending.UserId)
-		if err != nil {
-			return err
+	attempts := 1
+	if organizationsFeatureEnabled() {
+		attempts = 3
+	}
+	for attempt := 0; attempt < attempts; attempt++ {
+		var pending = initial
+		var user *model.User
+		var token *model.UserToken
+		var log model.LoginLog
+		var preOrgID uint
+		if organizationsFeatureEnabled() {
+			orgID, err := loginUserOrganizationID(DB, initial.UserId)
+			if err != nil {
+				return nil, nil, ErrMFAExpired
+			}
+			preOrgID = orgID
 		}
-		if err := tx.Where("user_id = ? AND digest = ?", user.Id, mfaDigest(challenge)).First(&pending).Error; err != nil {
-			return ErrMFAExpired
-		}
-		now := clock()
-		if pending.ExpiresAt <= now.Unix() || pending.Fingerprint != mfaFingerprint(user) {
-			return ErrMFAExpired
-		}
-		if pending.InheritedAuthenticatedAt != nil {
-			if _, err := validSourceSession(tx, user.Id, pending.SourceSessionID, now); err != nil {
+		err := DB.Transaction(func(tx *gorm.DB) error {
+			var err error
+			if organizationsFeatureEnabled() {
+				user, err = lockLoginAccountTx(tx, initial.UserId, preOrgID)
+			} else {
+				user, err = lockedAccount(tx, initial.UserId)
+			}
+			if err != nil {
+				return err
+			}
+			if err := tx.Where("user_id = ? AND digest = ?", user.Id, mfaDigest(challenge)).First(&pending).Error; err != nil {
 				return ErrMFAExpired
 			}
-		}
-		if Config.App.DisablePwdLogin && pending.Type == model.LoginLogTypeAccount {
-			return ErrMFA
-		}
-		valid, err := verifyFactor(tx, user, code, now)
-		if err != nil || !valid {
+			now := clock()
+			if pending.ExpiresAt <= now.Unix() || pending.Fingerprint != mfaFingerprint(user) {
+				return ErrMFAExpired
+			}
+			if pending.InheritedAuthenticatedAt != nil {
+				if _, err := validSourceSession(tx, user.Id, pending.SourceSessionID, now); err != nil {
+					return ErrMFAExpired
+				}
+			}
+			if Config.App.DisablePwdLogin && pending.Type == model.LoginLogTypeAccount {
+				return ErrMFA
+			}
+			valid, err := verifyFactor(tx, user, code, now)
+			if err != nil || !valid {
+				return err
+			}
+			if err := tx.Delete(&pending).Error; err != nil {
+				return err
+			}
+			log = model.LoginLog{
+				UserId: user.Id, Client: pending.Client, DeviceId: pending.DeviceId,
+				Uuid: pending.Uuid, Ip: pending.Ip, Type: pending.Type, Platform: pending.Platform,
+			}
+			token, err = us.issueSession(tx, user, &log, pending.InheritedAuthenticatedAt)
 			return err
+		})
+		if errors.Is(err, errIdentityOrganizationChanged) {
+			continue
 		}
-		if err := tx.Delete(&pending).Error; err != nil {
-			return err
+		if err != nil {
+			return nil, nil, err
 		}
-		log = model.LoginLog{
-			UserId: user.Id, Client: pending.Client, DeviceId: pending.DeviceId,
-			Uuid: pending.Uuid, Ip: pending.Ip, Type: pending.Type, Platform: pending.Platform,
+		if token == nil {
+			return nil, nil, ErrMFAInvalidCode
 		}
-		token, err = us.issueSession(tx, user, &log, pending.InheritedAuthenticatedAt)
-		return err
-	})
-	if err != nil {
-		return nil, nil, err
+		return user, token, nil
 	}
-	if token == nil {
-		return nil, nil, ErrMFAInvalidCode
-	}
-	return user, token, nil
+	return nil, nil, errIdentityOrganizationChanged
 }
 
 type MFAEnrollment struct {

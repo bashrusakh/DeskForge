@@ -7,6 +7,7 @@ import (
 	"rustdesk-server/api/http/controller/admin/my"
 	"rustdesk-server/api/http/middleware"
 	"rustdesk-server/api/model"
+	"rustdesk-server/api/service"
 	"rustdesk-server/api/utils"
 )
 
@@ -22,7 +23,7 @@ func Init(g *gin.Engine) {
 
 	// NoCache ПЕРЕД auth — иначе BackendUserAuth/role guard могут прервать цепочку
 	// через c.Abort() и заголовки не дойдут до клиента.
-	adg.Use(middleware.NoCache(), middleware.BackendUserAuth())
+	adg.Use(middleware.NoCache(), middleware.BackendUserAuth(), middleware.PrincipalScope())
 	adg.Use(middleware.RateLimit(utils.RateClassUser))
 	adg.Use(middleware.OrgShadow())
 	FileBind(adg)
@@ -174,14 +175,34 @@ func GroupBind(rg *gin.RouterGroup) {
 }
 
 func DeviceGroupBind(rg *gin.RouterGroup) {
-	aR := rg.Group("/device_group").Use(operatorGuard()...).Use(featureGuard(model.LicenseFeatureDeviceGroups))
+	cont := &admin.DeviceGroup{}
+	guards := dualRoleGuard(model.RoleAdmin, model.RoleOperator)
+	aR := rg.Group("/device_group").Use(guards...).Use(featureGuard(model.LicenseFeatureDeviceGroups))
 	{
-		cont := &admin.DeviceGroup{}
 		aR.GET("/list", cont.List)
 		aR.GET("/detail/:id", cont.Detail)
-		aR.POST("/create", cont.Create)
 		aR.POST("/update", cont.Update)
 		aR.POST("/delete", cont.Delete)
+	}
+	// Flag-on creation checks the expired-license gate before the commercial
+	// feature guard so an enforced expired license is reported as
+	// license_expired; flag-off keeps the exact original middleware chain.
+	create := rg.Group("/device_group").Use(guards...)
+	create.Use(orgExpiredLicenseGate())
+	create.Use(featureGuard(model.LicenseFeatureDeviceGroups))
+	create.POST("/create", cont.Create)
+}
+
+// orgExpiredLicenseGate applies the organization mutation expired-license gate
+// only while organizations are enabled.
+func orgExpiredLicenseGate() gin.HandlerFunc {
+	gate := middleware.RequireOrgMutationEntitlement()
+	return func(c *gin.Context) {
+		if !service.OrganizationsFeatureEnabled() {
+			c.Next()
+			return
+		}
+		gate(c)
 	}
 }
 
@@ -235,20 +256,26 @@ func AddressBookBind(rg *gin.RouterGroup) {
 	}
 }
 func PeerBind(rg *gin.RouterGroup) {
-	aR := rg.Group("/peer")
-	aR.POST("/simpleData", (&admin.Peer{}).SimpleData)
-	aR.Use(operatorGuard()...)
+	cont := &admin.Peer{}
+	rg.POST("/peer/simpleData", cont.SimpleData)
+	// Registration import and the legacy create alias are global-staff only
+	// (operatorGuard is unchanged under the organization flag); the remaining
+	// peer administration routes admit an organization administrator for its
+	// own organization while preserving the original operator guard flag-off.
+	staff := rg.Group("/peer").Use(operatorGuard()...)
 	{
-		cont := &admin.Peer{}
-		aR.GET("/list", cont.List)
-		aR.GET("/detail/:id", cont.Detail)
-		aR.POST("/create", cont.Create)
-		aR.POST("/update", cont.Update)
-		aR.POST("/assign", cont.Assign)
-		aR.POST("/import", cont.Import)
-		aR.POST("/status", cont.Status)
-		aR.POST("/delete", cont.Delete)
-		aR.POST("/batchDelete", cont.BatchDelete)
+		staff.POST("/create", cont.Create)
+		staff.POST("/import", cont.Import)
+	}
+	scoped := rg.Group("/peer").Use(dualRoleGuard(model.RoleAdmin, model.RoleOperator)...)
+	{
+		scoped.GET("/list", cont.List)
+		scoped.GET("/detail/:id", cont.Detail)
+		scoped.POST("/update", cont.Update)
+		scoped.POST("/assign", cont.Assign)
+		scoped.POST("/status", cont.Status)
+		scoped.POST("/delete", cont.Delete)
+		scoped.POST("/batchDelete", cont.BatchDelete)
 	}
 }
 
@@ -276,7 +303,7 @@ func OauthBind(rg *gin.RouterGroup) {
 }
 func LoginLogBind(rg *gin.RouterGroup) {
 	cont := &admin.LoginLog{}
-	read := rg.Group("/login_log").Use(privilegedGuard()...)
+	read := rg.Group("/login_log").Use(dualRoleGuard(model.RoleAdmin, model.RoleOperator, model.RoleAuditor)...)
 	read.GET("/list", cont.List)
 	write := rg.Group("/login_log").Use(adminGuard()...)
 	write.POST("/delete", cont.Delete)
@@ -284,12 +311,12 @@ func LoginLogBind(rg *gin.RouterGroup) {
 }
 func AuditBind(rg *gin.RouterGroup) {
 	cont := &admin.Audit{}
-	connRead := rg.Group("/audit_conn").Use(auditorGuard()...).Use(featureGuard(model.LicenseFeatureAudit))
+	connRead := rg.Group("/audit_conn").Use(dualRoleGuard(model.RoleAdmin, model.RoleAuditor)...).Use(featureGuard(model.LicenseFeatureAudit))
 	connRead.GET("/list", cont.ConnList)
 	connWrite := rg.Group("/audit_conn").Use(adminGuard()...).Use(featureGuard(model.LicenseFeatureAudit))
 	connWrite.POST("/delete", cont.ConnDelete)
 	connWrite.POST("/batchDelete", cont.BatchConnDelete)
-	fileRead := rg.Group("/audit_file").Use(auditorGuard()...).Use(featureGuard(model.LicenseFeatureAudit))
+	fileRead := rg.Group("/audit_file").Use(dualRoleGuard(model.RoleAdmin, model.RoleAuditor)...).Use(featureGuard(model.LicenseFeatureAudit))
 	fileRead.GET("/list", cont.FileList)
 	fileWrite := rg.Group("/audit_file").Use(adminGuard()...).Use(featureGuard(model.LicenseFeatureAudit))
 	fileWrite.POST("/delete", cont.FileDelete)
@@ -302,7 +329,7 @@ func AuditBind(rg *gin.RouterGroup) {
 // are the retention mechanisms.
 func ServerAuditBind(rg *gin.RouterGroup) {
 	cont := &admin.ServerAudit{}
-	read := rg.Group("/server_audit").Use(auditorGuard()...)
+	read := rg.Group("/server_audit").Use(dualRoleGuard(model.RoleAdmin, model.RoleAuditor)...)
 	read.GET("/list", cont.List)
 	write := rg.Group("/server_audit").Use(adminGuard()...)
 	write.POST("/delete", cont.Delete)
@@ -343,7 +370,7 @@ func UserTokenBind(rg *gin.RouterGroup) {
 // separate credential of the device management endpoints, so managing them is
 // available to administrators and operators, separately from user sessions.
 func DeviceTokenBind(rg *gin.RouterGroup) {
-	aR := rg.Group("/device_token").Use(operatorGuard()...)
+	aR := rg.Group("/device_token").Use(dualRoleGuard(model.RoleAdmin, model.RoleOperator)...)
 	cont := &admin.DeviceToken{}
 	aR.GET("/list", cont.List)
 	aR.POST("/create", cont.Create)
@@ -588,8 +615,18 @@ func privilegedGuard() []gin.HandlerFunc {
 
 // roleGuard enforces the role set and then the privileged-admin request class.
 func roleGuard(roles ...model.Role) []gin.HandlerFunc {
+	return guardWith(middleware.RequireRoles(roles...))
+}
+
+// dualRoleGuard composes the dual-role guard with the same admin rate class so
+// P5/P6 routes keep flag-off role-guard behavior and rate limiter composition.
+func dualRoleGuard(roles ...model.Role) []gin.HandlerFunc {
+	return guardWith(middleware.RequireRolesOrOrgAdmin(roles...))
+}
+
+func guardWith(guard gin.HandlerFunc) []gin.HandlerFunc {
 	return []gin.HandlerFunc{
-		middleware.RequireRoles(roles...),
+		guard,
 		middleware.RateLimit(utils.RateClassAdmin),
 	}
 }

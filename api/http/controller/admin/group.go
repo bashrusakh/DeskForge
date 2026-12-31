@@ -1,22 +1,24 @@
-﻿package admin
+package admin
 
 import (
+	"errors"
+	"strconv"
+
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"rustdesk-server/api/global"
 	"rustdesk-server/api/http/request/admin"
 	"rustdesk-server/api/http/response"
 	"rustdesk-server/api/service"
-	"strconv"
 )
 
 type Group struct {
 }
 
-// Detail 
-// @Tags 
-// @Summary 
-// @Description 
+// Detail
+// @Tags
+// @Summary
+// @Description
 // @Accept  json
 // @Produce  json
 // @Param id path int true "ID"
@@ -36,10 +38,10 @@ func (ct *Group) Detail(c *gin.Context) {
 	return
 }
 
-// Create 
-// @Tags 
-// @Summary 
-// @Description 
+// Create
+// @Tags
+// @Summary
+// @Description
 // @Accept  json
 // @Produce  json
 // @Param body body admin.GroupForm true "Group form payload"
@@ -59,6 +61,33 @@ func (ct *Group) Create(c *gin.Context) {
 		return
 	}
 	u := f.ToGroup()
+	if service.OrganizationsFeatureEnabled() {
+		scope, ok := adminRequestScope(c)
+		if !ok {
+			return
+		}
+		orgID, ok := adminTenantCreateOrganization(c, scope)
+		if !ok {
+			return
+		}
+		err := service.AllService.GroupService.CreateInScope(scope, orgID, u)
+		if err != nil {
+			switch {
+			case errors.Is(err, service.ErrOrganizationDisabled),
+				errors.Is(err, service.ErrOrgContextDenied),
+				errors.Is(err, service.ErrOrgSelectionRequired),
+				errors.Is(err, service.ErrOrgSelectionInvalid),
+				errors.Is(err, service.ErrScopeInvalid),
+				errors.Is(err, service.ErrOrgScopeRequired):
+				response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+			default:
+				response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+			}
+			return
+		}
+		response.Success(c, nil)
+		return
+	}
 	err := service.AllService.GroupService.Create(u)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
@@ -67,10 +96,10 @@ func (ct *Group) Create(c *gin.Context) {
 	response.Success(c, nil)
 }
 
-// List 
-// @Tags 
-// @Summary 
-// @Description 
+// List
+// @Tags
+// @Summary
+// @Description
 // @Accept  json
 // @Produce  json
 // @Param page query int false "Page number for the group list"
@@ -106,10 +135,10 @@ func (ct *Group) List(c *gin.Context) {
 	response.Success(c, res)
 }
 
-// Update 
-// @Tags 
-// @Summary 
-// @Description 
+// Update
+// @Tags
+// @Summary
+// @Description
 // @Accept  json
 // @Produce  json
 // @Param body body admin.GroupForm true "Group update form payload"
@@ -133,6 +162,28 @@ func (ct *Group) Update(c *gin.Context) {
 		return
 	}
 	u := f.ToGroup()
+	if service.OrganizationsFeatureEnabled() {
+		scope, ok := adminRequestScope(c)
+		if !ok {
+			return
+		}
+		err := service.AllService.GroupService.UpdateInScope(scope, u)
+		if err != nil {
+			switch {
+			case errors.Is(err, gorm.ErrRecordNotFound):
+				response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			case errors.Is(err, service.ErrOrgContextDenied),
+				errors.Is(err, service.ErrOrgScopeRequired),
+				errors.Is(err, service.ErrScopeInvalid):
+				response.Fail(c, 403, response.TranslateMsg(c, "NoAccess"))
+			default:
+				response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+			}
+			return
+		}
+		response.Success(c, nil)
+		return
+	}
 	err := service.AllService.GroupService.Update(u)
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
@@ -141,10 +192,10 @@ func (ct *Group) Update(c *gin.Context) {
 	response.Success(c, nil)
 }
 
-// Delete 
-// @Tags 
-// @Summary 
-// @Description 
+// Delete
+// @Tags
+// @Summary
+// @Description
 // @Accept  json
 // @Produce  json
 // @Param body body admin.GroupForm true "Group deletion form payload"
@@ -162,6 +213,28 @@ func (ct *Group) Delete(c *gin.Context) {
 	errList := global.Validator.ValidVar(c, id, "required,gt=0")
 	if len(errList) > 0 {
 		response.Fail(c, 101, errList[0])
+		return
+	}
+	if service.OrganizationsFeatureEnabled() {
+		scope, ok := adminRequestScope(c)
+		if !ok {
+			return
+		}
+		err := service.AllService.GroupService.DeleteInScope(scope, f.Id, service.AllService.UserService.CurUser(c))
+		if err != nil {
+			switch {
+			case errors.Is(err, gorm.ErrRecordNotFound):
+				response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			case errors.Is(err, service.ErrOrgContextDenied),
+				errors.Is(err, service.ErrOrgScopeRequired),
+				errors.Is(err, service.ErrScopeInvalid):
+				response.Fail(c, 403, response.TranslateMsg(c, "NoAccess"))
+			default:
+				response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+			}
+			return
+		}
+		response.Success(c, nil)
 		return
 	}
 	u := service.AllService.GroupService.InfoById(f.Id)

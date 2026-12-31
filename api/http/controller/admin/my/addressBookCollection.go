@@ -25,6 +25,10 @@ type AddressBookCollection struct {
 // @Router /admin/my/address_book_collection/create [post]
 // @Security token
 func (abc *AddressBookCollection) Create(c *gin.Context) {
+	scope, ok := requestScope(c)
+	if !ok {
+		return
+	}
 	f := &model.AddressBookCollection{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -36,8 +40,16 @@ func (abc *AddressBookCollection) Create(c *gin.Context) {
 		return
 	}
 	u := service.AllService.UserService.CurUser(c)
+	if service.OrganizationsFeatureEnabled() {
+		f.Id = 0
+	}
 	f.UserId = u.Id
-	err := service.AllService.AddressBookService.CreateCollection(f)
+	var err error
+	if service.OrganizationsFeatureEnabled() {
+		err = service.AllService.AddressBookService.CreateCollectionInScope(scope, f)
+	} else {
+		err = service.AllService.AddressBookService.CreateCollection(f)
+	}
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
@@ -60,6 +72,10 @@ func (abc *AddressBookCollection) Create(c *gin.Context) {
 // @Router /admin/my/address_book_collection/list [get]
 // @Security token
 func (abc *AddressBookCollection) List(c *gin.Context) {
+	scope, ok := requestScope(c)
+	if !ok {
+		return
+	}
 	query := &admin.AddressBookCollectionQuery{}
 	if err := c.ShouldBindQuery(query); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -72,7 +88,7 @@ func (abc *AddressBookCollection) List(c *gin.Context) {
 		response.Fail(c, 101, err.Error())
 		return
 	}
-	res, err := service.AllService.AddressBookService.ListCollectionChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
+	res, err := service.AllService.AddressBookService.ListCollectionInScope(scope, query.Page, query.PageSize, func(tx *gorm.DB) {
 		tx.Where("user_id = ?", query.UserId)
 		tx.Clauses(order)
 	})
@@ -95,6 +111,10 @@ func (abc *AddressBookCollection) List(c *gin.Context) {
 // @Router /admin/my/address_book_collection/update [post]
 // @Security token
 func (abc *AddressBookCollection) Update(c *gin.Context) {
+	scope, ok := requestScope(c)
+	if !ok {
+		return
+	}
 	f := &model.AddressBookCollection{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -110,21 +130,30 @@ func (abc *AddressBookCollection) Update(c *gin.Context) {
 		return
 	}
 	u := service.AllService.UserService.CurUser(c)
-	//if f.UserId != u.Id {
-	//	response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
-	//	return
-	//}
+	flagOn := service.OrganizationsFeatureEnabled()
+	if flagOn {
+		f.UserId = u.Id
+	}
 	ex := service.AllService.AddressBookService.CollectionInfoById(f.Id)
 	if ex.Id == 0 {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
 	if ex.UserId != u.Id {
-		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+		if flagOn {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		} else {
+			response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+		}
 		return
 	}
 
-	err := service.AllService.AddressBookService.UpdateCollection(f)
+	var err error
+	if flagOn {
+		err = service.AllService.AddressBookService.UpdateCollectionInScope(scope, f)
+	} else {
+		err = service.AllService.AddressBookService.UpdateCollection(f)
+	}
 	if err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
@@ -144,6 +173,10 @@ func (abc *AddressBookCollection) Update(c *gin.Context) {
 // @Router /admin/my/address_book_collection/delete [post]
 // @Security token
 func (abc *AddressBookCollection) Delete(c *gin.Context) {
+	scope, ok := requestScope(c)
+	if !ok {
+		return
+	}
 	f := &model.AddressBookCollection{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -162,10 +195,19 @@ func (abc *AddressBookCollection) Delete(c *gin.Context) {
 	}
 	u := service.AllService.UserService.CurUser(c)
 	if ex.UserId != u.Id {
-		response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+		if service.OrganizationsFeatureEnabled() {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+		} else {
+			response.Fail(c, 101, response.TranslateMsg(c, "NoAccess"))
+		}
 		return
 	}
-	err := service.AllService.AddressBookService.DeleteCollection(ex)
+	var err error
+	if service.OrganizationsFeatureEnabled() {
+		err = service.AllService.AddressBookService.DeleteCollectionInScope(scope, ex)
+	} else {
+		err = service.AllService.AddressBookService.DeleteCollection(ex)
+	}
 	if err == nil {
 		response.Success(c, nil)
 		return

@@ -58,6 +58,7 @@ func isOrgUserValidationError(err error) bool {
 		errors.Is(err, service.ErrOrgUserNoUpdate),
 		errors.Is(err, service.ErrOrgUserUsernameInvalid),
 		errors.Is(err, service.ErrOrgUserUsernameExists),
+		errors.Is(err, service.ErrOrgUserEmailExists),
 		errors.Is(err, service.ErrOrgUserPasswordInvalid),
 		errors.Is(err, service.ErrOrgUserStatusInvalid),
 		errors.Is(err, service.ErrOrgUserStatusNotAllowed),

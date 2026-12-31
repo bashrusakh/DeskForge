@@ -355,40 +355,45 @@ func serverAuditText(value string, max int) string {
 }
 
 // ListChecked returns one page of server audit rows with the requested filters
-// and a deterministic order (created_at then id in the same direction).
-func (s *ServerAuditService) ListChecked(page, pageSize uint, f ServerAuditFilter) (*model.ServerAuditList, error) {
+// and a deterministic order (created_at then id in the same direction). Global
+// scope keeps the legacy unfiltered read; an organization scope reads only rows
+// of that organization > 0, so organization-0 and foreign rows are invisible.
+func (s *ServerAuditService) ListChecked(scope Scope, page, pageSize uint, f ServerAuditFilter) (*model.ServerAuditList, error) {
 	res := &model.ServerAuditList{ServerAudits: []*model.ServerAudit{}}
 	res.Page = int64(page)
 	res.PageSize = int64(pageSize)
-	tx := DB.Model(&model.ServerAudit{})
+	tx, err := ScopeQuery(DB.Model(&model.ServerAudit{}), scope)
+	if err != nil {
+		return res, err
+	}
 	if f.OperatorUserId != nil {
-		tx.Where("operator_user_id = ?", *f.OperatorUserId)
+		tx = tx.Where("operator_user_id = ?", *f.OperatorUserId)
 	}
 	if f.Action != "" {
-		tx.Where("action = ?", f.Action)
+		tx = tx.Where("action = ?", f.Action)
 	}
 	if f.ObjectGuid != "" {
 		// Stored GUIDs are canonical lower-case hex; match that form for an
 		// exact filter.
-		tx.Where("object_guid = ?", strings.ToLower(f.ObjectGuid))
+		tx = tx.Where("object_guid = ?", strings.ToLower(f.ObjectGuid))
 	}
 	if f.ObjectId != "" {
-		tx.Where("object_id like ?", "%"+f.ObjectId+"%")
+		tx = tx.Where("object_id like ?", "%"+f.ObjectId+"%")
 	}
 	if f.Result != "" {
-		tx.Where("result = ?", f.Result)
+		tx = tx.Where("result = ?", f.Result)
 	}
 	if !f.CreatedFrom.IsZero() {
-		tx.Where("created_at >= ?", f.CreatedFrom)
+		tx = tx.Where("created_at >= ?", f.CreatedFrom)
 	}
 	if !f.CreatedTo.IsZero() {
-		tx.Where("created_at < ?", f.CreatedTo)
+		tx = tx.Where("created_at < ?", f.CreatedTo)
 	}
 	switch f.SortOrder {
 	case "", "desc":
-		tx.Order("created_at DESC, id DESC")
+		tx = tx.Order("created_at DESC, id DESC")
 	case "asc":
-		tx.Order("created_at ASC, id ASC")
+		tx = tx.Order("created_at ASC, id ASC")
 	default:
 		return res, errors.New("unsupported sort_order")
 	}
@@ -401,27 +406,20 @@ func (s *ServerAuditService) ListChecked(page, pageSize uint, f ServerAuditFilte
 	return res, nil
 }
 
-// Delete removes one audit row. Audit rows are history, not mutable state:
-// the bounded retention purge covers server-observed rows like the other
-// audit tables, and an administrator can still delete rows explicitly.
-func (s *ServerAuditService) Delete(id uint) error {
+// Delete removes one audit row inside scope. Foreign and absent ids return the
+// same gorm.ErrRecordNotFound. Audit rows are history, not mutable state: the
+// bounded retention purge covers server-observed rows like the other audit
+// tables, and an administrator can still delete rows explicitly.
+func (s *ServerAuditService) Delete(scope Scope, id uint) error {
 	if id == 0 {
 		return errors.New("invalid id")
 	}
-	res := DB.Delete(&model.ServerAudit{}, id)
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		return gorm.ErrRecordNotFound
-	}
-	return nil
+	return deleteRowInScope[model.ServerAudit](DB, scope, id)
 }
 
-// BatchDelete removes the given audit rows; unknown ids are ignored.
-func (s *ServerAuditService) BatchDelete(ids []uint) error {
-	if len(ids) == 0 {
-		return nil
-	}
-	return DB.Where("id in (?)", ids).Delete(&model.ServerAudit{}).Error
+// BatchDelete removes the given audit rows inside scope. With organizations
+// enabled unknown or foreign ids reject the whole batch without changes; with
+// organizations disabled unknown ids are ignored (legacy behavior).
+func (s *ServerAuditService) BatchDelete(scope Scope, ids []uint) error {
+	return deleteRowsByIDsInScope[model.ServerAudit](DB, scope, ids, organizationsFeatureEnabled())
 }

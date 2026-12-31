@@ -59,7 +59,7 @@ func setupPeerClaimController(t *testing.T) (*gorm.DB, *controllerClaimLookup) {
 	}
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.Peer{}); err != nil {
+	if err := db.AutoMigrate(&model.Peer{}, &model.DeviceDeployment{}, &model.Organization{}); err != nil {
 		t.Fatalf("migrate peer table: %v", err)
 	}
 	previousDB, previousServices := service.DB, service.AllService

@@ -18,8 +18,12 @@ type quotaTestEnv struct {
 func newQuotaTestEnv(t *testing.T) *quotaTestEnv {
 	t.Helper()
 	env := newLicenseTestEnv(t)
-	if err := env.db.AutoMigrate(&model.User{}, &model.Peer{}, &model.AddressBook{}); err != nil {
+	if err := env.db.AutoMigrate(&model.User{}, &model.Peer{}, &model.AddressBook{}, &model.MutationGuard{}); err != nil {
 		t.Fatalf("migrate quota models: %v", err)
+	}
+	if err := env.db.Where("name = ?", model.MutationGuardGlobal).
+		FirstOrCreate(&model.MutationGuard{Name: model.MutationGuardGlobal}).Error; err != nil {
+		t.Fatalf("seed global mutation guard: %v", err)
 	}
 	previousServices := AllService
 	t.Cleanup(func() { AllService = previousServices })

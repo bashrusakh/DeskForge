@@ -163,3 +163,66 @@ func AllByIDsInScope[T any](db *gorm.DB, scope Scope, ids []uint) ([]T, error) {
 	}
 	return rows, nil
 }
+
+// deleteRowInScope deletes one row of T by primary key inside scope. A foreign
+// or absent id returns gorm.ErrRecordNotFound.
+func deleteRowInScope[T any](db *gorm.DB, scope Scope, id uint) error {
+	if db == nil {
+		return fmt.Errorf("%w: database is nil", ErrScopeInvalid)
+	}
+	if id == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	tx, err := ScopeQuery(db.Model(new(T)), scope)
+	if err != nil {
+		return err
+	}
+	res := tx.Where("id = ?", id).Delete(new(T))
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
+// deleteRowsByIDsInScope deletes rows of T by ids. With organizations enabled
+// every distinct id must exist inside scope before anything is deleted, in one
+// transaction, so a mixed, foreign or unknown batch rejects with
+// gorm.ErrRecordNotFound and changes nothing. With organizations disabled it
+// preserves the legacy partial delete (matching ids are removed and unknown
+// ids ignored).
+func deleteRowsByIDsInScope[T any](db *gorm.DB, scope Scope, ids []uint, organizationsEnabled bool) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	if db == nil {
+		return fmt.Errorf("%w: database is nil", ErrScopeInvalid)
+	}
+	if !organizationsEnabled {
+		return db.Where("id in (?)", ids).Delete(new(T)).Error
+	}
+	if err := scope.Validate(); err != nil {
+		return err
+	}
+	unique := make([]uint, 0, len(ids))
+	seen := make(map[uint]struct{}, len(ids))
+	for _, id := range ids {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		if _, err := AllByIDsInScope[T](tx, scope, unique); err != nil {
+			return err
+		}
+		scoped, err := ScopeQuery(tx.Model(new(T)), scope)
+		if err != nil {
+			return err
+		}
+		return scoped.Where("id IN ?", unique).Delete(new(T)).Error
+	})
+}

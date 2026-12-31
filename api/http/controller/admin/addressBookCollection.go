@@ -49,6 +49,10 @@ func (abc *AddressBookCollection) Detail(c *gin.Context) {
 // @Router /admin/address_book_collection/create [post]
 // @Security token
 func (abc *AddressBookCollection) Create(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	f := &model.AddressBookCollection{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -64,8 +68,16 @@ func (abc *AddressBookCollection) Create(c *gin.Context) {
 		return
 	}
 	t := f
-	err := service.AllService.AddressBookService.CreateCollection(t)
+	var err error
+	if service.OrganizationsFeatureEnabled() {
+		err = service.AllService.AddressBookService.CreateCollectionInScope(scope, t)
+	} else {
+		err = service.AllService.AddressBookService.CreateCollection(t)
+	}
 	if err != nil {
+		if failAdminValidation(c, err) {
+			return
+		}
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}
@@ -127,6 +139,10 @@ func (abc *AddressBookCollection) List(c *gin.Context) {
 // @Router /admin/address_book_collection/update [post]
 // @Security token
 func (abc *AddressBookCollection) Update(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	f := &model.AddressBookCollection{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -142,8 +158,16 @@ func (abc *AddressBookCollection) Update(c *gin.Context) {
 		return
 	}
 	t := f //f.ToAddressBookCollection()
-	err := service.AllService.AddressBookService.UpdateCollection(t)
+	var err error
+	if service.OrganizationsFeatureEnabled() {
+		err = service.AllService.AddressBookService.UpdateCollectionInScope(scope, t)
+	} else {
+		err = service.AllService.AddressBookService.UpdateCollection(t)
+	}
 	if err != nil {
+		if failAdminValidation(c, err) {
+			return
+		}
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}
@@ -162,6 +186,10 @@ func (abc *AddressBookCollection) Update(c *gin.Context) {
 // @Router /admin/address_book_collection/delete [post]
 // @Security token
 func (abc *AddressBookCollection) Delete(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	f := &model.AddressBookCollection{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -178,9 +206,17 @@ func (abc *AddressBookCollection) Delete(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
-	err := service.AllService.AddressBookService.DeleteCollection(ex)
+	var err error
+	if service.OrganizationsFeatureEnabled() {
+		err = service.AllService.AddressBookService.DeleteCollectionInScope(scope, ex)
+	} else {
+		err = service.AllService.AddressBookService.DeleteCollection(ex)
+	}
 	if err == nil {
 		response.Success(c, nil)
+		return
+	}
+	if service.OrganizationsFeatureEnabled() && failAdminValidation(c, err) {
 		return
 	}
 	response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())

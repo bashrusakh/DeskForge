@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"rustdesk-server/api/global"
 	apiReq "rustdesk-server/api/http/request/api"
@@ -27,15 +28,21 @@ type WebClient struct {
 // @Router /server-config [post]
 // @Security BearerAuth
 func (i *WebClient) ServerConfig(c *gin.Context) {
+	scope, ok := requestScope(c)
+	if !ok {
+		return
+	}
 	u := service.AllService.UserService.CurUser(c)
 
 	peers := map[string]*api.WebClientPeerPayload{}
-	abs, err := service.AllService.AddressBookService.ListByUserIdAndCollectionId(u.Id, 0, 1, 100)
+	abs, err := service.AllService.AddressBookService.ListInScope(scope, 1, 100, func(tx *gorm.DB) {
+		tx.Where("user_id = ? and collection_id = ?", u.Id, 0)
+	})
 	if err != nil {
 		response.FailStatus(c, http.StatusInternalServerError, http.StatusInternalServerError, "failed to load peers")
 		return
 	}
-	if err := service.AllService.AddressBookService.MarkDeletedPeerDevices(abs.AddressBooks); err != nil {
+	if err := service.AllService.AddressBookService.MarkDeletedPeerDevicesInScope(scope, abs.AddressBooks); err != nil {
 		response.FailStatus(c, http.StatusInternalServerError, http.StatusInternalServerError, "failed to load peers")
 		return
 	}
@@ -83,7 +90,23 @@ func (i *WebClient) SharedPeer(c *gin.Context) {
 		response.Fail(c, 101, "share expired")
 		return
 	}
-	deleted, err := (&service.PeerService{}).DeletedPeerIds([]string{sr.PeerId})
+	deletedScope := service.GlobalScope()
+	if service.OrganizationsFeatureEnabled() {
+		ownerOrg, err := service.AllService.AddressBookService.ValidateSharedPeerOrganization(sr)
+		if err != nil {
+			response.Fail(c, 101, "share not found")
+			return
+		}
+		if ownerOrg > 0 {
+			ownerScope, scopeErr := service.OrgScope(ownerOrg)
+			if scopeErr != nil {
+				response.Fail(c, 101, "share not found")
+				return
+			}
+			deletedScope = ownerScope
+		}
+	}
+	deleted, err := (&service.PeerService{}).DeletedPeerIdsInScope(deletedScope, []string{sr.PeerId})
 	if err != nil {
 		response.FailStatus(c, http.StatusInternalServerError, http.StatusInternalServerError, "failed to load peer")
 		return

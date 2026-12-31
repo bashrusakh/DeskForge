@@ -598,7 +598,7 @@ func TestAuditConnStockClientSessionFlow(t *testing.T) {
 		t.Fatalf("closed row = %+v, want the close time and preserved fields", row)
 	}
 
-	history, err := service.AllService.AuditService.AuditConnListChecked(1, 10, nil)
+	history, err := service.AllService.AuditService.AuditConnListChecked(service.GlobalScope(), 1, 10, nil)
 	if err != nil {
 		t.Fatalf("load admin audit history: %v", err)
 	}

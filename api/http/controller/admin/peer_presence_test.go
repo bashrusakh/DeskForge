@@ -38,7 +38,7 @@ func setupPresenceAdminDB(t *testing.T) *gorm.DB {
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	if err := db.AutoMigrate(
 		&model.User{}, &model.Group{}, &model.LoginLog{}, &model.Peer{}, &model.PresenceSnapshot{},
-		&model.AddressBook{},
+		&model.AddressBook{}, &model.DeviceDeployment{}, &model.Organization{},
 	); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}

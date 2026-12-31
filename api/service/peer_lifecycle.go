@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"rustdesk-server/api/model"
 )
@@ -89,14 +90,34 @@ func peerAuditUnknown(operator *model.User, action string, peer *model.Peer, rea
 // confirmed state updates the projection (hbbs_status/hbbs_status_at) and
 // writes a success audit entry, in one transaction. Any unconfirmed outcome
 // writes an unknown audit entry, keeps the projection unchanged and returns an
-// error. Repeating the same request is idempotent: the command is applied again
-// and the read-back confirms the same state.
+// error. Repeating the same request at an already confirmed state is an
+// idempotent success without a new success audit entry.
 func (ps *PeerService) SetHbbsStatus(rowId uint, status int, operator *model.User) error {
+	if organizationsFeatureEnabled() {
+		scope, err := derivedScopeForActor(operator)
+		if err != nil {
+			return err
+		}
+		return ps.SetHbbsStatusInScope(scope, rowId, status, operator)
+	}
+	return ps.setHbbsStatus(GlobalScope(), rowId, status, operator)
+}
+
+// SetHbbsStatusInScope applies the status transition only to a matched peer row
+// inside scope. Foreign and absent rows return the same not-found error.
+func (ps *PeerService) SetHbbsStatusInScope(scope Scope, rowId uint, status int, operator *model.User) error {
+	if err := scope.Validate(); err != nil {
+		return err
+	}
+	return ps.setHbbsStatus(scope, rowId, status, operator)
+}
+
+func (ps *PeerService) setHbbsStatus(scope Scope, rowId uint, status int, operator *model.User) error {
 	if rowId == 0 || (status != 0 && status != 1) {
 		return errors.New("invalid peer status")
 	}
 	var peer model.Peer
-	if err := DB.Where("row_id = ?", rowId).First(&peer).Error; err != nil {
+	if err := FirstInScope(DB, scope, &peer, "row_id = ?", rowId); err != nil {
 		return err
 	}
 	if peer.Guid == nil || *peer.Guid == "" || peer.MatchState != model.PeerMatchStateMatched {
@@ -123,25 +144,50 @@ func (ps *PeerService) SetHbbsStatus(rowId uint, status int, operator *model.Use
 		return fmt.Errorf("%w: read back does not show status %d", ErrPeerLifecycleUnconfirmed, status)
 	}
 	at := time.Now().Unix()
+	writeAttempted := false
 	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
-		res := tx.Model(&model.Peer{}).Where("row_id = ?", peer.RowId).
-			UpdateColumns(map[string]any{"hbbs_status": registration.Status, "hbbs_status_at": at})
+		scoped, err := ScopeQuery(tx.Model(&model.Peer{}), scope)
+		if err != nil {
+			return err
+		}
+		var current model.Peer
+		if err := scoped.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
+			Where("row_id = ? AND guid = ? AND match_state = ?", peer.RowId, guid, model.PeerMatchStateMatched).
+			First(&current).Error; err != nil {
+			return err
+		}
+		if current.HbbsStatus != nil && *current.HbbsStatus == registration.Status && current.HbbsStatusAt > 0 {
+			return nil
+		}
+		writeAttempted = true
+		updateQuery := tx.Model(&model.Peer{}).
+			Where("row_id = ? AND guid = ? AND match_state = ?", peer.RowId, guid, model.PeerMatchStateMatched)
+		if !scope.Global {
+			updateQuery = updateQuery.Where("organization_id = ?", scope.OrgId)
+		}
+		res := updateQuery.UpdateColumns(map[string]any{
+			"hbbs_status":    registration.Status,
+			"hbbs_status_at": at,
+		})
 		if res.Error != nil {
 			return res.Error
 		}
 		if res.RowsAffected == 0 {
-			// MySQL reports changed rows, not matched rows: an idempotent
-			// re-disable within the same second writes the stored values and
-			// affects zero rows. Distinguish that no-op from a vanished row.
+			countQuery, err := ScopeQuery(tx.Model(&model.Peer{}), scope)
+			if err != nil {
+				return err
+			}
 			var count int64
-			if err := tx.Model(&model.Peer{}).Where("row_id = ?", peer.RowId).Count(&count).Error; err != nil {
+			if err := countQuery.
+				Where("row_id = ? AND guid = ? AND match_state = ?", peer.RowId, guid, model.PeerMatchStateMatched).
+				Count(&count).Error; err != nil {
 				return err
 			}
 			if count == 0 {
 				return gorm.ErrRecordNotFound
 			}
 		}
-		entry := peerAuditEntry(operator, model.ServerAuditActionPeerStatus, &peer)
+		entry := peerAuditEntry(operator, model.ServerAuditActionPeerStatus, &current)
 		entry.Context.Count("status", int64(registration.Status))
 		return recordServerAudit(tx, entry)
 	})
@@ -150,14 +196,13 @@ func (ps *PeerService) SetHbbsStatus(rowId uint, status int, operator *model.Use
 	}
 	// A transaction error alone does not prove the rollback: verify whether the
 	// projection still carries its previous status and confirmation instant.
-	// Both fields are checked because an idempotent re-disable keeps the same
-	// status while still advancing the instant: comparing the status alone
-	// would misreport a committed update as a verified rollback.
+	// Both fields are checked because a committed update can leave the status
+	// equal while advancing the confirmation instant.
 	var after model.Peer
 	readErr := DB.Select("row_id", "hbbs_status", "hbbs_status_at").Where("row_id = ?", peer.RowId).First(&after).Error
-	rollbackVerified := readErr == nil &&
+	rollbackVerified := !writeAttempted || (readErr == nil &&
 		peerHbbsStatusEqual(after.HbbsStatus, peer.HbbsStatus) &&
-		after.HbbsStatusAt == peer.HbbsStatusAt
+		after.HbbsStatusAt == peer.HbbsStatusAt)
 	recordServerAuditBestEffort(serverAuditFailedEntry(
 		peerAuditEntry(operator, model.ServerAuditActionPeerStatus, &peer),
 		outcome, serverAuditFailureReason(outcome.closureErr), rollbackVerified,
@@ -169,7 +214,27 @@ func (ps *PeerService) SetHbbsStatus(rowId uint, status int, operator *model.Use
 // projection row. It returns the per-row outcome; an error is the not-found or
 // unconfirmed class and the row was kept on an unconfirmed result.
 func (ps *PeerService) DeleteDevice(rowId uint, operator *model.User) (PeerDeleteOutcome, error) {
-	outcome := ps.deleteDevice(rowId, operator)
+	if organizationsFeatureEnabled() {
+		scope, err := derivedScopeForActor(operator)
+		if err != nil {
+			return PeerDeleteOutcome{RowId: rowId, Result: PeerDeleteResultNotFound, Reason: ServerAuditReasonNotFound}, err
+		}
+		return ps.DeleteDeviceInScope(scope, rowId, operator)
+	}
+	return ps.deleteDeviceResult(GlobalScope(), rowId, operator)
+}
+
+// DeleteDeviceInScope removes one device registration only when its peer row
+// is inside scope; foreign and absent rows return the same not-found error.
+func (ps *PeerService) DeleteDeviceInScope(scope Scope, rowId uint, operator *model.User) (PeerDeleteOutcome, error) {
+	if err := scope.Validate(); err != nil {
+		return PeerDeleteOutcome{RowId: rowId, Result: PeerDeleteResultUnknown, Reason: ServerAuditReasonMutationFailed}, err
+	}
+	return ps.deleteDeviceResult(scope, rowId, operator)
+}
+
+func (ps *PeerService) deleteDeviceResult(scope Scope, rowId uint, operator *model.User) (PeerDeleteOutcome, error) {
+	outcome := ps.deleteDevice(scope, rowId, operator)
 	switch outcome.Result {
 	case PeerDeleteResultDeleted:
 		return outcome, nil
@@ -182,14 +247,56 @@ func (ps *PeerService) DeleteDevice(rowId uint, operator *model.User) (PeerDelet
 
 // BatchDeleteDevices processes every requested row independently and returns
 // one outcome per unique row id in request order. One row's failure does not
-// stop the others.
+// stop the others. With organizations enabled the controller uses
+// BatchDeleteDevicesInScope, which rejects an invalid batch before any HBBS
+// call; this legacy signature preserves flag-off partial behavior.
 func (ps *PeerService) BatchDeleteDevices(rowIds []uint, operator *model.User) []PeerDeleteOutcome {
+	if organizationsFeatureEnabled() {
+		scope, err := derivedScopeForActor(operator)
+		if err != nil {
+			return nil
+		}
+		outcomes, err := ps.BatchDeleteDevicesInScope(scope, rowIds, operator)
+		if err != nil {
+			return nil
+		}
+		return outcomes
+	}
 	requested := uniqueRowIds(rowIds)
 	outcomes := make([]PeerDeleteOutcome, 0, len(requested))
 	for _, rowId := range requested {
-		outcomes = append(outcomes, ps.deleteDevice(rowId, operator))
+		outcomes = append(outcomes, ps.deleteDevice(GlobalScope(), rowId, operator))
 	}
 	return outcomes
+}
+
+// BatchDeleteDevicesInScope validates every requested row exists inside scope
+// before the first HBBS call. A mixed, foreign or missing batch rejects as a
+// whole with no HBBS calls and no changes. A valid batch processes each row
+// independently and keeps the per-row outcome shape.
+func (ps *PeerService) BatchDeleteDevicesInScope(scope Scope, rowIds []uint, operator *model.User) ([]PeerDeleteOutcome, error) {
+	if err := scope.Validate(); err != nil {
+		return nil, err
+	}
+	requested := uniqueRowIds(rowIds)
+	if len(requested) > 0 {
+		scoped, err := ScopeQuery(DB.Model(&model.Peer{}), scope)
+		if err != nil {
+			return nil, err
+		}
+		var found []uint
+		if err := scoped.Where("row_id IN ?", requested).Pluck("row_id", &found).Error; err != nil {
+			return nil, err
+		}
+		if len(found) != len(requested) {
+			return nil, gorm.ErrRecordNotFound
+		}
+	}
+	outcomes := make([]PeerDeleteOutcome, 0, len(requested))
+	for _, rowId := range requested {
+		outcomes = append(outcomes, ps.deleteDevice(scope, rowId, operator))
+	}
+	return outcomes, nil
 }
 
 // peerAlreadyReconciled reports whether a row already carries the management
@@ -235,10 +342,10 @@ func deleteUnconfirmed(outcome *PeerDeleteOutcome, peer *model.Peer, operator *m
 //     context reason=already_absent.
 //
 // Tokens are never revoked here: a device UUID is not an account identity.
-func (ps *PeerService) deleteDevice(rowId uint, operator *model.User) PeerDeleteOutcome {
+func (ps *PeerService) deleteDevice(scope Scope, rowId uint, operator *model.User) PeerDeleteOutcome {
 	outcome := PeerDeleteOutcome{RowId: rowId}
 	var peer model.Peer
-	err := DB.Where("row_id = ?", rowId).First(&peer).Error
+	err := FirstInScope(DB, scope, &peer, "row_id = ?", rowId)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		outcome.Result = PeerDeleteResultNotFound
 		outcome.Reason = ServerAuditReasonNotFound
@@ -257,7 +364,8 @@ func (ps *PeerService) deleteDevice(rowId uint, operator *model.User) PeerDelete
 		outcome.Reason = ServerAuditReasonAlreadyGone
 		return outcome
 	}
-	if peer.Guid == nil || *peer.Guid == "" {
+	if peer.Guid == nil || *peer.Guid == "" ||
+		(peer.MatchState != model.PeerMatchStateMatched && peer.MatchState != model.PeerMatchStateRegistrationGone) {
 		outcome.Result = PeerDeleteResultUnknown
 		outcome.Reason = ServerAuditReasonNotFound
 		peerAuditUnknown(operator, model.ServerAuditActionPeerDelete, &peer, ServerAuditReasonNotFound)
@@ -276,7 +384,7 @@ func (ps *PeerService) deleteDevice(rowId uint, operator *model.User) PeerDelete
 		} else if !errors.Is(readErr, ErrPeerNotFound) {
 			return deleteUnconfirmed(&outcome, &peer, operator, ServerAuditReasonCommandUnconfirmed)
 		}
-		return reconcileDeletedPeer(&outcome, &peer, operator, false)
+		return reconcileDeletedPeer(scope, &outcome, &peer, operator, false)
 	case PeerMutationNotFound:
 		// The daemon reports the registration absent. Read it back before
 		// reconciling: a stale or racing answer must not clear a live
@@ -286,24 +394,56 @@ func (ps *PeerService) deleteDevice(rowId uint, operator *model.User) PeerDelete
 		} else if !errors.Is(readErr, ErrPeerNotFound) {
 			return deleteUnconfirmed(&outcome, &peer, operator, ServerAuditReasonCommandUnconfirmed)
 		}
-		return reconcileDeletedPeer(&outcome, &peer, operator, true)
+		return reconcileDeletedPeer(scope, &outcome, &peer, operator, true)
 	default:
 		return deleteUnconfirmed(&outcome, &peer, operator, ServerAuditReasonCommandUnconfirmed)
 	}
 }
 
-// reconcileDeletedPeer applies one confirmed absence to the projection. The
-// row update and its success audit entry share one transaction. A transaction
-// error alone does not prove the rollback, so the outcome is unknown unless the
-// commit is unconfirmed or every written column is verified unchanged.
-func reconcileDeletedPeer(outcome *PeerDeleteOutcome, peer *model.Peer, operator *model.User, alreadyAbsent bool) PeerDeleteOutcome {
+// reconcileDeletedPeer applies one confirmed absence to the projection inside
+// one short transaction. The row is fenced by (row_id, guid) and
+// match_state IN (matched, registration_gone), the existing owner, group and
+// assignment are cleared, presence/status are reset, organization ownership is
+// preserved and one success audit entry is written in the same transaction. A
+// concurrent retry that finds the row already reconciled returns idempotent
+// success without a new audit. A transaction error alone does not prove the
+// rollback, so the outcome is unknown unless the commit is unconfirmed or every
+// written column is verified unchanged.
+func reconcileDeletedPeer(scope Scope, outcome *PeerDeleteOutcome, peer *model.Peer, operator *model.User, alreadyAbsent bool) PeerDeleteOutcome {
 	outcome.Result = PeerDeleteResultDeleted
 	outcome.Reason = ""
 	if alreadyAbsent {
 		outcome.Reason = ServerAuditReasonAlreadyAbsent
 	}
+	alreadyGone := false
+	guid := ""
+	if peer.Guid != nil {
+		guid = *peer.Guid
+	}
 	txOutcome := serverAuditTransaction(func(tx *gorm.DB) error {
-		res := tx.Model(&model.Peer{}).Where("row_id = ?", peer.RowId).UpdateColumns(map[string]any{
+		scoped, err := ScopeQuery(tx.Model(&model.Peer{}), scope)
+		if err != nil {
+			return err
+		}
+		var current model.Peer
+		err = scoped.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
+			Where("row_id = ? AND guid = ? AND match_state IN ?", peer.RowId, guid,
+				[]int{model.PeerMatchStateMatched, model.PeerMatchStateRegistrationGone}).
+			First(&current).Error
+		if err != nil {
+			return err
+		}
+		if peerAlreadyReconciled(&current) {
+			alreadyGone = true
+			return nil
+		}
+		updateQuery := tx.Model(&model.Peer{}).
+			Where("row_id = ? AND guid = ? AND match_state IN ?", peer.RowId, guid,
+				[]int{model.PeerMatchStateMatched, model.PeerMatchStateRegistrationGone})
+		if !scope.Global {
+			updateQuery = updateQuery.Where("organization_id = ?", scope.OrgId)
+		}
+		res := updateQuery.UpdateColumns(map[string]any{
 			"user_id":          0,
 			"group_id":         0,
 			"assignment_state": model.PeerAssignmentStateNone,
@@ -319,13 +459,17 @@ func reconcileDeletedPeer(outcome *PeerDeleteOutcome, peer *model.Peer, operator
 		if res.RowsAffected == 0 {
 			return gorm.ErrRecordNotFound
 		}
-		entry := peerAuditEntry(operator, model.ServerAuditActionPeerDelete, peer)
+		entry := peerAuditEntry(operator, model.ServerAuditActionPeerDelete, &current)
 		if alreadyAbsent {
 			entry.Context.Reason(ServerAuditReasonAlreadyAbsent)
 		}
 		return recordServerAudit(tx, entry)
 	})
 	if txOutcome.txErr == nil {
+		if alreadyGone {
+			outcome.Result = PeerDeleteResultDeleted
+			outcome.Reason = ServerAuditReasonAlreadyGone
+		}
 		return *outcome
 	}
 	// The registration is gone at HBBS; only the projection write is

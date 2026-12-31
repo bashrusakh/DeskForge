@@ -169,7 +169,32 @@ guards. Native `/api` routes and the personal `/my/*` routes are unchanged. The
 admin UI menu is projected from the same role model the API guards
 (`route_names` in the login payload), not a literal copy of its route list:
 some API-only surfaces have no page (server audit, for example), and the account
-directory read backs shared components rather than a page of its own.
+directory read backs shared components rather than a page of its own. With
+organizations enabled, a persisted `org_admin` of its own enabled organization
+also gets read-only access to that organization's login history, connection/file
+audit and server audit lists (organization > 0 rows only); log deletion and ACL
+administration remain global-staff administrator actions. With organizations
+enabled, an `org_admin` may also manage peers of its own enabled organization
+(`GET /api/admin/peer/list`, `GET /api/admin/peer/detail/{id}` and
+`POST /api/admin/peer/update|assign|status|delete|batchDelete`), device groups
+(`/api/admin/device_group/*`) and device API tokens
+(`/api/admin/device_token/*`); injected `org_id` query values are ignored for
+it. `peer/create` and `peer/import` remain global-staff-only. User groups
+(`/api/admin/group/*`) remain on the existing administrator-only global-staff
+guard: `org_admin` and `org_member` are denied, and the `org_admin` route
+whitelist stays limited to peers, device groups and device API tokens. Global
+staff must supply the validated `org_id` query parameter when creating a user
+group, device group or device API token (missing, malformed, unknown or
+disabled selections return the bounded `101` Params error). With organizations
+enabled, a created user group stores that validated `organization_id`
+transactionally and no organization-0 user group is created; user-group update
+writes only the form's `name` and `type` fields, never `organization_id`, and
+update/delete of a missing or out-of-scope target returns the not-found
+envelope without mutating the target. Global administrators and operators keep
+the legacy `GlobalScope` for device groups and device tokens, and global
+administrators keep it for user groups. `org_member` is denied on these admin
+routes, and flag-off keeps the original guard and organization-0 user-group
+behavior.
 
 Upgrading from the single `is_admin` flag (schema 309) keeps former admins as
 `admin` and makes every other account `self-service`; the legacy column is
@@ -179,9 +204,12 @@ projection of `role = 'admin'`; it is never written back.
 
 ## Organization portal (stage 3)
 
-The schema stays at version 313 (the stage-1 `organizations` root table,
-`users.organization_id` and `users.org_role`); stage 3 adds no migration and no
-UI. It is controlled by `app.organizations-enabled`
+The organization portal was introduced with schema 313 (the stage-1
+`organizations` root table, `users.organization_id` and `users.org_role`);
+schema 314 adds the organization data-plane columns, indexes, canonical
+identity keys and startup attribution described under
+[Secrets and schema](#secrets-and-schema). Stage 3 adds no UI. It is controlled
+by `app.organizations-enabled`
 (`RUSTDESK_API_APP_ORGANIZATIONS_ENABLED`, default `false`). With the flag off,
 none of the organization routes below are registered, existing routes and
 single-tenant behavior are unchanged, and authenticated requests, including
@@ -202,12 +230,12 @@ guards:
 | `GET /api/admin/organization/list` | Global administrator only; paginated organizations without secrets |
 | `POST /api/admin/organization/create` | Global administrator only; trims name (1–128 characters), validates `seat_limit >= 0`, creates organization plus default/share groups transactionally and writes a server-observed audit entry |
 | `GET /api/admin/organization/detail/{id}` | Global administrator only; absent and invalid ids use the same not-found response |
-| `POST /api/admin/organization/update` | Global administrator only; optional `name`, `seat_limit` and `status` (`0` disabled, `1` enabled/re-enabled); audited |
-| `POST /api/admin/organization/disable` | Global administrator only; disables organization and revokes non-global member sessions/tokens in the same audited transaction |
+| `POST /api/admin/organization/update` | Global administrator only; optional `name`, `seat_limit` and `status` (`0` disabled with the same revocation as `/disable`, `1` enabled/re-enabled); audited |
+| `POST /api/admin/organization/disable` | Global administrator only; in one audited transaction disables the organization, deletes non-global member sessions/tokens and MFA challenges, revokes active device API tokens and deletes unconsumed device deployments (consumed deployments stay); re-enabling restores none of the revoked credentials or deployments |
 | `GET /api/admin/org/current` | Read-only selected/own organization metadata |
-| `GET /api/admin/org/license` | Read-only license projection: state, expiry, complete known granted and denied license features, quotas and only this organization's usage/seats; excludes artifact, hash, scope, license id, public keys and other organizations' usage |
+| `GET /api/admin/org/license` | Read-only license projection: state, expiry, complete known granted and denied license features, quotas and only this organization's usage/seats; device quotas count peers owned by the organization (`peers.organization_id`) with the same managed/assignment predicates as global usage; excludes artifact, hash, scope, license id, public keys and other organizations' usage |
 | `GET /api/admin/org/users` | Read-only paginated organization members; excludes global staff accounts and organization 0; not gated by the `multi_user` feature |
-| `GET /api/admin/org/dashboard` | Organization-only counters: users/statuses, groups, device groups and devices attributed by verified owner, else device group, else server-level |
+| `GET /api/admin/org/dashboard` | Organization-only counters: users/statuses, groups, device groups and catalog devices owned by the organization (`peers.organization_id`) |
 | `POST /api/admin/org/users/create` | `org_admin` own organization or global administrator validated `org_id`; creates a self-service member with org role `org_admin`/`org_member`, an organization-owned group or the organization default group, optional bcrypt password, optional status `1`/`2`; requires `multi_user` unless the activation profile is `off`, rejects enforced expired licenses, enforces seat and global user quotas, audited |
 | `POST /api/admin/org/users/update` | Optional `username`, `email`, `nickname`, `remark`, `group_id` and `org_role` pointers; status, global role and `organization_id` are not writable; self organization-role changes and last-active-`org_admin` demotion are refused; organization-role changes revoke target tokens in the same transaction; audited |
 | `POST /api/admin/org/users/status` | Sets status `1` enabled or `2` disabled/blocked; self status changes and disabling the last active `org_admin` are refused; disabling revokes all target sessions/tokens in the same transaction; audited |
@@ -238,7 +266,11 @@ organization administration routes (`/api/admin/org/users/*`) and
 organization-mode provisioning paths. The unchanged legacy
 global-administrator account routes (`POST /api/admin/user/update`, `/status`,
 `/delete`) remain admin-only and outside these organization invariants; a global
-administrator acting through `/api/admin/org/users/*` is covered. The shared
+administrator acting through `/api/admin/org/users/*` is covered. While
+organizations are enabled, a global staff account at organization 0 cannot be
+demoted to self-service through those legacy update paths: the request is
+refused with a bounded error and no row change, while flag-off preserves the
+legacy demotion behavior. The shared
 service scope requires a non-zero `OrgId` (or explicit global scope) and rejects
 zero/invalid scope instead of matching all rows; direct object reads and batch
 helpers return not-found for foreign ids and reject a mixed batch as a whole.
@@ -301,14 +333,81 @@ batch coverage, and IDOR tests cover every new organization user endpoint. The
 exhaustive route matrix classifies every registered route template into exactly
 one of `public`, `personal`, `global-admin`, `org`, `device-token` or
 `capability`; an unlisted route fails the router test rather than falling into a
-default class. Stage 4 data-plane isolation and stage 5 organization UI are not
-part of this surface. Known stage 4 residual gaps include OAuth existing-account
-email matching that can link a provider identity to an existing account in
-another organization, legacy data-plane/native/peer/simple-data/device-token and
-ACL surfaces that are not yet organization-isolated, remaining
-`DefaultGroupIdFor`/group assignment paths, and the multi-organization
-public-registration policy boundary; stage 3 intentionally does not change those
-existing OAuth email-match semantics.
+default class. Stage 5 organization UI is not part of this surface. Stage 4
+data-plane isolation is delivered in bounded packages; ACL evaluation and
+administration, log visibility and audit attribution, peer organization
+lifecycle and peer admin org_admin scoping, device groups, device API tokens,
+the device deploy/deploy-policy/CLI APIs, and Stage 3 device attribution on
+`peers.organization_id` are organization-isolated while the flag is on. Known
+residual gaps include OAuth
+existing-account email matching that can link a provider identity to an existing
+account in another organization, remaining `DefaultGroupIdFor`/group assignment
+paths, and the multi-organization public-registration policy boundary; stage 3
+intentionally does not change those existing OAuth email-match semantics.
+
+## Peer organization and lifecycle (stage 4)
+
+`peers.organization_id` is the single authoritative device owner (`0` means
+unassigned/server-level and is visible only to global staff). The column is
+hidden from JSON and no peer request form accepts `organization_id`.
+
+- **Set once.** A new peer row receives an organization from a **consumed**
+  `device_deployments` reservation only when `id`, canonical lower-case
+  `uuid_hex` and canonical lower-case `pk_hex` match exactly, the reservation's
+  organization is positive and enabled, and the row is created by the peer
+  claim path or import (both read the public key through `peer-get`). Projection
+  sync inserts unseen rows from the lean snapshot without a public key: when a
+  consumed reservation matches `id + uuid_hex`, it performs a bounded
+  `peer-get` point read **before** the short insert transaction to confirm
+  `pk_hex`; an unavailable, unmatched or empty public key leaves the row at
+  organization 0 so it can be claimed later. A public key is never fetched
+  inside a database transaction and no point read is made without a matching
+  consumed reservation. `AssignDevice` sets organization 0 -> O from the
+  target self-service owner or device-group organization O: the owner must be
+  an enabled self-service account with a valid organization role in O (global
+  staff can never be assigned as an owner), the device group must belong to O,
+  both organizations must match, and global staff assignments keep the same
+  ownership checks. An existing organization 0 row may be claimed only while
+  its existing owner/group are absent or belong to O; a downgrade-state row
+  whose owner/group belong elsewhere is refused and concurrent claim losers are
+  refused by the row lock and conditional `organization_id = 0` update.
+- **Never changed afterward.** API operations do not transfer devices between
+  organizations; clearing the owner/group and `peer_delete` preserve the
+  organization. Projection sync and claim resolution update only HBBS fields
+  (identity, match state, presence, status) and never overwrite organization,
+  owner, group, assignment, alias or note; `PeerService.Update`, `UpdateAdmin`
+  and import use explicit column allowlists without `organization_id`.
+- **Lifecycle fencing and audit.** All HBBS loopback commands (`peer_status`,
+  `peer_delete`, read-back `peer-get`) run before the short database
+  transaction; the transaction fences the row by `guid`/match state, applies
+  the transition and writes the success audit entry atomically. An unavailable
+  or ambiguous HBBS answer leaves the projection unchanged and records only a
+  best-effort failure/unknown audit entry. Repeated status/delete/assign
+  requests at the already reached state are idempotent successes without a new
+  success audit, and delete reconcile accepts `guid` with `match_state IN
+  (matched, registration_gone)`. `peer/batchDelete` with organizations enabled
+  pre-validates that every requested row exists inside the caller's scope
+  before the first HBBS call; a mixed, foreign or missing batch is rejected as
+  a whole with no HBBS calls and no changes, while flag-off keeps the legacy
+  per-row partial behavior. All `peer_*` server audit entries (including
+  failure/unknown entries) carry the peer's organization at event time,
+  `0` when unassigned; contexts remain typed counts/state/reason/id transitions
+  only.
+- **Admin scope.** With organizations enabled, peer list/detail/update/assign/
+  status/delete/batchDelete admit an `org_admin` for its own enabled
+  organization (query/body `org_id` values are ignored) or global staff with
+  the legacy `GlobalScope`; foreign and absent rows return the same not-found
+  envelope with no side effect. `peer/create` and `peer/import` remain
+  global-staff-only, and a legacy-created peer row is unassigned
+  (`organization_id = 0`). Flag-off keeps the original operator guard.
+- **Stage 3 device attribution.** Organization dashboard, license usage and
+  quota counts read `peers.organization_id` directly (no owner/group join-CASE):
+  dashboard counts catalog peers owned by the organization; organization
+  `managed_devices` uses the global predicate `(user_id > 0 OR group_id > 0)
+  AND match_state <> registration_gone`; organization `assignments` uses
+  `user_id > 0 AND match_state <> registration_gone`. Registration-gone,
+  organization-0 and foreign peers are excluded. The historical schema-313
+  backfill remains historical; no retroactive reattribution is performed.
 
 ## Local server commands
 
@@ -363,7 +462,12 @@ token, expiry and peer checks. The browser uses the normal RustDesk salted
 SHA-256 challenge-response login, with the password held in session memory.
 Neither the guest credential nor its derived hash is saved in browser storage.
 Share links do not bypass the HBBS require-login policy; when enabled, the
-browser must already hold a valid account session for the server.
+browser must already hold a valid account session for the server. While
+organizations are enabled, `POST /api/shared-peer` also rejects a share whose
+owner account is disabled or whose owner organization (when positive) is
+missing or disabled, as well as a cross-organization peer. The share record is
+kept, so an unexpired link becomes valid again once the owner and organization
+are re-enabled.
 
 An omitted format (or explicit `"hash"`) retains the legacy Base64
 precomputed credential contract: exchange returns the original `peer.tmppwd`.
@@ -511,9 +615,10 @@ flag off (the default) a presented switch code changes nothing. With it on, a
 live verifier may convert a pure permission denial (`no_grant`,
 `anonymous_assigned`, `unassigned_login_required`,
 `unassigned_admin_required`) into an allow with reason `switch_bypass`; it
-never overrides a validity denial (invalid, disabled, unknown or missing
-registration, quarantined/gone registration, blocked or unverified assignment,
-invalid session, evaluation error). The access admin API edits only the
+never overrides a validity, organization or state denial (invalid, disabled,
+unknown or missing registration, quarantined/gone registration, blocked or
+unverified assignment, `organization_mismatch`, invalid session, evaluation
+error). The access admin API edits only the
 unassigned mode and the rule/grant rows; `SwitchBypass` stays read-only and no
 endpoint changes it (see [Access control administration](#access-control-administration)).
 
@@ -565,6 +670,20 @@ unreachable the mode stays uninitialized (unassigned devices are denied,
 fail-closed), a fixed message is logged, and the read is retried on the next
 projection sync tick (every 10 s while uninitialized).
 
+**Organizations enabled.** A tenant (`self-service`) admission decision requires
+the persisted principal's valid `org_role`, an existing enabled organization,
+and a target peer whose `peers.organization_id` equals that organization;
+another organization, organization 0 or a disabled organization denies with
+`organization_mismatch`, which `SwitchBypass` never overrides. A verified owner
+must be a self-service account of the same enabled organization: a missing
+owner remains `assigned_user_blocked`, a foreign or global-staff owner is
+`organization_mismatch`, and a disabled same-organization owner stays
+`assigned_user_blocked`. User-group rules and device-group grants are loaded for
+a tenant only when both groups, the device group and the non-global-staff
+grantee belong to the same organization > 0; legacy cross-organization and
+organization-0 rows stay stored but are inert. Global staff, anonymous requests
+and flag-off installs keep the legacy matrix and global unassigned policy.
+
 Endpoints under `/api/admin/access` (all administrator-only):
 
 | Method and path | Behavior |
@@ -573,10 +692,10 @@ Endpoints under `/api/admin/access` (all administrator-only):
 | `POST /policy` | `{unassigned, require_deployment?}` updates the unassigned mode after validating `any`, `logged_in` or `admin_only`, and the deployment gate when the optional boolean is present; an omitted `require_deployment` keeps its stored value. `switch_bypass` stays read-only (disabled by decision) |
 | `POST /policy/reset` | re-derives the unassigned mode from the CURRENT HBBS `MUST_LOGIN` (`Y` -> `logged_in`, `N` -> `any`), audits it like `POST /policy`, and returns the updated policy view; `503` when HBBS is unavailable |
 | `GET /user_group_rule/list` | page of directional rules; filters `from_group_id`, `to_group_id` |
-| `POST /user_group_rule/create` | `{from_group_id,to_group_id}`; both groups must exist and the pair must be unique; a self pair is the intra-group rule |
+| `POST /user_group_rule/create` | `{from_group_id,to_group_id}`; both groups must exist and the pair must be unique; a self pair is the intra-group rule; with organizations enabled both groups must belong to the same organization > 0 (cross-organization/organization-0 creation is rejected) |
 | `POST /user_group_rule/delete` | `{id}` |
 | `GET /device_group_grant/list` | page of grants; filters `device_group_id`, `grantee_type`, `grantee_id` |
-| `POST /device_group_grant/create` | `{device_group_id,grantee_type,grantee_id}`; the device group and the user or group grantee must exist and the triple must be unique |
+| `POST /device_group_grant/create` | `{device_group_id,grantee_type,grantee_id}`; the device group and the user or group grantee must exist and the triple must be unique; with organizations enabled both must belong to the same organization > 0 and a user grantee must not be global staff |
 | `POST /device_group_grant/delete` | `{id}` |
 | `GET /report` | pre-activation report; `page`/`page_size` page its unverified list (hard cap 100) |
 
@@ -586,10 +705,14 @@ are the effective values (`page=0` is served and echoed as page 1).
 Every mutation writes a server-observed audit entry (`access_policy_update`,
 `user_group_rule_create`/`_delete`, `device_group_grant_create`/`_delete`) with
 the actual operator, the observed result and bounded id context, in the same
-transaction as the mutation. A policy update records every changed field's
+transaction as the mutation. `server_audits.organization_id` is the shared
+organization of the rule or grant target (0 for organization-0 or legacy
+conflicting rows), and failure/unknown best-effort entries use the same known
+organization context. A policy update records every changed field's
 transition (`unassigned=old->new`, with an empty old mode when the row did not
 exist, and `require_deployment=old->new` for a boolean change). A rejected
-request (unknown group, duplicate pair/triple) writes nothing.
+request (unknown group, duplicate pair/triple, flag-on cross-organization or
+organization-0 reference) writes nothing.
 
 `require_deployment` gates only **new** registrations: when on, HBBS must
 present a matching deployment record for a peer id it is about to register
@@ -754,6 +877,20 @@ also 404, never a confirmed success. A closed row whose `conn_id` was reused is
 never rewritten. Rows with a NULL GUID (created before schema 290) are never
 matched, so no GUID is attributed retroactively.
 
+With organizations enabled, a newly inserted client audit row takes
+`organization_id` from the peer resolved for its `registration_guid` through the
+indexed peer lookup (organization 0 when the GUID is null/unknown or the peer is
+unassigned); update, close, deduplication and historical rows keep their stored
+organization and are never re-attributed. `login_logs.organization_id` is
+written at session issuance from the account's organization (0 for global
+staff). The admin audit lists are readable by global staff with their existing
+guards and, while the flag is on, read-only by an `org_admin` for its own
+enabled organization's organization > 0 rows only; organization-0 rows and
+foreign organizations stay invisible to it, and log deletion remains
+administrator-only. With organizations enabled a batch delete validates every
+id inside scope first and rejects a mixed or unknown batch with no changes;
+flag-off keeps the legacy partial delete.
+
 These rows are untrusted historical client claims, not verified session facts:
 `source=client` marks the reporter. The admin audit lists are the only
 visibility surface; administrators can delete rows and the maintenance pass
@@ -774,6 +911,16 @@ requested row number), the observed `result` (`success`, `failure`, `unknown`,
 `partial`) and a bounded key=value `context`. Context is assembled only from
 typed server values (counts, state names, reason classes): it never contains
 tokens, keys, passwords, client IPs or raw request payloads.
+
+Each row records `organization_id` of the audited object when the action has one
+(`organization_*`, `organization_user_*`, access-group/device-group delete and
+access rule/grant mutations, `device_token_create`/`device_token_revoke`,
+`device_deploy`/`device_deploy_consume`/`device_cli` token or deployment
+organization, `my_session_revoke` peer organization, legacy `user_delete`
+target organization), and 0 for global/legacy rows and actions without an
+organization (`access_policy_update`, `backup_export`, server commands);
+failure/unknown best-effort entries use the same known organization context
+(0 when unknown).
 
 Recorded actions:
 
@@ -808,8 +955,10 @@ A second row never contradicts a row the transaction may have committed: an
 ambiguous outcome is always recorded as `unknown`. The post-transaction entry
 is best effort and never changes the operation's returned error.
 `GET /api/admin/server_audit/list` is available to administrators and the
-read-only auditor role; the `delete`/`batchDelete` routes are administrator-only.
-There is no personal list. Administrators can delete rows explicitly, and the
+read-only auditor role, and while organizations are enabled read-only to an
+`org_admin` for its own enabled organization's organization > 0 rows; the
+`delete`/`batchDelete` routes are administrator-only (an `org_admin` receives
+403). There is no personal list. Administrators can delete rows explicitly, and the
 maintenance pass purges rows older than the configured audit retention window
 (default 90 days; 0 keeps them). Neither is an immutability guarantee: an
 administrator can delete audit rows, including the rows of their own actions,
@@ -821,24 +970,39 @@ where the database itself enforces that, not by policy of this API.
 
 Device management endpoints use a device API token: a credential separate from
 a user session (`api-token`/JWT). Administration is under
-`/api/admin/device_token` and is available to administrators and operators:
+`/api/admin/device_token` and is available to administrators and operators;
+with organizations enabled, an `org_admin` may list, create and revoke tokens
+of its own enabled organization only and any `org_id` query value is ignored.
+Global staff keep the legacy unfiltered list/revoke and must supply the
+validated `org_id` query parameter on create (the selected organization must
+exist and be enabled; missing, malformed, unknown or disabled values return the
+bounded `101` Params error). The response JSON is unchanged and does not expose
+`organization_id`.
 
 | Method and path | Behavior |
 | --- | --- |
-| `GET /list` | page of token metadata (`name`, canonical `scopes`, creator, expiry, revocation and last use); never the secret or hash |
-| `POST /create` | `{name, scopes, expires_at?}`; returns the row plus the plaintext `secret` exactly once |
-| `POST /revoke` | `{id}`; marks the token revoked (an already revoked token is an idempotent success) and removes its unconsumed deployment rows in the same transaction |
+| `GET /list` | page of token metadata (`name`, canonical `scopes`, creator, expiry, revocation and last use); never the secret or hash; flag-on `org_admin` sees only its own organization's rows |
+| `POST /create` | `{name, scopes, expires_at?}`; returns the row plus the plaintext `secret` exactly once; flag-on creates in the caller's organization (or global staff validated `org_id`), never organization 0, and rejects an enforced expired license with bounded `402 license_expired` without writing a row or audit |
+| `POST /revoke` | `{id}`; marks the token revoked (an already revoked token is an idempotent success) and removes its unconsumed deployment rows in the same transaction; flag-on revokes only a token of the caller's scope and a foreign, absent or organization-0 token is the same not-found response with no change |
 
 A secret is `dfd_` followed by 32 random bytes in unpadded base64url. Only its
 SHA-256 hex hash is stored: the plaintext is returned once and is never
 persisted, logged or listed. Scopes are canonical comma-separated sorted
 values: `devices:read` and `devices:write`. The device-token middleware accepts
 exactly `Authorization: Bearer <secret>`; it never accepts a user session
-token, and the user-session middlewares never accept a device token. Unknown,
-revoked or expired tokens are rejected, and a token without the required scope
-is denied. `last_used_at` is refreshed at most once per five minutes. Create
-and revoke write `device_token_create` / `device_token_revoke` server-observed
-audit entries; the secret and hash are never part of an audit row.
+token, and the user-session middlewares never accept a device token. A token
+without the required scope is denied. With organizations enabled, the token
+principal's scope is its own organization (`Scope.OrgId = token.organization_id`):
+authentication requires a positive `organization_id` and an existing enabled
+organization, and otherwise fails with the same `401`/`403` shape without
+details as an unknown, revoked or expired token; organization-0 tokens are
+never created and are denied fail-closed. Flag-off keeps the legacy org-0
+behavior. `last_used_at` is refreshed at most once per five minutes (rejected
+credentials never update it). Create and revoke write
+`device_token_create` / `device_token_revoke` server-observed audit entries
+attributed to the token's organization (`0` flag-off or unknown); failure and
+unknown best-effort entries use the same known organization context, and the
+secret and hash are never part of an audit row.
 
 ### Device deployment
 
@@ -868,12 +1032,35 @@ registration; it only records the pending identity. One row per peer id is
 kept: the same tuple is idempotent, a different unconsumed tuple is
 `ID_TAKEN`, and a consumed or expired row is replaced with a fresh 24-hour
 expiry. A consumed record followed by a failed HBBS registration is gone, so
-the client re-runs deploy before retrying. Each answer writes a
-`device_deploy` server-observed audit entry with the token id and the result
-code; a successful deploy-policy consumption writes a
-`device_deploy_consume` entry in the same transaction, naming the peer id and
-the announcing token id. The UUID, public key and token secret are never part
-of an audit row.
+the client re-runs deploy before retrying.
+
+With organizations enabled the token's organization O is the deployment
+organization. A matching existing HBBS registration answers `OK` only while
+the peer projection is absent, unassigned (organization 0) or owned by O, and
+answers `ID_TAKEN` when the projection belongs to another organization; this
+check never binds or changes the peer organization. A missing registration
+with `require_deployment` off stays `NOT_ENABLED` without a write. Otherwise a
+short transaction takes organization SHARE, re-reads the presenting token
+SHARE (unrevoked, unexpired, same organization O, enabled organization) and
+then loads the deployment row: a row owned by another organization or
+organization 0 is `ID_TAKEN`; a live own-organization row answers `OK` for the
+same tuple and `ID_TAKEN` for a different tuple; a consumed or expired row is
+replaced preserving O; a new row is created with organization O. A token
+revoked, expired, foreign or belonging to a disabled organization in flight
+fails closed with `SERVER_ERROR` and no deployment write. The loopback
+deploy-policy check requires an enabled deployment organization > 0 and the
+announcing token active in the same organization, and consumes only one
+matching unconsumed unexpired row through a guarded update; invalid,
+organization-0, disabled-organization, foreign-token or mismatched states deny
+and database failures return `ERROR` so HBBS fails closed. Each answer writes
+a `device_deploy` server-observed audit entry attributed to the token's
+organization (`0` flag-off or unknown) with the token id and the result code; a
+successful deploy-policy consumption writes a `device_deploy_consume` entry
+in the same transaction and organization, naming the peer id and the
+announcing token id. The UUID, public key and token secret are never part of
+an audit row. Legacy organization-0 deployments are denied fail-closed while
+the flag is on (a conflicting legacy row whose id matches a peer of another
+organization stays organization 0 until revoked or recreated).
 
 Known limits of the P1 deployment check:
 
@@ -899,6 +1086,30 @@ Known limits of the P1 deployment check:
   time (audit retention defaults to 90 days; expired deployments are always
   purged). Revocation is the containment for a leaked token; it also removes
   the token's unconsumed deployments.
+
+### Device CLI
+
+`POST /api/devices/cli` (device token with `devices:write`) resolves the
+claimed id/uuid against HBBS without creating a projection row and applies the
+supported assignment fields in one transaction. With organizations enabled the
+transaction takes organization SHARE, re-checks the presenting token SHARE
+(active, same enabled organization O), resolves `user_name` by
+`username_key = CanonicalIdentityKey(name)` among self-service accounts of O
+with an organization role (`org_admin`/`org_member`; missing or ambiguous
+aborts the whole request) and `device_group_name` by exact name among device
+groups of O (missing or ambiguous aborts), then locks the peer row. An
+organization-0 peer is claimed into O only when its existing owner and device
+group are absent or belong to O; a foreign-organization peer or ownership
+conflict rejects the request. Only `user_id`, `group_id`, `assignment_state`,
+`alias`, `note` and `username` are writable; `organization_id`, identity,
+GUID and match state are preserved/fenced. Errors, ambiguity, quota rejection
+and an enforced expired license roll back every field, and an in-flight
+revoked/expired token or disabled organization rejects the whole request with
+no write. One `device_cli` audit entry is written in the assignment
+transaction with the token's organization, token id, result class, applied
+field names and sanitized unsupported names only; failure and unknown
+best-effort entries use the same known organization. Flag-off keeps the legacy
+organization-0 behavior.
 
 ## Device presence and catalog
 
@@ -1373,7 +1584,9 @@ non-secret custom JSON remains plaintext; legacy JSON that cannot be proven non-
 is encrypted without rewriting its content. Runtime secret reads reject plaintext.
 The safe configuration view does not return secrets. See [Deployment](../docs/DEPLOYMENT.md).
 
-Schema 313 adds the `organizations` root table (`id`, `name` varchar 128 not null default '', `status` int default 1, `seat_limit` int default 0, timestamps; non-unique name, index on `status`) and additive `organization_id` columns with short indexes on `groups`, `device_groups`, `users` (plus `org_role` varchar 32 default ''), `login_logs`, `audit_conns`, `audit_files`, `server_audits`, `device_api_tokens` and `device_deployments`. `peers.organization_id` is not added in v1: a device's organization is derived from its verified owner or device group, so no peer DDL is added. Schema DDL runs outside the transaction because MySQL implicitly commits DDL. A single-transaction, marker-gated (`organization_backfill_v313`) backfill inserts the default organization without an explicit id (LastInsertId) and attributes existing groups/device_groups, non-global self-service users (`org_role = 'org_member'`), login logs by user, and client audit rows whose `registration_guid` unambiguously maps to one matched peer with one verified organization; global staff (`admin`/`operator`/`auditor`) keep `organization_id = 0, org_role = ''`, and `server_audits` stays at 0. User-owned rows without an org column derive their organization from their user. A failure inside the gate rolls back both data and the marker. Fresh installs get the default organization, its default/share groups and the global admin with `organization_id = 0, org_role = ''`; `DefaultGroupIdFor` never falls back to org 1. Downgrade is additive: an older binary ignores the new columns/tables, and rows it creates remain `organization_id = 0` on re-upgrade because the marker exists, until explicitly assigned by a global admin (or a backup is restored). See [Database support](../docs/DATABASE-SUPPORT.md#migration-mechanism).
+Schema 314 adds the organization data-plane schema and canonical identity keys. DDL runs outside the transaction through `AutoMigrate` because MySQL implicitly commits DDL: `peers` gains `organization_id` (uint, not null default 0, hidden from JSON) and indexes `idx_peers_org_match(organization_id, match_state, row_id)` and `idx_peers_org_id(organization_id, id)`; `users` gains nullable `username_key` and `email_key` (`varchar(72)`, hidden from JSON), `email_link_eligible` (bool not null default false, hidden from JSON), unique `idx_users_username_key`, non-unique `idx_users_org_email_key(organization_id, email_key)` and `idx_users_org_role_status(organization_id, org_role, status)` while the existing unique `users.username` index stays; `groups` gains `idx_groups_org_type(organization_id, type)`, `device_groups` gains `idx_device_groups_org_name(organization_id, name)` and `device_api_tokens` gains `idx_device_api_tokens_org_revoked(organization_id, revoked_at)`; `mutation_guards` (`name varchar(32)` primary key) is created and the `global` row is seeded idempotently. Canonical keys are `v1:` plus the lower-case hex SHA-256 of the input after `TrimSpace`, Unicode NFC and Unicode case folding; empty input yields NULL and is never hashed. `EnsureIdentityKeys` runs on every startup outside the version gate in one transaction: canonical username collisions leave every row of the colliding group with NULL, stale keys (NULL, wrong value or wrong version prefix) are recomputed in two phases so swaps cannot violate the unique index, and `email_key` applies only to `email_link_eligible = true` rows with a non-empty trimmed email (duplicate emails in one organization keep the same key). A single-transaction, marker-gated (`organization_data_backfill_v314`) backfill runs with the markers and version row and attributes only `organization_id = 0` rows: peers by ordered rules (verified global-staff owner to 0; verified non-global owner with a group in another organization to 0 before any fallback; verified non-global owner with organization > 0 and no group or a group in the same organization to the owner organization; otherwise group organization; otherwise 0), legacy groups and device groups to the default organization, org-0 self-service users whose group is 0 or in the default organization (assigning the default group when group is 0 and `org_role = 'org_member'` only when empty or invalid; a user whose group belongs to another organization stays at 0), login logs to the user's organization, client audit rows by unique peer `registration_guid`, org-0 device tokens to the default organization, org-0 deployments to the default organization except a deployment whose `id` matches a peer in another organization (left at 0 and denied while flag-on), and `email_link_eligible = true` for historical non-empty emails; `server_audits` and personal tables stay unchanged. Any failure rolls back data, markers and version; retries are idempotent and the marker skips on rerun. Fresh installs get the default organization, its default/share groups, the global admin (`organization_id = 0`, `org_role = ''`, username key computed) and the guard row. Flag-off startup runs `EnsureIdentityKeys` best-effort (error logged, legacy writes unchanged) and leaves legacy `organization_id = 0` writes and JSON forms unchanged. Flag-on startup repeats the idempotent default-organization attribution for groups, device groups, self-service users, device tokens and deployments created after 314 (never peers), logs conflicting deployments left at 0, and fails closed if the guard row is missing, self-service accounts remain at organization 0, or non-empty usernames lack a `username_key`; duplicate emails do not fail startup and are treated as ambiguous. Downgrade is additive: an older binary ignores the new columns/tables and writes NULL keys, `email_link_eligible = false` and peer `organization_id = 0`; re-upgrade repairs username keys via `EnsureIdentityKeys`, keeps historical eligibility, and does not auto-derive peer organization from owner/group (peers stay 0 until claimed or assigned). A flag-on downgrade is unsafe: downgrade only with the flag off or restore a backup first. See [Database support](../docs/DATABASE-SUPPORT.md#migration-mechanism).
+
+Schema 313 adds the `organizations` root table (`id`, `name` varchar 128 not null default '', `status` int default 1, `seat_limit` int default 0, timestamps; non-unique name, index on `status`) and additive `organization_id` columns with short indexes on `groups`, `device_groups`, `users` (plus `org_role` varchar 32 default ''), `login_logs`, `audit_conns`, `audit_files`, `server_audits`, `device_api_tokens` and `device_deployments`. Schema 313 derived a peer's organization from its verified owner or device group; schema 314 adds `peers.organization_id` with ordered attribution rules (see above). Schema DDL runs outside the transaction because MySQL implicitly commits DDL. A single-transaction, marker-gated (`organization_backfill_v313`) backfill inserts the default organization without an explicit id (LastInsertId) and attributes existing groups/device_groups, non-global self-service users (`org_role = 'org_member'`), login logs by user, and client audit rows whose `registration_guid` unambiguously maps to one matched peer with one verified organization; global staff (`admin`/`operator`/`auditor`) keep `organization_id = 0, org_role = ''`, and `server_audits` stays at 0. User-owned rows without an org column derive their organization from their user. A failure inside the gate rolls back both data and the marker. Fresh installs get the default organization, its default/share groups and the global admin with `organization_id = 0, org_role = ''`; `DefaultGroupIdFor` never falls back to org 1. The 313 marker means the 313 backfill never retroactively re-attributes rows created after it; the schema-314 backfill and the flag-on startup attribution are separate documented exceptions. Downgrade is additive: an older binary ignores the new columns/tables, and rows it creates remain `organization_id = 0` on re-upgrade because the marker exists (subject to the schema-314 rules above), until explicitly assigned by a global admin (or a backup is restored). See [Database support](../docs/DATABASE-SUPPORT.md#migration-mechanism).
 
 Schema 312 enforces existing uniqueness invariants in the database: `address_book_collection_rules` is unique on `(type, collection_id, to_id)` through `idx_ab_rules_type_coll_to`, and `user_tokens.token` / `share_records.share_token` use unique indexes with their existing names. Duplicate rules, access tokens or share tokens fail closed during preflight with an error naming the duplicate count before any DDL, preserving existing rows and schema and not recording the version; after preflight passes, legacy non-unique indexes are dropped only when still non-unique and recreated as unique by `AutoMigrate`. `server_cmd_states` gains a nullable `identity_key` (SHA-256 hex of the canonical row identity, unique index): relay-list add/remove rows include the canonical list, direction and exact option; generic add/remove rows include exact command case and option; replace rows are unique per `(target, canonical command)` ignoring option (with id-server `rs`/`relay-servers` canonicalized together). The new column is added before `AutoMigrate`, existing rows are backfilled in Go with exact-case classification, exact duplicates are deduplicated in one DML transaction keeping the highest id (the last replay value for replace rows), and the removed count is logged. Fresh installs get the column and unique index from `AutoMigrate`; retries are idempotent. The 311 migration below is not rerun as a new migration, while `ensureHotPathIndexes` still runs idempotently during migration.
 

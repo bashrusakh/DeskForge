@@ -98,6 +98,36 @@ func loadEnabledOrganization(db *gorm.DB, id uint) (*model.Organization, error) 
 	return &org, nil
 }
 
+// ResolveTenantCreateOrganization resolves the target organization of a
+// tenant-owned object created without an owner (device group, device API
+// token). An organization principal always creates inside its own persisted
+// organization and any query value is ignored. Global staff must select an
+// existing enabled organization through the validated org_id query parameter;
+// missing, malformed, unknown or disabled selections are rejected.
+func ResolveTenantCreateOrganization(db *gorm.DB, scope Scope, rawOrgID string, provided bool) (uint, error) {
+	if err := scope.Validate(); err != nil {
+		return 0, err
+	}
+	if !scope.Global {
+		return scope.OrgId, nil
+	}
+	if !provided || strings.TrimSpace(rawOrgID) == "" {
+		return 0, ErrOrgSelectionRequired
+	}
+	orgID, err := parseSelectedOrgID(rawOrgID)
+	if err != nil {
+		return 0, err
+	}
+	org, err := loadEnabledOrganization(db, orgID)
+	if err != nil {
+		if errors.Is(err, ErrOrgContextDenied) {
+			return 0, ErrOrgSelectionInvalid
+		}
+		return 0, err
+	}
+	return org.Id, nil
+}
+
 // ResolveOrgContext resolves the organization context for an authenticated
 // actor. The user row is reloaded from the database so role, status,
 // organization membership and organization status changes apply on the next
@@ -164,36 +194,89 @@ func ResolveOrgContext(db *gorm.DB, actorUserID uint, selectedOrgIDQuery string,
 	}
 }
 
+// Principal is the persisted identity and data scope of one authenticated
+// actor. It is resolved from the database on the current request; request
+// fields never alter Scope, Role or OrgRole. Global staff have GlobalScope;
+// a valid self-service account has the scope of its own enabled organization.
+type Principal struct {
+	User         *model.User
+	Role         model.Role
+	Scope        Scope
+	GlobalStaff  bool
+	OrgRole      string
+	Organization *model.Organization
+}
+
+// IsGlobalStaff reports whether the principal has a global staff role.
+func (p *Principal) IsGlobalStaff() bool {
+	return p != nil && p.GlobalStaff
+}
+
+// IsOrgAdmin reports whether the principal is the administrator of its own
+// organization (never a global staff role).
+func (p *Principal) IsOrgAdmin() bool {
+	return p != nil && !p.GlobalStaff && p.Role == model.RoleSelfService && p.OrgRole == model.OrgRoleAdmin
+}
+
+// ResolvePrincipal resolves the persisted actor row into its principal scope.
+// Unknown roles, disabled accounts, unscoped or invalid organization accounts
+// and disabled/missing organizations fail closed.
+func ResolvePrincipal(db *gorm.DB, actorUserID uint) (*Principal, error) {
+	if db == nil || actorUserID == 0 {
+		return nil, ErrOrgScopeRequired
+	}
+	var user model.User
+	if err := db.First(&user, actorUserID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrOrgContextDenied
+		}
+		return nil, fmt.Errorf("load scope principal: %w", err)
+	}
+	if user.Status != model.COMMON_STATUS_ENABLE {
+		return nil, ErrOrgContextDenied
+	}
+	if !user.Role.Valid() {
+		return nil, ErrOrgContextDenied
+	}
+	if isGlobalStaffRole(user.Role) {
+		return &Principal{
+			User:        &user,
+			Role:        user.Role,
+			Scope:       GlobalScope(),
+			GlobalStaff: true,
+			OrgRole:     user.OrgRole,
+		}, nil
+	}
+	if user.Role != model.RoleSelfService || user.OrganizationId == 0 || !validOrganizationRole(user.OrgRole) {
+		return nil, ErrOrgScopeRequired
+	}
+	org, err := loadEnabledOrganization(db, user.OrganizationId)
+	if err != nil {
+		return nil, err
+	}
+	scope, err := OrgScope(org.Id)
+	if err != nil {
+		return nil, err
+	}
+	return &Principal{
+		User:         &user,
+		Role:         user.Role,
+		Scope:        scope,
+		OrgRole:      user.OrgRole,
+		Organization: org,
+	}, nil
+}
+
 // ResolvePrincipalScope derives the data scope of an authenticated principal
 // from the persisted account row. Global staff have the global scope; a valid
 // org account has its own organization scope; unscoped or invalid org
 // accounts fail closed with an error.
 func ResolvePrincipalScope(db *gorm.DB, actorUserID uint) (Scope, error) {
-	if db == nil || actorUserID == 0 {
-		return Scope{}, ErrOrgScopeRequired
-	}
-	var user model.User
-	if err := db.First(&user, actorUserID).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return Scope{}, ErrOrgContextDenied
-		}
-		return Scope{}, fmt.Errorf("load scope principal: %w", err)
-	}
-	if user.Status != model.COMMON_STATUS_ENABLE {
-		return Scope{}, ErrOrgContextDenied
-	}
-	role := effectiveUserRole(&user)
-	if isGlobalStaffRole(role) {
-		return GlobalScope(), nil
-	}
-	if user.OrganizationId == 0 || !validOrganizationRole(user.OrgRole) {
-		return Scope{}, ErrOrgScopeRequired
-	}
-	org, err := loadEnabledOrganization(db, user.OrganizationId)
+	principal, err := ResolvePrincipal(db, actorUserID)
 	if err != nil {
 		return Scope{}, err
 	}
-	return Scope{OrgId: org.Id}, nil
+	return principal.Scope, nil
 }
 
 func organizationsFeatureEnabled() bool {

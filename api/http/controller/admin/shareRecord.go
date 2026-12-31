@@ -30,6 +30,10 @@ type ShareRecord struct {
 // @Router /admin/share_record/list [get]
 // @Security token
 func (sr *ShareRecord) List(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	query := &admin.ShareRecordQuery{}
 	if err := c.ShouldBindQuery(query); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -45,7 +49,7 @@ func (sr *ShareRecord) List(c *gin.Context) {
 		response.Fail(c, 101, err.Error())
 		return
 	}
-	res, err := service.AllService.ShareRecordService.ListSafeChecked(query.Page, query.PageSize, order, func(tx *gorm.DB) {
+	res, err := service.AllService.ShareRecordService.ListSafeInScope(scope, query.Page, query.PageSize, order, func(tx *gorm.DB) {
 		admin.ApplyHistoryRange(tx, from, to)
 		if query.UserId > 0 {
 			tx.Where("user_id = ?", query.UserId)
@@ -70,6 +74,9 @@ func (sr *ShareRecord) List(c *gin.Context) {
 // @Router /admin/share_record/delete [post]
 // @Security token
 func (sr *ShareRecord) Delete(c *gin.Context) {
+	if _, ok := adminRequestScope(c); !ok {
+		return
+	}
 	f := &admin.ShareRecordForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -106,6 +113,10 @@ func (sr *ShareRecord) Delete(c *gin.Context) {
 // @Router /admin/share_record/batchDelete [post]
 // @Security token
 func (sr *ShareRecord) BatchDelete(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	f := &admin.PeerShareRecordBatchDeleteForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -119,8 +130,16 @@ func (sr *ShareRecord) BatchDelete(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
-	err := service.AllService.ShareRecordService.BatchDelete(f.Ids)
+	var err error
+	if service.OrganizationsFeatureEnabled() {
+		err = service.AllService.ShareRecordService.BatchDeleteInScope(scope, f.Ids)
+	} else {
+		err = service.AllService.ShareRecordService.BatchDelete(f.Ids)
+	}
 	if err != nil {
+		if service.OrganizationsFeatureEnabled() && failAdminValidation(c, err) {
+			return
+		}
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}

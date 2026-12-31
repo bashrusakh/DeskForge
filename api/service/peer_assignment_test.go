@@ -16,7 +16,7 @@ import (
 func newPeerAdminTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db := newPeerSessionTestDB(t)
-	if err := db.AutoMigrate(&model.User{}, &model.DeviceGroup{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.DeviceGroup{}, &model.Organization{}, &model.MutationGuard{}); err != nil {
 		t.Fatalf("migrate admin peer tables: %v", err)
 	}
 	return db

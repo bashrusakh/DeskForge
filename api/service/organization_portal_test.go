@@ -210,7 +210,7 @@ func TestDisableOrganizationRollsBackOnAuditFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&model.Organization{}, &model.Group{}, &model.User{}, &model.UserToken{}, &model.ServerAudit{}); err != nil {
+	if err := db.AutoMigrate(&model.Organization{}, &model.Group{}, &model.User{}, &model.UserToken{}, &model.ServerAudit{}, &model.MFAChallenge{}, &model.DeviceApiToken{}, &model.DeviceDeployment{}); err != nil {
 		t.Fatal(err)
 	}
 	org, err := CreateOrganization(db, &model.Organization{Name: "Atomic"})

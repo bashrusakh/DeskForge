@@ -1,10 +1,10 @@
 package admin
 
 import (
-	apilogger "rustdesk-server/api/lib/logger"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	apilogger "rustdesk-server/api/lib/logger"
 	"strings"
 	"testing"
 
@@ -35,7 +35,11 @@ func TestAddressBookBatchCreateQuotaEnvelopes(t *testing.T) {
 	}
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.AddressBook{}, &model.License{}, &model.LicenseActivation{}); err != nil {
+	if err := db.AutoMigrate(&model.AddressBook{}, &model.License{}, &model.LicenseActivation{}, &model.MutationGuard{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Where("name = ?", model.MutationGuardGlobal).
+		FirstOrCreate(&model.MutationGuard{Name: model.MutationGuardGlobal}).Error; err != nil {
 		t.Fatal(err)
 	}
 

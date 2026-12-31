@@ -26,6 +26,10 @@ type AddressBook struct {
 // @Router /admin/address_book/create [post]
 // @Security token
 func (ct *AddressBook) Create(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	f := &admin.AddressBookForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -52,9 +56,12 @@ func (ct *AddressBook) Create(c *gin.Context) {
 		return
 	}
 
-	err := service.AllService.AddressBookService.Create(t)
+	err := service.AllService.AddressBookService.CreateInScope(scope, t)
 	if err != nil {
 		if response.FailEntitlement(c, err) {
+			return
+		}
+		if failAdminValidation(c, err) {
 			return
 		}
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
@@ -75,6 +82,10 @@ func (ct *AddressBook) Create(c *gin.Context) {
 // @Router /admin/address_book/batchCreate [post]
 // @Security token
 func (ct *AddressBook) BatchCreate(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	f := &admin.AddressBookForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -117,6 +128,26 @@ func (ct *AddressBook) BatchCreate(c *gin.Context) {
 		}
 	}*/
 	ts := f.ToAddressBooks()
+	flagOn := service.OrganizationsFeatureEnabled()
+	if flagOn {
+		for _, t := range ts {
+			if t.UserId == 0 {
+				response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+				return
+			}
+			if t.CollectionId > 0 && !service.AllService.AddressBookService.CheckCollectionOwner(t.UserId, t.CollectionId) {
+				response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+				return
+			}
+			if err := service.ValidatePeerOrganizationForOwner(service.DB, scope, t.UserId, t.Id, false); err != nil {
+				if failAdminValidation(c, err) {
+					return
+				}
+				response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
+				return
+			}
+		}
+	}
 	skipped, failed := 0, 0
 	candidates := make([]*model.AddressBook, 0, len(ts))
 	for _, t := range ts {
@@ -131,25 +162,23 @@ func (ct *AddressBook) BatchCreate(c *gin.Context) {
 		}
 		candidates = append(candidates, t)
 	}
-	// Reject the whole batch before writing when it would exceed the quota:
-	// a partial batch would be silent truncation.
-	if err := service.AllService.LicenseService.CheckQuotaAdditional(model.LicenseQuotaAddressBookEntries, uint64(len(candidates))); err != nil {
+	// The batch is quota-checked and inserted in one guarded transaction, so
+	// an over-quota batch is rejected without partial rows.
+	var created, batchFailed int
+	var err error
+	if flagOn {
+		created, batchFailed, err = service.AllService.AddressBookService.CreateBatchInScope(scope, candidates)
+	} else {
+		created, batchFailed, err = service.AllService.AddressBookService.CreateBatch(candidates)
+	}
+	if err != nil {
+		if flagOn && failAdminValidation(c, err) {
+			return
+		}
 		response.FailEntitlementOrInternal(c, err)
 		return
 	}
-	created := 0
-	for _, t := range candidates {
-		if err := service.AllService.AddressBookService.Create(t); err != nil {
-			if response.FailEntitlement(c, err) {
-				return
-			}
-			failed++
-		} else {
-			created++
-		}
-	}
-
-	response.Success(c, gin.H{"created": created, "skipped": skipped, "failed": failed})
+	response.Success(c, gin.H{"created": created, "skipped": skipped, "failed": failed + batchFailed})
 }
 
 // List
@@ -173,6 +202,10 @@ func (ct *AddressBook) BatchCreate(c *gin.Context) {
 // @Router /admin/address_book/list [get]
 // @Security token
 func (ct *AddressBook) List(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	query := &admin.AddressBookQuery{}
 	if err := c.ShouldBindQuery(query); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -183,7 +216,7 @@ func (ct *AddressBook) List(c *gin.Context) {
 		response.Fail(c, 101, err.Error())
 		return
 	}
-	res, err := service.AllService.AddressBookService.ListChecked(query.Page, query.PageSize, func(tx *gorm.DB) {
+	res, err := service.AllService.AddressBookService.ListInScope(scope, query.Page, query.PageSize, func(tx *gorm.DB) {
 		tx.Preload("Collection", func(txc *gorm.DB) *gorm.DB {
 			return txc.Select("id,name")
 		})
@@ -208,7 +241,7 @@ func (ct *AddressBook) List(c *gin.Context) {
 		response.FailStatus(c, 500, 500, "failed to load directory")
 		return
 	}
-	if err := service.AllService.AddressBookService.MarkDeletedPeerDevices(res.AddressBooks); err != nil {
+	if err := service.AllService.AddressBookService.MarkDeletedPeerDevicesInScope(scope, res.AddressBooks); err != nil {
 		response.FailStatus(c, 500, 500, "failed to load directory")
 		return
 	}
@@ -232,6 +265,10 @@ func (ct *AddressBook) List(c *gin.Context) {
 // @Router /admin/address_book/update [post]
 // @Security token
 func (ct *AddressBook) Update(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	f := &admin.AddressBookForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -252,12 +289,18 @@ func (ct *AddressBook) Update(c *gin.Context) {
 		return
 	}
 	t := f.ToAddressBook()
+	if service.OrganizationsFeatureEnabled() && t.UserId == 0 {
+		t.UserId = ex.UserId
+	}
 	if t.CollectionId > 0 && !service.AllService.AddressBookService.CheckCollectionOwner(t.UserId, t.CollectionId) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
-	err := service.AllService.AddressBookService.UpdateAll(t)
+	err := service.AllService.AddressBookService.UpdateAllInScope(scope, t)
 	if err != nil {
+		if failAdminValidation(c, err) {
+			return
+		}
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}
@@ -276,6 +319,10 @@ func (ct *AddressBook) Update(c *gin.Context) {
 // @Router /admin/address_book/delete [post]
 // @Security token
 func (ct *AddressBook) Delete(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	f := &admin.AddressBookForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -292,9 +339,17 @@ func (ct *AddressBook) Delete(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
-	err := service.AllService.AddressBookService.Delete(t)
+	var err error
+	if service.OrganizationsFeatureEnabled() {
+		err = service.AllService.AddressBookService.DeleteInScope(scope, t)
+	} else {
+		err = service.AllService.AddressBookService.Delete(t)
+	}
 	if err == nil {
 		response.Success(c, nil)
+		return
+	}
+	if service.OrganizationsFeatureEnabled() && failAdminValidation(c, err) {
 		return
 	}
 	response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
@@ -312,6 +367,10 @@ func (ct *AddressBook) Delete(c *gin.Context) {
 // @Router /admin/address_book/shareByWebClient [post]
 // @Security token
 func (ct *AddressBook) ShareByWebClient(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	f := &admin.ShareByWebClientForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -331,8 +390,16 @@ func (ct *AddressBook) ShareByWebClient(c *gin.Context) {
 	}
 	m := f.ToShareRecord()
 	m.UserId = u.Id
-	err := service.AllService.AddressBookService.ShareByWebClient(m)
+	var err error
+	if service.OrganizationsFeatureEnabled() {
+		err = service.AllService.AddressBookService.ShareByWebClientInScope(scope, m)
+	} else {
+		err = service.AllService.AddressBookService.ShareByWebClient(m)
+	}
 	if err != nil {
+		if failAdminValidation(c, err) {
+			return
+		}
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}
@@ -353,6 +420,10 @@ func (ct *AddressBook) ShareByWebClient(c *gin.Context) {
 // @Router /admin/address_book/batchCreateFromPeers [post]
 // @Security token
 func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	f := &admin.BatchCreateFromPeersForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -392,6 +463,20 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
 	}
+	flagOn := service.OrganizationsFeatureEnabled()
+	if flagOn {
+		owner := service.AllService.UserService.InfoById(f.UserId)
+		if owner == nil || owner.Id == 0 {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+		for _, peer := range peers.Peers {
+			if peer.OrganizationId != owner.OrganizationId {
+				response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+				return
+			}
+		}
+	}
 
 	tags, _ := json.Marshal(f.Tags)
 	skipped := 0
@@ -408,20 +493,18 @@ func (ct *AddressBook) BatchCreateFromPeers(c *gin.Context) {
 		}
 		candidates = append(candidates, ab)
 	}
-	if err := service.AllService.LicenseService.CheckQuotaAdditional(model.LicenseQuotaAddressBookEntries, uint64(len(candidates))); err != nil {
+	var created, batchFailed int
+	if flagOn {
+		created, batchFailed, err = service.AllService.AddressBookService.CreateBatchInScope(scope, candidates)
+	} else {
+		created, batchFailed, err = service.AllService.AddressBookService.CreateBatch(candidates)
+	}
+	if err != nil {
+		if flagOn && failAdminValidation(c, err) {
+			return
+		}
 		response.FailEntitlementOrInternal(c, err)
 		return
 	}
-	created, failed := 0, 0
-	for _, ab := range candidates {
-		if err := service.AllService.AddressBookService.Create(ab); err != nil {
-			if response.FailEntitlement(c, err) {
-				return
-			}
-			failed++
-		} else {
-			created++
-		}
-	}
-	response.Success(c, gin.H{"created": created, "skipped": skipped, "failed": failed})
+	response.Success(c, gin.H{"created": created, "skipped": skipped, "failed": batchFailed})
 }

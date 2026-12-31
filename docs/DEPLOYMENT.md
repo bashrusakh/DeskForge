@@ -247,18 +247,49 @@ in [WebRTC acceptance](WEBRTC-ACCEPTANCE.md).
 
 Organization administration is **disabled by default**
 (`app.organizations-enabled`; environment fallback
-`RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=false`). The schema stays at version
-313; enabling the flag adds no migration. With the flag off, the organization
-routes are not registered, existing routes and single-tenant behavior are
-unchanged, and authenticated requests, including device-token routes observed
-by route class, record only throttled, bounded shadow counters (route class,
-scope kind, rows that would be filtered, routes without scope and unexpected
-divergences) using fixed route templates. Non-user device-token credentials are
-classified with scope kind `none`; `rows_would_filter` remains `0` because
-legacy data-plane reads are not scope-converted until stage 4. Shadow logs never
-include usernames, organization names, email, tokens, IPs, request bodies,
-query strings or raw URLs; the default single-tenant baseline has zero
-unexpected divergences.
+`RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=false`). Schema 314 is applied on every
+startup (including flag-off installs) and adds organization data-plane columns,
+indexes, canonical identity keys and migration backfill; enabling the flag adds
+no separate migration. With the flag off, the organization routes are not
+registered, existing routes and single-tenant behavior are unchanged, legacy
+writes keep `organization_id = 0` and their JSON shapes are unchanged, and
+authenticated requests, including device-token routes observed by route class,
+record only throttled, bounded shadow counters (route class, scope kind, rows
+that would be filtered, routes without scope and unexpected divergences) using
+fixed route templates. Non-user device-token credentials are classified with
+scope kind `none`; `rows_would_filter` remains `0` because legacy data-plane
+reads are not scope-converted until stage 4. Shadow logs never include
+usernames, organization names, email, tokens, IPs, request bodies, query
+strings or raw URLs; the default single-tenant baseline has zero unexpected
+divergences.
+
+**Schema 314 rollout and downgrade.** On upgrade and on every startup the API
+repairs canonical username/email keys (`EnsureIdentityKeys`; flag-off logs
+failures and continues, flag-on fails closed). With the flag on, startup also
+repeats the idempotent default-organization attribution for org-0 groups,
+device groups, self-service users, device tokens and deployments created
+after the 314 backfill (peer rows are never attributed at startup), logs
+conflicting deployments left at `organization_id = 0`, and fails closed when
+self-service accounts remain at organization 0, a non-empty username has no
+canonical key, or the `mutation_guards` `global` row is missing. Legacy org-0
+device tokens and deployments are attributed to the default organization, with
+one exception: a legacy deployment whose `id` matches a peer belonging to a
+different organization stays at `organization_id = 0` and is denied under the
+flag until revoked or recreated. The migration backfill marks historical
+non-empty emails `email_link_eligible`; empty emails stay ineligible/key NULL.
+Downgrading while the flag is on is **unsafe**: run only with the flag off or
+restore the pre-upgrade backup before starting the older image. An older binary
+writes NULL identity keys, `email_link_eligible = false` and peer
+`organization_id = 0`; after re-upgrade `EnsureIdentityKeys` repairs username
+keys, historical eligibility is unchanged and old-binary rows remain
+ineligible, and a peer left at `organization_id = 0` is **not** re-derived
+from its owner or device group (it stays 0 until claimed or assigned). Device
+API tokens and deployments require a positive enabled organization while the
+flag is on: organization-0 tokens are rejected at authentication and any
+residual organization-0 deployment is denied fail-closed. Legacy
+organization-0 device tokens and deployments are attributed to the default
+organization on migration/startup (with the conflicting-deployment exception
+above).
 
 When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
 
@@ -294,8 +325,9 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   usage; artifact, hash, scope, license id, public-key configuration and other
   organizations' usage are never exposed. `/org/users` excludes global staff
   accounts. `/org/dashboard` counts only the organization's members, statuses,
-  groups, device groups and devices attributed by verified owner, else device
-  group, else server-level.
+  groups, device groups and catalog devices owned by the organization
+  (`peers.organization_id`); organization license device usage uses the same
+  managed-device and assignment predicates as global usage.
 - **Organization user administration:** `POST /api/admin/org/users/create`,
   `/update`, `/status`, `/delete` and `/changePwd` run under the same
   organization guard and admin rate limit and additionally require the
@@ -357,12 +389,28 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   while preserving its stored role, status and organization membership, so it
   cannot lift a local block or bypass organization seat limits. Flag-off
   registration, LDAP and OAuth keep legacy single-tenant behavior.
-- **Residual stage 4 scope:** data-plane isolation (native, peer/simple-data,
-  device-token/deployment, ACL, remaining default-group assignment paths and
-  audit/login-log scoping), OAuth existing-account/email matching across
-  organizations (intentionally unchanged in stage 3), the multi-organization
-  public-registration policy boundary, and stage 5 organization UI remain
-  separate. No batch user mutation or user detail endpoint is added in stage 3;
+- **Device API and device administration:** device groups
+  (`/api/admin/device_group/*`) and device tokens (`/api/admin/device_token/*`)
+  admit an `org_admin` for its own enabled organization (injected `org_id`
+  values are ignored) or global staff with the legacy global scope; global
+  staff creation requires a validated enabled `org_id` query and the JSON
+  responses are unchanged. Flag-on creation rejects an enforced expired license
+  with bounded `402 license_expired` and writes nothing; device groups created
+  by flag-on always carry organization > 0, and deleting a device group clears
+  matching peers of the scoped organization (all matching peers for global
+  staff, preserving peer organization), removes its grants and audits
+  `device_group_delete` to the group's organization. Device deploy, loopback
+  deploy-policy and CLI require a positive enabled organization and the active
+  token of the same organization; they serialize with organization disable and
+  token revocation through organization SHARE / token locks, reject foreign or
+  organization-0 state fail-closed, claim an organization-0 peer into the token
+  organization only when its existing owner/group are absent or belong to that
+  organization, and attribute their server audits to the token/deployment
+  organization.
+- **Residual stage 4 scope:** default-group assignment paths, OAuth
+  existing-account/email matching across organizations (intentionally unchanged
+  in stage 3), the multi-organization public-registration policy boundary, and
+  stage 5 organization UI remain separate. No batch user mutation or user detail endpoint is added in stage 3;
   the existing mixed-organization batch helper test and per-endpoint IDOR tests
   cover this boundary.
 

@@ -1,8 +1,8 @@
-﻿package service
+package service
 
 import (
-	"rustdesk-server/api/model"
 	"gorm.io/gorm"
+	"rustdesk-server/api/model"
 )
 
 type LoginLogService struct {
@@ -16,11 +16,16 @@ func (us *LoginLogService) InfoById(id uint) *model.LoginLog {
 }
 
 // ListChecked allows callers that display current state to distinguish a
-// database failure from an empty login history.
-func (us *LoginLogService) ListChecked(page, pageSize uint, where func(tx *gorm.DB)) (*model.LoginLogList, error) {
+// database failure from an empty login history. Global scope keeps the legacy
+// unfiltered read; an organization scope reads only rows of that organization
+// > 0, so organization-0 and foreign rows are invisible.
+func (us *LoginLogService) ListChecked(scope Scope, page, pageSize uint, where func(tx *gorm.DB)) (*model.LoginLogList, error) {
 	res := &model.LoginLogList{LoginLogs: []*model.LoginLog{}}
 	res.SetRequest(page, pageSize)
-	tx := DB.Model(&model.LoginLog{})
+	tx, err := ScopeQuery(DB.Model(&model.LoginLog{}), scope)
+	if err != nil {
+		return res, err
+	}
 	if where != nil {
 		where(tx)
 	}
@@ -33,22 +38,25 @@ func (us *LoginLogService) ListChecked(page, pageSize uint, where func(tx *gorm.
 	return res, nil
 }
 
-// Create 
+// Create
 func (us *LoginLogService) Create(u *model.LoginLog) error {
 	res := DB.Create(u).Error
 	return res
 }
-func (us *LoginLogService) Delete(u *model.LoginLog) error {
-	return DB.Delete(u).Error
+
+// Delete removes one login log row inside scope. Foreign and absent ids return
+// the same gorm.ErrRecordNotFound.
+func (us *LoginLogService) Delete(scope Scope, id uint) error {
+	return deleteRowInScope[model.LoginLog](DB, scope, id)
 }
 
-// Update 
+// Update
 func (us *LoginLogService) Update(u *model.LoginLog) error {
 	return DB.Model(u).Updates(u).Error
 }
 
-func (us *LoginLogService) BatchDelete(ids []uint) error {
-	return DB.Where("id in (?)", ids).Delete(&model.LoginLog{}).Error
+func (us *LoginLogService) BatchDelete(scope Scope, ids []uint) error {
+	return deleteRowsByIDsInScope[model.LoginLog](DB, scope, ids, organizationsFeatureEnabled())
 }
 
 func (us *LoginLogService) SoftDelete(l *model.LoginLog) error {

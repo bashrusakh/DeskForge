@@ -97,7 +97,21 @@ func TestSetHbbsStatusConfirmedUpdatesProjectionAndAudit(t *testing.T) {
 		t.Fatalf("read-back calls = %+v", commands.getCalls)
 	}
 
-	// MySQL reports changed rows: emulate a zero-affected idempotent repeat.
+	firstStatusAt := saved.HbbsStatusAt
+	// Repeating the reached state is an idempotent success without a new
+	// success audit entry or a new confirmation instant.
+	if err := AllService.PeerService.SetHbbsStatus(peer.RowId, 1, testOperator()); err != nil {
+		t.Fatalf("repeat set status: %v", err)
+	}
+	if saved = loadPeer(t, db, peer.RowId); saved.HbbsStatusAt != firstStatusAt {
+		t.Fatalf("repeat changed status instant %d -> %d", firstStatusAt, saved.HbbsStatusAt)
+	}
+	rows := loadServerAuditRows(t, db)
+	if len(rows) != 1 {
+		t.Fatalf("audit rows = %d, want one for the transition only", len(rows))
+	}
+
+	// MySQL reports changed rows: emulate a zero-affected actual transition.
 	callbackName := "test:set_hbbs_status_zero_affected"
 	if err := db.Callback().Update().After("gorm:update").Register(callbackName, func(tx *gorm.DB) {
 		if tx.Statement.Table == "peers" {
@@ -107,14 +121,17 @@ func TestSetHbbsStatusConfirmedUpdatesProjectionAndAudit(t *testing.T) {
 		t.Fatalf("register callback: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Callback().Update().Remove(callbackName) })
-
-	// Idempotent: the same request is applied and confirmed again.
-	if err := AllService.PeerService.SetHbbsStatus(peer.RowId, 1, testOperator()); err != nil {
-		t.Fatalf("repeat set status: %v", err)
+	commands.getResults[guid] = &PeerRegistration{Guid: guid, Id: peer.Id, Uuid: projectionHexUuid(31), Status: 0}
+	if err := AllService.PeerService.SetHbbsStatus(peer.RowId, 0, testOperator()); err != nil {
+		t.Fatalf("status transition with zero affected: %v", err)
 	}
-	rows := loadServerAuditRows(t, db)
+	saved = loadPeer(t, db, peer.RowId)
+	if saved.HbbsStatus == nil || *saved.HbbsStatus != 0 || saved.HbbsStatusAt == 0 {
+		t.Fatalf("status projection = %v at %d, want 0 with confirmation", saved.HbbsStatus, saved.HbbsStatusAt)
+	}
+	rows = loadServerAuditRows(t, db)
 	if len(rows) != 2 {
-		t.Fatalf("audit rows = %d, want one per applied request", len(rows))
+		t.Fatalf("audit rows = %d, want a success entry for the transition", len(rows))
 	}
 	for _, row := range rows {
 		if row.Action != model.ServerAuditActionPeerStatus || row.Result != model.ServerAuditResultSuccess ||
@@ -122,8 +139,8 @@ func TestSetHbbsStatusConfirmedUpdatesProjectionAndAudit(t *testing.T) {
 			t.Fatalf("audit row = %+v", row)
 		}
 	}
-	if rows[0].Context != "status=1" {
-		t.Fatalf("audit context = %q, want status=1", rows[0].Context)
+	if rows[0].Context != "status=1" || rows[1].Context != "status=0" {
+		t.Fatalf("audit contexts = %q/%q, want status=1 then status=0", rows[0].Context, rows[1].Context)
 	}
 }
 
@@ -195,7 +212,7 @@ func TestSetHbbsStatusUnconfirmedKeepsProjection(t *testing.T) {
 			db := newPeerSessionTestDB(t)
 			peer := &model.Peer{
 				Id: "123456789", Uuid: projectionBase64Uuid(32),
-				Guid: &guid, MatchState: model.PeerMatchStateMatched,
+				Guid: &guid, MatchState: model.PeerMatchStateMatched, OrganizationId: 32,
 			}
 			mustCreatePeer(t, db, peer)
 			commands := &fakePeerLifecycle{statusResult: PeerMutationApplied}
@@ -211,8 +228,8 @@ func TestSetHbbsStatusUnconfirmedKeepsProjection(t *testing.T) {
 			}
 			rows := loadServerAuditRows(t, db)
 			if len(rows) != 1 || rows[0].Action != model.ServerAuditActionPeerStatus ||
-				rows[0].Result != model.ServerAuditResultUnknown {
-				t.Fatalf("audit rows = %+v, want one unknown peer_status entry", rows)
+				rows[0].Result != model.ServerAuditResultUnknown || rows[0].OrganizationId != 32 {
+				t.Fatalf("audit rows = %+v, want one unknown peer_status entry attributed to org 32", rows)
 			}
 			if rows[0].Result == model.ServerAuditResultSuccess {
 				t.Fatal("unconfirmed status audited as success")
@@ -319,7 +336,7 @@ func TestDeleteDeviceUnconfirmedKeepsRow(t *testing.T) {
 			db := newPeerSessionTestDB(t)
 			peer := &model.Peer{
 				Id: "device-1", Uuid: projectionBase64Uuid(42),
-				Guid: &guid, MatchState: model.PeerMatchStateMatched,
+				Guid: &guid, MatchState: model.PeerMatchStateMatched, OrganizationId: 44,
 				UserId: 5, GroupId: 9, AssignmentState: model.PeerAssignmentStateVerified,
 				HbbsOnline: true, LastHbbsSeen: 500,
 			}
@@ -344,8 +361,8 @@ func TestDeleteDeviceUnconfirmedKeepsRow(t *testing.T) {
 			}
 			rows := loadServerAuditRows(t, db)
 			if len(rows) != 1 || rows[0].Action != model.ServerAuditActionPeerDelete ||
-				rows[0].Result != model.ServerAuditResultUnknown {
-				t.Fatalf("audit rows = %+v, want one unknown peer_delete entry", rows)
+				rows[0].Result != model.ServerAuditResultUnknown || rows[0].OrganizationId != 44 {
+				t.Fatalf("audit rows = %+v, want one unknown peer_delete entry attributed to org 44", rows)
 			}
 		})
 	}
@@ -481,7 +498,7 @@ func TestUpdateAdminAuditsChangedFields(t *testing.T) {
 	guid := projectionGuid(0x65)
 	peer := &model.Peer{
 		Id: "301", Uuid: projectionBase64Uuid(65),
-		Guid: &guid, MatchState: model.PeerMatchStateMatched,
+		Guid: &guid, MatchState: model.PeerMatchStateMatched, OrganizationId: 33,
 		Hostname: "old-host", Alias: "old-alias", Note: "old-note",
 	}
 	mustCreatePeer(t, db, peer)
@@ -503,7 +520,7 @@ func TestUpdateAdminAuditsChangedFields(t *testing.T) {
 	if row.Action != model.ServerAuditActionPeerMetadataUpdate ||
 		row.ObjectId != peer.Id || row.ObjectGuid == nil || *row.ObjectGuid != guid ||
 		row.OperatorUserId != operator.Id || row.OperatorName != operator.Username ||
-		row.Result != model.ServerAuditResultSuccess {
+		row.Result != model.ServerAuditResultSuccess || row.OrganizationId != 33 {
 		t.Fatalf("metadata audit row = %+v", row)
 	}
 	if row.Context != "changed=hostname changed=alias" {
@@ -683,7 +700,6 @@ func TestSetHbbsStatusLostCommitRecordsUnknown(t *testing.T) {
 	peer := &model.Peer{
 		Id: "123456789", Uuid: projectionBase64Uuid(35),
 		Guid: &guid, MatchState: model.PeerMatchStateMatched,
-		HbbsStatus: statusPtr(1), HbbsStatusAt: 400,
 	}
 	mustCreatePeer(t, db, peer)
 	usePeerLifecycle(t, &fakePeerLifecycle{
@@ -698,7 +714,7 @@ func TestSetHbbsStatusLostCommitRecordsUnknown(t *testing.T) {
 		t.Fatal("a lost commit acknowledgement was reported as success")
 	}
 	saved := loadPeer(t, db, peer.RowId)
-	if saved.HbbsStatus == nil || *saved.HbbsStatus != 1 || saved.HbbsStatusAt == 400 {
+	if saved.HbbsStatus == nil || *saved.HbbsStatus != 1 || saved.HbbsStatusAt == 0 {
 		t.Fatalf("projection = %+v; the injected transaction committed the confirmation", saved)
 	}
 	rows := loadServerAuditRows(t, db)
@@ -712,16 +728,14 @@ func TestSetHbbsStatusLostCommitRecordsUnknown(t *testing.T) {
 	}
 }
 
-// An idempotent re-disable keeps the same status value, so only hbbs_status_at
-// proves whether the update committed. A committed update must never be
-// audited as a verified failure.
-func TestSetHbbsStatusReDisableCommittedUpdateIsNotAVerifiedFailure(t *testing.T) {
+// A committed status transition whose audit failed is not a verified failure:
+// the after-state differs from the pre-state, so the post-entry is unknown.
+func TestSetHbbsStatusCommittedClosureErrorIsNotAVerifiedFailure(t *testing.T) {
 	db := newPeerSessionTestDB(t)
 	guid := projectionGuid(0x36)
 	peer := &model.Peer{
 		Id: "123456789", Uuid: projectionBase64Uuid(36),
 		Guid: &guid, MatchState: model.PeerMatchStateMatched,
-		HbbsStatus: statusPtr(1), HbbsStatusAt: 400,
 	}
 	mustCreatePeer(t, db, peer)
 	usePeerLifecycle(t, &fakePeerLifecycle{
@@ -737,7 +751,7 @@ func TestSetHbbsStatusReDisableCommittedUpdateIsNotAVerifiedFailure(t *testing.T
 		t.Fatal("a failed audit write was reported as success")
 	}
 	saved := loadPeer(t, db, peer.RowId)
-	if saved.HbbsStatus == nil || *saved.HbbsStatus != 1 || saved.HbbsStatusAt == 400 {
+	if saved.HbbsStatus == nil || *saved.HbbsStatus != 1 || saved.HbbsStatusAt == 0 {
 		t.Fatalf("projection = %+v; the status update committed", saved)
 	}
 	rows := loadServerAuditRows(t, db)

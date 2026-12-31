@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"rustdesk-server/api/global"
+	"rustdesk-server/api/http/middleware"
 	"rustdesk-server/api/http/request/admin"
 	"rustdesk-server/api/http/response"
 	"rustdesk-server/api/model"
@@ -30,6 +31,14 @@ type Oauth struct {
 // @Router /admin/oauth/info [get]
 // @Security token
 func (o *Oauth) Info(c *gin.Context) {
+	var principal *service.Principal
+	if service.OrganizationsFeatureEnabled() {
+		resolved, ok := middleware.RequirePrincipal(c, false)
+		if !ok {
+			return
+		}
+		principal = resolved
+	}
 	code := c.Query("code")
 	if code == "" {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
@@ -39,6 +48,16 @@ func (o *Oauth) Info(c *gin.Context) {
 	if v == nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		return
+	}
+	if principal != nil {
+		if v.UserId != 0 && v.UserId != principal.User.Id {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
+		if v.Action == service.OauthActionTypeBind && v.UserId != principal.User.Id {
+			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
+			return
+		}
 	}
 	response.Success(c, v)
 }
@@ -55,6 +74,9 @@ func (o *Oauth) Info(c *gin.Context) {
 // @Router /admin/oauth/bind [post]
 // @Security token
 func (o *Oauth) ToBind(c *gin.Context) {
+	if _, ok := adminRequestScope(c); !ok {
+		return
+	}
 	f := &admin.BindOauthForm{}
 	err := c.ShouldBindJSON(f)
 	if err != nil {
@@ -103,6 +125,9 @@ func (o *Oauth) ToBind(c *gin.Context) {
 // @Router /admin/oauth/confirm [post]
 // @Security token
 func (o *Oauth) Confirm(c *gin.Context) {
+	if _, ok := adminRequestScope(c); !ok {
+		return
+	}
 	j := &admin.OauthConfirmForm{}
 	err := c.ShouldBindJSON(j)
 	if err != nil {
@@ -123,6 +148,10 @@ func (o *Oauth) Confirm(c *gin.Context) {
 	source, session := service.AllService.UserService.InfoByAccessToken(c.GetString("token"))
 	if source.Id != u.Id || session.Id == 0 || session.ExpiredAt <= time.Now().Unix() {
 		response.Fail(c, 403, response.TranslateMsg(c, "NeedLogin"))
+		return
+	}
+	if service.OrganizationsFeatureEnabled() && v.SourceSessionID != 0 && v.SourceSessionID != session.Id {
+		response.Fail(c, 101, response.TranslateMsg(c, "OauthExpired"))
 		return
 	}
 	v.UserId = u.Id
@@ -147,6 +176,9 @@ func (o *Oauth) Confirm(c *gin.Context) {
 // @Router /admin/oauth/bindConfirm [post]
 // @Security token
 func (o *Oauth) BindConfirm(c *gin.Context) {
+	if _, ok := adminRequestScope(c); !ok {
+		return
+	}
 	j := &admin.OauthConfirmForm{}
 	err := c.ShouldBindJSON(j)
 	if err != nil {
@@ -162,6 +194,14 @@ func (o *Oauth) BindConfirm(c *gin.Context) {
 	if source.Id != user.Id || session.Id == 0 || session.ExpiredAt <= time.Now().Unix() {
 		response.Fail(c, 403, response.TranslateMsg(c, "NeedLogin"))
 		return
+	}
+	if service.OrganizationsFeatureEnabled() {
+		if cached := service.AllService.OauthService.GetOauthCache(j.Code); cached != nil {
+			if cached.UserId != 0 || (cached.SourceSessionID != 0 && cached.SourceSessionID != session.Id) {
+				response.Fail(c, 101, response.TranslateMsg(c, "OauthExpired"))
+				return
+			}
+		}
 	}
 	if err := service.AllService.UserService.RequireRecentSession(user.Id, c.GetString("token")); err != nil {
 		response.Fail(c, 101, err.Error())
@@ -191,6 +231,9 @@ func (o *Oauth) BindConfirm(c *gin.Context) {
 // @Router /admin/oauth/unbind [post]
 // @Security token
 func (o *Oauth) Unbind(c *gin.Context) {
+	if _, ok := adminRequestScope(c); !ok {
+		return
+	}
 	f := &admin.UnBindOauthForm{}
 	err := c.ShouldBindJSON(f)
 	if err != nil {

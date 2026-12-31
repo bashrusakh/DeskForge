@@ -38,6 +38,10 @@ type ServerAudit struct {
 // @Router /admin/server_audit/list [get]
 // @Security token
 func (ct *ServerAudit) List(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	query := &admin.ServerAuditQuery{}
 	if err := c.ShouldBindQuery(query); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -52,7 +56,7 @@ func (ct *ServerAudit) List(c *gin.Context) {
 		response.Fail(c, 101, "unsupported sort_order")
 		return
 	}
-	res, err := service.AllService.ServerAuditService.ListChecked(query.Page, query.PageSize, service.ServerAuditFilter{
+	res, err := service.AllService.ServerAuditService.ListChecked(scope, query.Page, query.PageSize, service.ServerAuditFilter{
 		OperatorUserId: query.OperatorUserId,
 		Action:         query.Action,
 		ObjectGuid:     query.ObjectGuid,
@@ -81,6 +85,10 @@ func (ct *ServerAudit) List(c *gin.Context) {
 // @Router /admin/server_audit/delete [post]
 // @Security token
 func (ct *ServerAudit) Delete(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	f := &admin.ServerAuditId{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -90,7 +98,7 @@ func (ct *ServerAudit) Delete(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
-	err := service.AllService.ServerAuditService.Delete(f.Id)
+	err := service.AllService.ServerAuditService.Delete(scope, f.Id)
 	if err == nil {
 		response.Success(c, nil)
 		return
@@ -114,6 +122,10 @@ func (ct *ServerAudit) Delete(c *gin.Context) {
 // @Router /admin/server_audit/batchDelete [post]
 // @Security token
 func (ct *ServerAudit) BatchDelete(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	f := &admin.ServerAuditLogIds{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -127,7 +139,10 @@ func (ct *ServerAudit) BatchDelete(c *gin.Context) {
 		response.Fail(c, 101, err.Error())
 		return
 	}
-	if err := service.AllService.ServerAuditService.BatchDelete(f.Ids); err != nil {
+	if err := service.AllService.ServerAuditService.BatchDelete(scope, f.Ids); err != nil {
+		if failAdminValidation(c, err) {
+			return
+		}
 		response.Fail(c, 101, err.Error())
 		return
 	}

@@ -85,6 +85,10 @@ func (abcr *AddressBookCollectionRule) Detail(c *gin.Context) {
 // @Router /admin/address_book_collection_rule/create [post]
 // @Security token
 func (abcr *AddressBookCollectionRule) Create(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	f := &model.AddressBookCollectionRule{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -100,13 +104,24 @@ func (abcr *AddressBookCollectionRule) Create(c *gin.Context) {
 		return
 	}
 	t := f
+	if service.OrganizationsFeatureEnabled() {
+		t.Id = 0
+	}
 	msg, res := abcr.CheckForm(t)
 	if !res {
 		response.Fail(c, 101, response.TranslateMsg(c, msg))
 		return
 	}
-	err := service.AllService.AddressBookService.CreateRule(t)
+	var err error
+	if service.OrganizationsFeatureEnabled() {
+		err = service.AllService.AddressBookService.CreateRuleInScope(scope, t)
+	} else {
+		err = service.AllService.AddressBookService.CreateRule(t)
+	}
 	if err != nil {
+		if service.OrganizationsFeatureEnabled() && failAdminValidation(c, err) {
+			return
+		}
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}
@@ -161,6 +176,10 @@ func (abcr *AddressBookCollectionRule) CheckForm(t *model.AddressBookCollectionR
 // @Router /admin/address_book_collection_rule/update [post]
 // @Security token
 func (abcr *AddressBookCollectionRule) Update(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
 	f := &model.AddressBookCollectionRule{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -181,8 +200,16 @@ func (abcr *AddressBookCollectionRule) Update(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, msg))
 		return
 	}
-	err := service.AllService.AddressBookService.UpdateRule(t)
+	var err error
+	if service.OrganizationsFeatureEnabled() {
+		err = service.AllService.AddressBookService.UpdateRuleInScope(scope, t)
+	} else {
+		err = service.AllService.AddressBookService.UpdateRule(t)
+	}
 	if err != nil {
+		if service.OrganizationsFeatureEnabled() && failAdminValidation(c, err) {
+			return
+		}
 		response.Fail(c, 101, response.TranslateMsg(c, "OperationFailed")+err.Error())
 		return
 	}
@@ -201,6 +228,9 @@ func (abcr *AddressBookCollectionRule) Update(c *gin.Context) {
 // @Router /admin/address_book_collection_rule/delete [post]
 // @Security token
 func (abcr *AddressBookCollectionRule) Delete(c *gin.Context) {
+	if _, ok := adminRequestScope(c); !ok {
+		return
+	}
 	f := &model.AddressBookCollectionRule{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())

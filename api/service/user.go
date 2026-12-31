@@ -21,6 +21,17 @@ import (
 type UserService struct {
 }
 
+var (
+	// ErrUsernameExists preserves the legacy public-registration validation
+	// error so the controller can keep its bounded response.
+	ErrUsernameExists = errors.New("UsernameExists")
+	// ErrInvalidRole preserves the legacy invalid-role validation error.
+	ErrInvalidRole = errors.New("InvalidRole")
+	// ErrGlobalStaffOrganizationRequired rejects flag-on demotion of an
+	// organization-0 global staff account to self-service.
+	ErrGlobalStaffOrganizationRequired = errors.New("global staff account must belong to an organization before becoming self-service")
+)
+
 // InfoById id
 func (us *UserService) InfoById(id uint) *model.User {
 	u := &model.User{}
@@ -52,8 +63,7 @@ func (us *UserService) InfoByUsernamePassword(username, password string) *model.
 		Logger.Error(fmt.Sprintf("LDAP authentication failed, %v", err))
 		Logger.Warn("Fallback to local database")
 	}
-	u := &model.User{}
-	DB.Where("username = ?", username).First(u)
+	u := us.localUserForPasswordLogin(username)
 	if u.Id == 0 {
 		return u
 	}
@@ -84,6 +94,23 @@ func (us *UserService) InfoByUsernamePassword(username, password string) *model.
 		}
 		u.Password = newHash
 	}
+	return u
+}
+
+func (us *UserService) localUserForPasswordLogin(username string) *model.User {
+	if organizationsFeatureEnabled() {
+		key := CanonicalIdentityKey(username)
+		if key == nil {
+			return &model.User{}
+		}
+		var matches []model.User
+		if err := DB.Where("username_key = ?", *key).Limit(2).Find(&matches).Error; err != nil || len(matches) != 1 {
+			return &model.User{}
+		}
+		return &matches[0]
+	}
+	u := &model.User{}
+	DB.Where("username = ?", username).First(u)
 	return u
 }
 
@@ -191,10 +218,42 @@ func (us *UserService) ListByIdsChecked(ids []uint) ([]*model.User, error) {
 	return res, nil
 }
 
+// ListByIdsInScope loads organization-member accounts inside scope; global
+// staff keep the unrestricted legacy lookup.
+func (us *UserService) ListByIdsInScope(scope Scope, ids []uint) ([]*model.User, error) {
+	if err := scope.Validate(); err != nil {
+		return nil, err
+	}
+	if scope.Global {
+		return us.ListByIdsChecked(ids)
+	}
+	var res []*model.User
+	if err := DB.Where("id in ? AND organization_id = ? AND role = ?",
+		ids, scope.OrgId, model.RoleSelfService).Find(&res).Error; err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
 // ListByGroupIdChecked pages a group's users and reports database failures.
 func (us *UserService) ListByGroupIdChecked(groupId, page, pageSize uint) (*model.UserList, error) {
 	return us.ListChecked(page, pageSize, func(tx *gorm.DB) {
 		tx.Where("group_id = ?", groupId)
+	})
+}
+
+// ListByGroupIdInScope pages a group's users restricted to members of the
+// actor's organization; global staff retain the legacy group listing.
+func (us *UserService) ListByGroupIdInScope(scope Scope, groupId, page, pageSize uint) (*model.UserList, error) {
+	if err := scope.Validate(); err != nil {
+		return nil, err
+	}
+	if scope.Global {
+		return us.ListByGroupIdChecked(groupId, page, pageSize)
+	}
+	return us.ListChecked(page, pageSize, func(tx *gorm.DB) {
+		tx.Where("group_id = ? AND organization_id = ? AND role = ?",
+			groupId, scope.OrgId, model.RoleSelfService)
 	})
 }
 
@@ -209,23 +268,67 @@ func (us *UserService) ListIdAndNameByGroupIdChecked(groupId uint) ([]*model.Use
 	return res, nil
 }
 
+// ListIdAndNameByGroupIdInScope restricts group member identities to the
+// actor's organization; global staff retain the legacy listing.
+func (us *UserService) ListIdAndNameByGroupIdInScope(scope Scope, groupId uint) ([]*model.User, error) {
+	if err := scope.Validate(); err != nil {
+		return nil, err
+	}
+	if scope.Global {
+		return us.ListIdAndNameByGroupIdChecked(groupId)
+	}
+	var res []*model.User
+	if err := DB.Model(&model.User{}).
+		Where("group_id = ? AND organization_id = ? AND role = ?",
+			groupId, scope.OrgId, model.RoleSelfService).
+		Select("id, username").Find(&res).Error; err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
 // CheckUserEnable
 func (us *UserService) CheckUserEnable(u *model.User) bool {
 	return u.Status == model.COMMON_STATUS_ENABLE
 }
 
-// Create
+// Create creates an account through the legacy path. A self-service account
+// created here comes from public registration and has an unconfirmed email;
+// global staff roles are administrator-created and keep an eligible email.
 func (us *UserService) Create(u *model.User) error {
+	emailEligible := u != nil && u.Role != "" && u.Role != model.RoleSelfService
+	return us.createUser(u, emailEligible)
+}
+
+// CreateAdmin creates an account through the legacy administrator route, so
+// its email is an administrator-confirmed target for verified linking.
+func (us *UserService) CreateAdmin(u *model.User) error {
+	return us.createUser(u, true)
+}
+
+func (us *UserService) createUser(u *model.User, emailEligible bool) error {
+	if u == nil {
+		return errors.New("invalid account")
+	}
 	// An omitted role is the least privileged account; an explicit unknown
 	// role is rejected instead of being silently stored.
 	if u.Role == "" {
 		u.Role = model.RoleSelfService
 	} else if !u.Role.Valid() {
-		return errors.New("InvalidRole")
+		return ErrInvalidRole
 	}
-	// The initial username should be formatted, and the username should be unique
-	if us.IsUsernameExists(u.Username) {
-		return errors.New("UsernameExists")
+	flagOn := organizationsFeatureEnabled()
+	if flagOn {
+		if u.Role == model.RoleSelfService {
+			return ErrLegacySelfServiceCreate
+		}
+		if u.OrganizationId != 0 {
+			return ErrLegacyOrganizationCreate
+		}
+	}
+	// The initial username should be formatted, and the username should be unique.
+	if !flagOn && us.IsUsernameExists(u.Username) {
+		return ErrUsernameExists
 	}
 	u.Username = us.formatUsername(u.Username)
 	// An account without a local password (e.g. pre-provisioned for SSO)
@@ -239,8 +342,32 @@ func (us *UserService) Create(u *model.User) error {
 	}
 	// Quota applies only to the creation of a new account; login, updates
 	// and deletion of existing accounts are never blocked.
-	return license().WithQuotas([]string{model.LicenseQuotaUsers}, func() error {
-		return DB.Create(u).Error
+	return withGlobalQuotaMutation(DB, func(tx *gorm.DB, ent Entitlements) error {
+		if u.OrganizationId > 0 {
+			org, err := LockOrganizationForUpdate(tx, u.OrganizationId)
+			if err != nil {
+				return err
+			}
+			if org.Status != model.OrganizationStatusEnabled {
+				return ErrOrganizationDisabled
+			}
+		}
+		if err := checkQuotaUnitsTx(ent, tx, map[string]uint64{model.LicenseQuotaUsers: 1}); err != nil {
+			return err
+		}
+		if err := applyIdentityForCreate(tx, u, emailEligible); err != nil {
+			if flagOn && errors.Is(err, ErrOrgUserUsernameExists) {
+				return ErrUsernameExists
+			}
+			return err
+		}
+		if err := tx.Create(u).Error; err != nil {
+			if flagOn && isDuplicateKeyError(err) {
+				return ErrUsernameExists
+			}
+			return err
+		}
+		return nil
 	})
 }
 
@@ -261,94 +388,75 @@ func (us *UserService) Delete(u *model.User, operator *model.User) error {
 		return errors.New("invalid account")
 	}
 	var clearedAssignments int64
-	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
-		current, counts, err := us.lockAccountMutation(tx, u.Id)
-		if err != nil {
-			return err
+	var targetOrgID uint
+	var outcome serverAuditTxResult
+	for attempt := 0; attempt < 3; attempt++ {
+		clearedAssignments = 0
+		targetOrgID = 0
+		snapshot, snapshotErr := readAccountSnapshot(u.Id)
+		needsGlobalGuard := snapshotErr == nil && us.IsAdmin(snapshot)
+		orgID := uint(0)
+		if snapshotErr == nil {
+			orgID = snapshot.OrganizationId
+			targetOrgID = orgID
 		}
-		if err := us.checkRoleTransition(current, counts, model.RoleSelfService, current.Status); err != nil {
-			return err
-		}
-		// A verified assignment is authoritative: never clear it silently.
-		// Reassignment is a later administrative stage, so an account with a
-		// verified assignment stays undeletable until then.
-		var verifiedAssignments int64
-		if err := tx.Model(&model.Peer{}).
-			Where("user_id = ? AND assignment_state = ?", current.Id, model.PeerAssignmentStateVerified).
-			Count(&verifiedAssignments).Error; err != nil {
-			return err
-		}
-		if verifiedAssignments == 0 {
-			// Clear only the owner, and never a verified assignment: the count
-			// above is a snapshot, so an unconditional update could clear a
-			// verified assignment created concurrently. Assignment state is
-			// preserved for cleared rows: an unverified legacy row stays
-			// unverified (fail-closed) and a none row stays none.
-			res := tx.Model(&model.Peer{}).
-				Where("user_id = ? AND assignment_state <> ?", current.Id, model.PeerAssignmentStateVerified).
-				Update("user_id", 0)
-			if res.Error != nil {
-				return res.Error
+		outcome = serverAuditTransaction(func(tx *gorm.DB) error {
+			if snapshotErr != nil {
+				return snapshotErr
 			}
-			clearedAssignments = res.RowsAffected
-			// Re-check with a locking read: it is a current read on every
-			// supported engine, unlike a plain count that on MySQL's
-			// repeatable-read snapshot could miss a concurrently committed
-			// assignment. If a verified assignment appeared after the count,
-			// fail closed and roll back the whole deletion.
-			var remaining []model.Peer
-			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-				Where("user_id = ? AND assignment_state = ?", current.Id, model.PeerAssignmentStateVerified).
-				Find(&remaining).Error; err != nil {
+			globalGuardHeld := false
+			if needsGlobalGuard {
+				if err := LockMutationGuardGlobal(tx); err != nil {
+					return err
+				}
+				globalGuardHeld = true
+			}
+			orgGuardHeld := false
+			if orgID > 0 {
+				if _, err := LockOrganizationForUpdate(tx, orgID); err != nil {
+					return err
+				}
+				orgGuardHeld = true
+			}
+			current, err := lockAccountTx(tx, u.Id)
+			if err != nil {
 				return err
 			}
-			verifiedAssignments = int64(len(remaining))
-		}
-		if verifiedAssignments > 0 {
-			return fmt.Errorf("account still has %d verified device assignment(s); reassign the device(s) before deleting the account", verifiedAssignments)
-		}
-		if err := tx.Delete(current).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("user_id = ?", current.Id).Delete(&model.MFAChallenge{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("user_id = ?", current.Id).Delete(&model.UserThird{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("user_id = ?", current.Id).Delete(&model.AddressBook{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("user_id = ?", current.Id).Delete(&model.AddressBookCollection{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("user_id = ?", current.Id).Delete(&model.AddressBookCollectionRule{}).Error; err != nil {
-			return err
-		}
-		// Device-group grants name the account as grantee; they could never
-		// grant access to a deleted account and would otherwise stay dangling.
-		if err := tx.Where("grantee_type = ? AND grantee_id = ?", model.GranteeTypeUser, current.Id).
-			Delete(&model.DeviceGroupGrant{}).Error; err != nil {
-			return err
-		}
-		var context ServerAuditContext
-		context.Count("cleared_assignments", clearedAssignments)
-		return recordServerAudit(tx, ServerAuditEntry{
-			Operator: operator,
-			Action:   model.ServerAuditActionUserDelete,
-			ObjectId: strconv.FormatUint(uint64(current.Id), 10),
-			Result:   model.ServerAuditResultSuccess,
-			Context:  context,
+			if us.IsAdmin(current) && !globalGuardHeld {
+				return errMutationGuardRetry
+			}
+			if current.OrganizationId > 0 && (!orgGuardHeld || current.OrganizationId != orgID) {
+				return errMutationGuardRetry
+			}
+			var counts adminCounts
+			if us.IsAdmin(current) {
+				if !globalGuardHeld {
+					return errMutationGuardRetry
+				}
+				counts, err = countGlobalAdminsTx(tx)
+				if err != nil {
+					return err
+				}
+			}
+			if err := us.checkRoleTransition(current, counts, model.RoleSelfService, current.Status); err != nil {
+				return err
+			}
+			return us.deleteAccountTx(tx, current, operator, &clearedAssignments)
 		})
-	})
-	if outcome.txErr == nil {
-		return nil
+		if outcome.txErr == nil {
+			return nil
+		}
+		if outcome.closureErr != nil && errors.Is(outcome.closureErr, errMutationGuardRetry) {
+			continue
+		}
+		break
 	}
 	entry := serverAuditFailedEntry(
 		ServerAuditEntry{
-			Operator: operator,
-			Action:   model.ServerAuditActionUserDelete,
-			ObjectId: strconv.FormatUint(uint64(u.Id), 10),
+			OrganizationId: targetOrgID,
+			Operator:       operator,
+			Action:         model.ServerAuditActionUserDelete,
+			ObjectId:       strconv.FormatUint(uint64(u.Id), 10),
 		},
 		outcome, serverAuditFailureReason(outcome.closureErr), accountRollbackVerified(u.Id),
 	)
@@ -356,35 +464,262 @@ func (us *UserService) Delete(u *model.User, operator *model.User) error {
 	return outcome.txErr
 }
 
+func (us *UserService) deleteAccountTx(tx *gorm.DB, current *model.User, operator *model.User, clearedAssignments *int64) error {
+	// A verified assignment is authoritative: never clear it silently.
+	// Reassignment is a later administrative stage, so an account with a
+	// verified assignment stays undeletable until then.
+	var verifiedAssignments int64
+	if err := tx.Model(&model.Peer{}).
+		Where("user_id = ? AND assignment_state = ?", current.Id, model.PeerAssignmentStateVerified).
+		Count(&verifiedAssignments).Error; err != nil {
+		return err
+	}
+	if verifiedAssignments == 0 {
+		// Clear only the owner, and never a verified assignment: the count
+		// above is a snapshot, so an unconditional update could clear a
+		// verified assignment created concurrently. Assignment state is
+		// preserved for cleared rows: an unverified legacy row stays
+		// unverified (fail-closed) and a none row stays none.
+		res := tx.Model(&model.Peer{}).
+			Where("user_id = ? AND assignment_state <> ?", current.Id, model.PeerAssignmentStateVerified).
+			Update("user_id", 0)
+		if res.Error != nil {
+			return res.Error
+		}
+		*clearedAssignments = res.RowsAffected
+		// Re-check with a locking read: it is a current read on every
+		// supported engine, unlike a plain count that on MySQL's
+		// repeatable-read snapshot could miss a concurrently committed
+		// assignment. If a verified assignment appeared after the count,
+		// fail closed and roll back the whole deletion.
+		var remaining []model.Peer
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("user_id = ? AND assignment_state = ?", current.Id, model.PeerAssignmentStateVerified).
+			Find(&remaining).Error; err != nil {
+			return err
+		}
+		verifiedAssignments = int64(len(remaining))
+	}
+	if verifiedAssignments > 0 {
+		return fmt.Errorf("account still has %d verified device assignment(s); reassign the device(s) before deleting the account", verifiedAssignments)
+	}
+	if err := tx.Delete(current).Error; err != nil {
+		return err
+	}
+	if err := tx.Where("user_id = ?", current.Id).Delete(&model.MFAChallenge{}).Error; err != nil {
+		return err
+	}
+	if err := tx.Where("user_id = ?", current.Id).Delete(&model.UserThird{}).Error; err != nil {
+		return err
+	}
+	if err := tx.Where("user_id = ?", current.Id).Delete(&model.AddressBook{}).Error; err != nil {
+		return err
+	}
+	if err := tx.Where("user_id = ?", current.Id).Delete(&model.AddressBookCollection{}).Error; err != nil {
+		return err
+	}
+	if err := tx.Where("user_id = ?", current.Id).Delete(&model.AddressBookCollectionRule{}).Error; err != nil {
+		return err
+	}
+	// Device-group grants name the account as grantee; they could never
+	// grant access to a deleted account and would otherwise stay dangling.
+	if err := tx.Where("grantee_type = ? AND grantee_id = ?", model.GranteeTypeUser, current.Id).
+		Delete(&model.DeviceGroupGrant{}).Error; err != nil {
+		return err
+	}
+	var context ServerAuditContext
+	context.Count("cleared_assignments", *clearedAssignments)
+	return recordServerAudit(tx, ServerAuditEntry{
+		OrganizationId: current.OrganizationId,
+		Operator:       operator,
+		Action:         model.ServerAuditActionUserDelete,
+		ObjectId:       strconv.FormatUint(uint64(current.Id), 10),
+		Result:         model.ServerAuditResultSuccess,
+		Context:        context,
+	})
+}
+
 // Update
 // UpdateProfile обновляет поля профиля, которые пользователь правит сам
-// (nickname, email). Явный Select — чтобы очистка nickname сохранялась
-// (Updates(struct) пропускает zero-value).
+// (nickname, email). Self-service edits are an unconfirmed local source, so
+// email_link_eligible is cleared and email_key becomes NULL in the same
+// transaction.
 func (us *UserService) UpdateProfile(id uint, nickname, email string) error {
-	return DB.Model(&model.User{}).Where("id = ?", id).
-		Select("nickname", "email").
-		Updates(map[string]interface{}{"nickname": nickname, "email": email}).Error
+	if id == 0 {
+		return errors.New("invalid account")
+	}
+	if !organizationsFeatureEnabled() {
+		return DB.Transaction(func(tx *gorm.DB) error {
+			var current model.User
+			if err := tx.Select("id", "organization_id").First(&current, id).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return nil
+				}
+				return err
+			}
+			if err := tx.Model(&current).Updates(map[string]any{"nickname": nickname, "email": email}).Error; err != nil {
+				return err
+			}
+			return writeIdentityKeysTx(tx, &current, nil, email, false)
+		})
+	}
+	for attempt := 0; attempt < 3; attempt++ {
+		var snapshot model.User
+		if err := DB.Select("id", "organization_id").First(&snapshot, id).Error; err != nil {
+			return err
+		}
+		orgID := snapshot.OrganizationId
+		err := DB.Transaction(func(tx *gorm.DB) error {
+			if orgID > 0 {
+				org, err := LockOrganizationForUpdate(tx, orgID)
+				if err != nil {
+					if errors.Is(err, gorm.ErrRecordNotFound) {
+						return ErrOrgContextDenied
+					}
+					return err
+				}
+				if org.Status != model.OrganizationStatusEnabled {
+					return ErrOrganizationDisabled
+				}
+			}
+			var current model.User
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, id).Error; err != nil {
+				return err
+			}
+			if current.OrganizationId != orgID {
+				return errIdentityOrganizationChanged
+			}
+			if err := checkOrgEmailKeyAvailableTx(tx, orgID, email, current.Id); err != nil {
+				if errors.Is(err, ErrOrgUserEmailExists) {
+					return ErrEmailAlreadyInUse
+				}
+				return err
+			}
+			if err := tx.Model(&current).Updates(map[string]any{"nickname": nickname, "email": email}).Error; err != nil {
+				return err
+			}
+			return writeIdentityKeysTx(tx, &current, nil, email, false)
+		})
+		if errors.Is(err, errIdentityOrganizationChanged) {
+			continue
+		}
+		return err
+	}
+	return errIdentityOrganizationChanged
 }
 
 func (us *UserService) Update(u *model.User) error {
+	return us.updateAccountWithIdentity(u, false)
+}
+
+// updateLdapSyncedAccount keeps the legacy directory sync write contract
+// (including role/status fields) while marking the directory-owned email
+// eligible for verified linking.
+func (us *UserService) updateLdapSyncedAccount(u *model.User) error {
+	return us.updateAccountWithIdentity(u, true)
+}
+
+func (us *UserService) updateAccountWithIdentity(u *model.User, emailEligible bool) error {
 	return us.updateAccount(u, func(tx *gorm.DB, current *model.User) error {
 		// Generic account updates (including LDAP sync) must not overwrite
-		// concurrent authentication state loaded in an older user snapshot.
-		return tx.Model(current).Omit("MFASecret", "MFARecovery", "MFALastStep", "MFAFailures", "MFABlockedUntil").Updates(u).Error
+		// concurrent authentication state or identity columns loaded in an
+		// older user snapshot.
+		if err := tx.Model(current).
+			Omit("MFASecret", "MFARecovery", "MFALastStep", "MFAFailures", "MFABlockedUntil",
+				"UsernameKey", "EmailKey", "EmailLinkEligible").
+			Updates(u).Error; err != nil {
+			if isDuplicateKeyError(err) {
+				return ErrOrgUserUsernameExists
+			}
+			return err
+		}
+		var usernamePtr *string
+		nextEmail := current.Email
+		if u.Username != "" {
+			username := u.Username
+			usernamePtr = &username
+		}
+		if u.Email != "" {
+			nextEmail = u.Email
+		}
+		return writeIdentityKeysTx(tx, current, usernamePtr, nextEmail, emailEligible)
 	})
 }
 
 // UpdateLdapProfile refreshes only directory-owned profile fields; local
 // status, role and organization membership stay with the locked workflows.
+// On flag-on, canonical username and organization-scoped eligible email
+// conflicts are rejected before the transaction commits, keeping the previous
+// profile unchanged.
 func (us *UserService) UpdateLdapProfile(id uint, username, email, nickname string) error {
 	if id == 0 {
 		return errors.New("invalid account")
 	}
-	return DB.Model(&model.User{}).Where("id = ?", id).Updates(&model.User{
-		Username: username,
-		Email:    email,
-		Nickname: nickname,
-	}).Error
+	apply := func(tx *gorm.DB, current *model.User) error {
+		if err := tx.Model(current).Updates(&model.User{
+			Username: username,
+			Email:    email,
+			Nickname: nickname,
+		}).Error; err != nil {
+			if isDuplicateKeyError(err) {
+				return ErrOrgUserUsernameExists
+			}
+			return err
+		}
+		var usernamePtr *string
+		nextEmail := current.Email
+		if username != "" {
+			usernameCopy := username
+			usernamePtr = &usernameCopy
+		}
+		if email != "" {
+			nextEmail = email
+		}
+		return writeIdentityKeysTx(tx, current, usernamePtr, nextEmail, true)
+	}
+	if !organizationsFeatureEnabled() {
+		return DB.Transaction(func(tx *gorm.DB) error {
+			var current model.User
+			if err := tx.First(&current, id).Error; err != nil {
+				return err
+			}
+			return apply(tx, &current)
+		})
+	}
+	for attempt := 0; attempt < 3; attempt++ {
+		var snapshot model.User
+		if err := DB.Select("id", "organization_id").First(&snapshot, id).Error; err != nil {
+			return err
+		}
+		orgID := snapshot.OrganizationId
+		err := DB.Transaction(func(tx *gorm.DB) error {
+			if orgID > 0 {
+				org, err := LockOrganizationForUpdate(tx, orgID)
+				if err != nil {
+					if errors.Is(err, gorm.ErrRecordNotFound) {
+						return ErrOrgContextDenied
+					}
+					return err
+				}
+				if org.Status != model.OrganizationStatusEnabled {
+					return ErrOrganizationDisabled
+				}
+			}
+			var current model.User
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, id).Error; err != nil {
+				return err
+			}
+			if current.OrganizationId != orgID {
+				return errIdentityOrganizationChanged
+			}
+			return apply(tx, &current)
+		})
+		if errors.Is(err, errIdentityOrganizationChanged) {
+			continue
+		}
+		return err
+	}
+	return errIdentityOrganizationChanged
 }
 
 // UpdateAdmin only writes fields accepted by the admin update form.
@@ -406,11 +741,29 @@ func (us *UserService) UpdateAdmin(u *model.User, email, nickname, remark *strin
 			Avatar: u.Avatar, GroupId: u.GroupId, Role: u.Role,
 			Status: u.Status, Remark: remark,
 		}
-		return tx.Model(current).Updates(changes).Error
+		if err := tx.Model(current).Updates(changes).Error; err != nil {
+			if isDuplicateKeyError(err) {
+				return ErrOrgUserUsernameExists
+			}
+			return err
+		}
+		var usernamePtr *string
+		if u.Username != "" {
+			username := u.Username
+			usernamePtr = &username
+		}
+		nextEmail := current.Email
+		if email != nil {
+			nextEmail = *email
+		}
+		return writeIdentityKeysTx(tx, current, usernamePtr, nextEmail, true)
 	})
 }
 
 // Both mutation paths enforce the same locked last-active-admin invariant.
+// The global guard is taken only when the mutation changes the global
+// administrator set or status; an org-owned target locks its organization row
+// in the fixed order global guard -> organization UPDATE -> target user.
 func (us *UserService) updateAccount(u *model.User, write func(*gorm.DB, *model.User) error) error {
 	if u == nil || u.Id == 0 {
 		return errors.New("invalid account")
@@ -423,23 +776,65 @@ func (us *UserService) updateAccount(u *model.User, write func(*gorm.DB, *model.
 	if u.Role != "" && !u.Role.Valid() {
 		return errors.New("invalid account role")
 	}
-	return DB.Transaction(func(tx *gorm.DB) error {
-		current, counts, err := us.lockAccountMutation(tx, u.Id)
+	for attempt := 0; attempt < 3; attempt++ {
+		snapshot, err := readAccountSnapshot(u.Id)
 		if err != nil {
 			return err
 		}
-		nextRole, nextStatus := us.Role(current), current.Status
-		if u.Role != "" {
-			nextRole = u.Role
+		nextRole, nextStatus := us.accountNextRoleStatus(snapshot, u)
+		needsGlobalGuard := us.adminMutationAffectsGlobalInvariant(snapshot, nextRole, nextStatus)
+		orgID := snapshot.OrganizationId
+		err = DB.Transaction(func(tx *gorm.DB) error {
+			globalGuardHeld := false
+			if needsGlobalGuard {
+				if err := LockMutationGuardGlobal(tx); err != nil {
+					return err
+				}
+				globalGuardHeld = true
+			}
+			orgGuardHeld := false
+			if orgID > 0 {
+				if _, err := LockOrganizationForUpdate(tx, orgID); err != nil {
+					return err
+				}
+				orgGuardHeld = true
+			}
+			current, err := lockAccountTx(tx, u.Id)
+			if err != nil {
+				return err
+			}
+			nextRole, nextStatus = us.accountNextRoleStatus(current, u)
+			if !globalGuardHeld && us.adminMutationAffectsGlobalInvariant(current, nextRole, nextStatus) {
+				return errMutationGuardRetry
+			}
+			if current.OrganizationId > 0 && (!orgGuardHeld || current.OrganizationId != orgID) {
+				return errMutationGuardRetry
+			}
+			var counts adminCounts
+			if us.IsAdmin(current) && us.adminMutationAffectsGlobalInvariant(current, nextRole, nextStatus) {
+				if !globalGuardHeld {
+					return errMutationGuardRetry
+				}
+				counts, err = countGlobalAdminsTx(tx)
+				if err != nil {
+					return err
+				}
+			}
+			if organizationsFeatureEnabled() && current.OrganizationId == 0 &&
+				isGlobalStaffRole(us.Role(current)) && nextRole == model.RoleSelfService {
+				return ErrGlobalStaffOrganizationRequired
+			}
+			if err := us.checkRoleTransition(current, counts, nextRole, nextStatus); err != nil {
+				return err
+			}
+			return write(tx, current)
+		})
+		if errors.Is(err, errMutationGuardRetry) {
+			continue
 		}
-		if u.Status != 0 {
-			nextStatus = u.Status
-		}
-		if err := us.checkRoleTransition(current, counts, nextRole, nextStatus); err != nil {
-			return err
-		}
-		return write(tx, current)
-	})
+		return err
+	}
+	return errMutationGuardRetry
 }
 
 // UpdateStatus writes only the requested availability field. An old UI row must
@@ -448,35 +843,104 @@ func (us *UserService) UpdateStatus(id uint, status model.StatusCode) error {
 	if id == 0 || (status != model.COMMON_STATUS_ENABLE && status != model.COMMON_STATUS_DISABLED) {
 		return errors.New("invalid account status")
 	}
-	return DB.Transaction(func(tx *gorm.DB) error {
-		current, counts, err := us.lockAccountMutation(tx, id)
+	for attempt := 0; attempt < 3; attempt++ {
+		snapshot, err := readAccountSnapshot(id)
 		if err != nil {
 			return err
 		}
-		if err := us.checkRoleTransition(current, counts, us.Role(current), status); err != nil {
-			return err
+		nextRole := us.Role(snapshot)
+		needsGlobalGuard := us.adminMutationAffectsGlobalInvariant(snapshot, nextRole, status)
+		orgID := snapshot.OrganizationId
+		err = DB.Transaction(func(tx *gorm.DB) error {
+			globalGuardHeld := false
+			if needsGlobalGuard {
+				if err := LockMutationGuardGlobal(tx); err != nil {
+					return err
+				}
+				globalGuardHeld = true
+			}
+			orgGuardHeld := false
+			if orgID > 0 {
+				if _, err := LockOrganizationForUpdate(tx, orgID); err != nil {
+					return err
+				}
+				orgGuardHeld = true
+			}
+			current, err := lockAccountTx(tx, id)
+			if err != nil {
+				return err
+			}
+			currentRole := us.Role(current)
+			if !globalGuardHeld && us.adminMutationAffectsGlobalInvariant(current, currentRole, status) {
+				return errMutationGuardRetry
+			}
+			if current.OrganizationId > 0 && (!orgGuardHeld || current.OrganizationId != orgID) {
+				return errMutationGuardRetry
+			}
+			var counts adminCounts
+			if us.IsAdmin(current) && us.adminMutationAffectsGlobalInvariant(current, currentRole, status) {
+				if !globalGuardHeld {
+					return errMutationGuardRetry
+				}
+				counts, err = countGlobalAdminsTx(tx)
+				if err != nil {
+					return err
+				}
+			}
+			if err := us.checkRoleTransition(current, counts, currentRole, status); err != nil {
+				return err
+			}
+			return tx.Model(current).Update("status", status).Error
+		})
+		if errors.Is(err, errMutationGuardRetry) {
+			continue
 		}
-		return tx.Model(current).Update("status", status).Error
-	})
+		return err
+	}
+	return errMutationGuardRetry
 }
 
-// UpdatePassword
+// UpdatePassword updates the credential without participating in the global
+// administrator invariant; an org-owned target is serialized on its
+// organization UPDATE row.
 func (us *UserService) UpdatePassword(u *model.User, password string) error {
 	var err error
 	u.Password, err = utils.EncryptPassword(password)
 	if err != nil {
 		return err
 	}
-	return DB.Transaction(func(tx *gorm.DB) error {
-		var current model.User
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, u.Id).Error; err != nil {
+	for attempt := 0; attempt < 3; attempt++ {
+		var snapshot model.User
+		if err := DB.Select("id", "organization_id").First(&snapshot, u.Id).Error; err != nil {
 			return err
 		}
-		if err := tx.Model(&current).Update("password", u.Password).Error; err != nil {
-			return err
+		orgID := snapshot.OrganizationId
+		err = DB.Transaction(func(tx *gorm.DB) error {
+			orgGuardHeld := false
+			if orgID > 0 {
+				if _, err := LockOrganizationForUpdate(tx, orgID); err != nil {
+					return err
+				}
+				orgGuardHeld = true
+			}
+			current, err := lockAccountTx(tx, u.Id)
+			if err != nil {
+				return err
+			}
+			if current.OrganizationId > 0 && (!orgGuardHeld || current.OrganizationId != orgID) {
+				return errMutationGuardRetry
+			}
+			if err := tx.Model(current).Update("password", u.Password).Error; err != nil {
+				return err
+			}
+			return tx.Where("user_id = ?", u.Id).Delete(&model.UserToken{}).Error
+		})
+		if errors.Is(err, errMutationGuardRetry) {
+			continue
 		}
-		return tx.Where("user_id = ?", u.Id).Delete(&model.UserToken{}).Error
-	})
+		return err
+	}
+	return errMutationGuardRetry
 }
 
 // ChangeCurrentPassword rechecks the verified password snapshot under the
@@ -486,24 +950,46 @@ func (us *UserService) ChangeCurrentPassword(u *model.User, token, password stri
 	if err != nil {
 		return err
 	}
-	return DB.Transaction(func(tx *gorm.DB) error {
-		current, err := lockedAccount(tx, u.Id)
-		if err != nil {
+	for attempt := 0; attempt < 3; attempt++ {
+		var snapshot model.User
+		if err := DB.Select("id", "organization_id").First(&snapshot, u.Id).Error; err != nil {
 			return err
 		}
-		if current.Password != u.Password {
-			return ErrRecentLogin
-		}
-		if current.Password == "" {
-			if err := recentSession(tx, u.Id, token); err != nil {
+		orgID := snapshot.OrganizationId
+		err = DB.Transaction(func(tx *gorm.DB) error {
+			orgGuardHeld := false
+			if orgID > 0 {
+				if _, err := LockOrganizationForUpdate(tx, orgID); err != nil {
+					return err
+				}
+				orgGuardHeld = true
+			}
+			current, err := lockedAccount(tx, u.Id)
+			if err != nil {
+				return err
+			}
+			if current.OrganizationId > 0 && (!orgGuardHeld || current.OrganizationId != orgID) {
+				return errMutationGuardRetry
+			}
+			if current.Password != u.Password {
 				return ErrRecentLogin
 			}
+			if current.Password == "" {
+				if err := recentSession(tx, u.Id, token); err != nil {
+					return ErrRecentLogin
+				}
+			}
+			if err := tx.Model(current).Update("password", hash).Error; err != nil {
+				return err
+			}
+			return tx.Where("user_id = ?", u.Id).Delete(&model.UserToken{}).Error
+		})
+		if errors.Is(err, errMutationGuardRetry) {
+			continue
 		}
-		if err := tx.Model(current).Update("password", hash).Error; err != nil {
-			return err
-		}
-		return tx.Where("user_id = ?", u.Id).Delete(&model.UserToken{}).Error
-	})
+		return err
+	}
+	return errMutationGuardRetry
 }
 
 // Role returns the effective role of u. A missing account, an empty stored
@@ -556,6 +1042,74 @@ func (us *UserService) GroupUsersChecked() ([]*model.Group, []*model.User, error
 }
 
 func (us *UserService) GroupUsersForShareChecked(currentUser *model.User) ([]*model.Group, []*model.User, error) {
+	if organizationsFeatureEnabled() {
+		scope, err := derivedScopeForActor(currentUser)
+		if err != nil {
+			return nil, nil, err
+		}
+		return us.groupUsersForShareInScope(scope, currentUser)
+	}
+	return us.groupUsersForShareLegacy(currentUser)
+}
+
+// GroupUsersForShareInScope returns the share-picker group/user directory
+// restricted to the actor's organization; no foreign-org group or user leaks.
+func (us *UserService) GroupUsersForShareInScope(scope Scope, currentUser *model.User) ([]*model.Group, []*model.User, error) {
+	if err := scope.Validate(); err != nil {
+		return nil, nil, err
+	}
+	return us.groupUsersForShareInScope(scope, currentUser)
+}
+
+func (us *UserService) groupUsersForShareInScope(scope Scope, currentUser *model.User) ([]*model.Group, []*model.User, error) {
+	if scope.Global {
+		return us.groupUsersForShareLegacy(currentUser)
+	}
+	if currentUser == nil || currentUser.Id == 0 {
+		return nil, nil, errors.New("missing current user")
+	}
+	if currentUser.OrganizationId != scope.OrgId || isGlobalStaffRole(effectiveUserRole(currentUser)) {
+		return nil, nil, ErrOrgContextDenied
+	}
+	if us.IsAdmin(currentUser) || currentUser.OrgRole == model.OrgRoleAdmin {
+		groups, err := AllService.GroupService.ListChecked(1, 999, func(tx *gorm.DB) {
+			tx.Where("organization_id = ?", scope.OrgId)
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		users, err := us.ListChecked(1, 9999, func(tx *gorm.DB) {
+			tx.Where("organization_id = ? AND role = ?", scope.OrgId, model.RoleSelfService)
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		return groups.Groups, users.Users, nil
+	}
+	var group model.Group
+	err := DB.Where("id = ? AND organization_id = ?", currentUser.GroupId, scope.OrgId).
+		First(&group).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil, err
+	}
+	groups := make([]*model.Group, 0, 1)
+	if group.Id > 0 {
+		groups = append(groups, &group)
+	}
+	if group.Id > 0 && group.Type == model.GroupTypeShare {
+		users, err := us.ListChecked(1, 9999, func(tx *gorm.DB) {
+			tx.Where("group_id = ? AND organization_id = ? AND role = ?",
+				currentUser.GroupId, scope.OrgId, model.RoleSelfService)
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		return groups, users.Users, nil
+	}
+	return groups, []*model.User{currentUser}, nil
+}
+
+func (us *UserService) groupUsersForShareLegacy(currentUser *model.User) ([]*model.Group, []*model.User, error) {
 	if currentUser == nil || currentUser.Id == 0 {
 		return nil, nil, errors.New("missing current user")
 	}
@@ -596,10 +1150,135 @@ func (us *UserService) InfoByOauthId(op string, openId string) *model.User {
 	return u
 }
 
-// RegisterByOauth
+// RegisterByOauth resolves an OAuth login. Flag-on follows the default-org
+// decision table under database locks without a process-wide lock; flag-off
+// preserves legacy LDAP/global email linking with bounded race retries.
 func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (error, *model.User) {
-	Lock.Lock("registerByOauth")
-	defer Lock.UnLock("registerByOauth")
+	if organizationsFeatureEnabled() {
+		if ut := AllService.OauthService.UserThirdInfo(op, oauthUser.OpenId); ut.Id != 0 {
+			user, err := validateOauthLinkedUser(DB, ut.UserId)
+			if err != nil {
+				return err, nil
+			}
+			return nil, user
+		}
+		err, oauthType := AllService.OauthService.GetTypeByOp(op)
+		if err != nil {
+			return err, nil
+		}
+		return us.registerByOauthFlagOn(oauthUser, op, oauthType)
+	}
+	return us.registerByOauthLegacy(oauthUser, op)
+}
+
+func (us *UserService) registerByOauthFlagOn(oauthUser *model.OauthUser, op, oauthType string) (error, *model.User) {
+	if oauthUser.Email != "" {
+		oauthUser.Email = strings.ToLower(oauthUser.Email)
+	}
+	emailKey := CanonicalIdentityKey(oauthUser.Email)
+	for attempt := 0; attempt < 5; attempt++ {
+		if ut := AllService.OauthService.UserThirdInfo(op, oauthUser.OpenId); ut.Id != 0 {
+			user, err := validateOauthLinkedUser(DB, ut.UserId)
+			if err != nil {
+				return err, nil
+			}
+			return nil, user
+		}
+		defaultOrg, err := defaultOrganization(DB)
+		if err != nil {
+			return ErrOauthLoginDenied, nil
+		}
+		if oauthUser.VerifiedEmail {
+			var linked *model.User
+			needCreate := false
+			err := DB.Transaction(func(tx *gorm.DB) error {
+				if _, err := LockOrganizationForShare(tx, defaultOrg.Id); err != nil {
+					if errors.Is(err, ErrOrgContextDenied) || errors.Is(err, ErrOrganizationDisabled) ||
+						errors.Is(err, gorm.ErrRecordNotFound) {
+						return ErrOauthLoginDenied
+					}
+					return err
+				}
+				candidates, err := oauthEmailLinkCandidatesTx(tx, defaultOrg.Id, emailKey)
+				if err != nil {
+					return err
+				}
+				switch len(candidates) {
+				case 0:
+					needCreate = true
+					return nil
+				case 1:
+					candidate := candidates[0]
+					if candidate.Status != model.COMMON_STATUS_ENABLE {
+						return ErrOauthLoginDenied
+					}
+					third := &model.UserThird{}
+					third.FromOauthUser(candidate.Id, oauthUser, oauthType, op)
+					if err := tx.Create(third).Error; err != nil {
+						return err
+					}
+					linked = &candidate
+					return nil
+				default:
+					return ErrOauthLoginDenied
+				}
+			})
+			if err != nil {
+				if isDuplicateKeyError(err) {
+					continue
+				}
+				if errors.Is(err, ErrOauthLoginDenied) {
+					return err, nil
+				}
+				return err, nil
+			}
+			if linked != nil {
+				return nil, linked
+			}
+			if !needCreate {
+				return ErrOauthLoginDenied, nil
+			}
+		}
+		username := us.formatUsername(oauthUser.Username)
+		usernameUnique := us.GenerateUsernameByOauth(username)
+		created, err := ProvisionDefaultOrgUser(DB, DefaultOrgUserProvisionInput{
+			Username:          usernameUnique,
+			Email:             oauthUser.Email,
+			Nickname:          oauthUser.Name,
+			Avatar:            oauthUser.Picture,
+			Status:            model.COMMON_STATUS_ENABLE,
+			EmailLinkEligible: oauthUser.VerifiedEmail,
+			AfterCreate: func(tx *gorm.DB, user *model.User) error {
+				third := &model.UserThird{}
+				third.FromOauthUser(user.Id, oauthUser, oauthType, op)
+				return tx.Create(third).Error
+			},
+		})
+		if err == nil {
+			return nil, created
+		}
+		if errors.Is(err, ErrOrgUserEmailExists) {
+			if oauthUser.VerifiedEmail {
+				continue
+			}
+			return err, nil
+		}
+		if errors.Is(err, ErrOrgUserUsernameExists) || isDuplicateKeyError(err) {
+			if ut := AllService.OauthService.UserThirdInfo(op, oauthUser.OpenId); ut.Id != 0 {
+				user, verifyErr := validateOauthLinkedUser(DB, ut.UserId)
+				if verifyErr != nil {
+					return verifyErr, nil
+				}
+				return nil, user
+			}
+			continue
+		}
+		return err, nil
+	}
+	return ErrOauthLoginDenied, nil
+}
+
+func (us *UserService) registerByOauthLegacy(oauthUser *model.OauthUser, op string) (error, *model.User) {
 	ut := AllService.OauthService.UserThirdInfo(op, oauthUser.OpenId)
 	if ut.Id != 0 {
 		return nil, us.InfoById(ut.UserId)
@@ -608,91 +1287,109 @@ func (us *UserService) RegisterByOauth(oauthUser *model.OauthUser, op string) (e
 	if err != nil {
 		return err, nil
 	}
-	//check if this email has been registered
 	email := oauthUser.Email
-	// only email is not empty
 	if email != "" {
 		email = strings.ToLower(email)
-		// update email to oauthUser, in case it contain upper case
 		oauthUser.Email = email
-		// call this, if find user by email, it will update the email to local database
-		user, ldapErr := AllService.LdapService.GetUserInfoByEmailLocal(email)
-		// If we enable ldap, and the error is not ErrLdapUserNotFound, return the error because we could not sure if the user is not found in ldap
-		if !(errors.Is(ldapErr, ErrLdapNotEnabled) || errors.Is(ldapErr, ErrLdapUserNotFound) || ldapErr == nil) {
-			return ldapErr, user
+	}
+	for attempt := 0; attempt < 5; attempt++ {
+		if existing := AllService.OauthService.UserThirdInfo(op, oauthUser.OpenId); existing.Id != 0 {
+			return nil, us.InfoById(existing.UserId)
 		}
-		if user.Id == 0 {
-			// this means the user is not found in ldap, maybe ldao is not enabled
-			user = us.InfoByEmail(email)
-		}
-		if user.Id != 0 {
-			ut.FromOauthUser(user.Id, oauthUser, oauthType, op)
-			if err := DB.Create(ut).Error; err != nil {
-				return err, nil
+		if email != "" {
+			user, ldapErr := AllService.LdapService.GetUserInfoByEmailLocal(email)
+			if !(errors.Is(ldapErr, ErrLdapNotEnabled) || errors.Is(ldapErr, ErrLdapUserNotFound) || ldapErr == nil) {
+				if isDuplicateKeyError(ldapErr) || errors.Is(ldapErr, ErrOrgUserUsernameExists) {
+					continue
+				}
+				return ldapErr, user
 			}
-			return nil, user
+			if user.Id == 0 {
+				user = us.InfoByEmail(email)
+			}
+			if user.Id != 0 {
+				linkErr := DB.Transaction(func(tx *gorm.DB) error {
+					third := &model.UserThird{}
+					third.FromOauthUser(user.Id, oauthUser, oauthType, op)
+					if err := tx.Create(third).Error; err != nil {
+						return err
+					}
+					if oauthUser.VerifiedEmail {
+						return writeIdentityKeysTx(tx, user, nil, user.Email, true)
+					}
+					return nil
+				})
+				if linkErr != nil {
+					if isDuplicateKeyError(linkErr) {
+						continue
+					}
+					return linkErr, nil
+				}
+				return nil, user
+			}
 		}
-	}
-
-	if organizationsFeatureEnabled() {
 		username := us.formatUsername(oauthUser.Username)
 		usernameUnique := us.GenerateUsernameByOauth(username)
-		created, err := ProvisionDefaultOrgUser(DB, DefaultOrgUserProvisionInput{
-			Username: usernameUnique,
-			Email:    oauthUser.Email,
-			Nickname: oauthUser.Name,
-			Avatar:   oauthUser.Picture,
-			Status:   model.COMMON_STATUS_ENABLE,
-			AfterCreate: func(tx *gorm.DB, user *model.User) error {
-				third := &model.UserThird{}
-				third.FromOauthUser(user.Id, oauthUser, oauthType, op)
-				return tx.Create(third).Error
-			},
-		})
-		if err != nil {
-			return err, nil
-		}
-		return nil, created
-	}
-
-	// A new SSO account is subject to the users quota; an existing account
-	// above still signs in normally. The check and the insert share the quota
-	// lock so two concurrent first logins cannot both pass it.
-	var user *model.User
-	err = license().WithQuotas([]string{model.LicenseQuotaUsers}, func() error {
-		tx := DB.Begin()
-		ut = &model.UserThird{}
-		ut.FromOauthUser(0, oauthUser, oauthType, op)
-		// The initial username should be formatted
-		username := us.formatUsername(oauthUser.Username)
-		usernameUnique := us.GenerateUsernameByOauth(username)
-		user = &model.User{
+		user := &model.User{
 			Username: usernameUnique,
 			GroupId:  AllService.GroupService.DefaultGroupId(),
 		}
 		oauthUser.ToUser(user, false)
-		if tx.Error != nil {
-			return tx.Error
+		duplicate := false
+		err = withGlobalQuotaMutation(DB, func(tx *gorm.DB, ent Entitlements) error {
+			if err := checkQuotaUnitsTx(ent, tx, map[string]uint64{model.LicenseQuotaUsers: 1}); err != nil {
+				return err
+			}
+			if err := applyIdentityForCreate(tx, user, oauthUser.VerifiedEmail); err != nil {
+				duplicate = isDuplicateKeyError(err) || errors.Is(err, ErrOrgUserUsernameExists)
+				return errors.New("OauthRegisterFailed")
+			}
+			third := &model.UserThird{}
+			third.FromOauthUser(0, oauthUser, oauthType, op)
+			if err := tx.Create(user).Error; err != nil || user.Id == 0 {
+				duplicate = isDuplicateKeyError(err)
+				return errors.New("OauthRegisterFailed")
+			}
+			third.UserId = user.Id
+			if err := tx.Create(third).Error; err != nil {
+				duplicate = isDuplicateKeyError(err)
+				return err
+			}
+			return nil
+		})
+		if err != nil {
+			if duplicate {
+				if existing := AllService.OauthService.UserThirdInfo(op, oauthUser.OpenId); existing.Id != 0 {
+					return nil, us.InfoById(existing.UserId)
+				}
+				continue
+			}
+			return err, nil
 		}
-		if err := tx.Create(user).Error; err != nil || user.Id == 0 {
-			tx.Rollback()
-			return errors.New("OauthRegisterFailed")
-		}
-		ut.UserId = user.Id
-		if err := tx.Create(ut).Error; err != nil {
-			tx.Rollback()
-			return err
-		}
-		return tx.Commit().Error
-	})
-	if err != nil {
-		return err, nil
+		return nil, user
 	}
-	return nil, user
+	return errors.New("OauthRegisterFailed"), nil
 }
 
-// GenerateUsernameByOauth
+// GenerateUsernameByOauth returns an available username. Flag-on checks the
+// canonical username key (bounded retries), while flag-off keeps legacy raw
+// and LDAP availability checks.
 func (us *UserService) GenerateUsernameByOauth(name string) string {
+	if organizationsFeatureEnabled() {
+		candidate := name
+		for attempt := 0; attempt < 32; attempt++ {
+			key := CanonicalIdentityKey(candidate)
+			if key == nil {
+				return candidate
+			}
+			var count int64
+			if err := DB.Model(&model.User{}).Where("username_key = ?", *key).Count(&count).Error; err != nil || count == 0 {
+				return candidate
+			}
+			candidate += strconv.Itoa(rand.Intn(10))
+		}
+		return candidate
+	}
 	for us.IsUsernameExists(name) {
 		name += strconv.Itoa(rand.Intn(10)) // Append a random digit (0-9)
 	}
@@ -799,28 +1496,57 @@ type adminCounts struct {
 	active int
 }
 
-// lockAccountMutation is shared by deletion, full updates and status changes.
-// Lock all administrator rows in the same order before reading the target.
-// Count rows in Go rather than applying FOR UPDATE to an aggregate (Postgres).
-// SQLite serializes writers using BEGIN IMMEDIATE in the production ORM.
-func (us *UserService) lockAccountMutation(tx *gorm.DB, id uint) (*model.User, adminCounts, error) {
-	var admins []model.User
-	var counts adminCounts
-	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("role = ?", model.RoleAdmin).Order("id ASC").Find(&admins).Error; err != nil {
-		return nil, counts, err
+func readAccountSnapshot(id uint) (*model.User, error) {
+	var snapshot model.User
+	if err := DB.Select("id", "organization_id", "role", "status").First(&snapshot, id).Error; err != nil {
+		return nil, err
 	}
-	counts.total = len(admins)
-	for _, admin := range admins {
-		if admin.Status == model.COMMON_STATUS_ENABLE {
-			counts.active++
-		}
-	}
+	return &snapshot, nil
+}
+
+func lockAccountTx(tx *gorm.DB, id uint) (*model.User, error) {
 	var current model.User
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, id).Error; err != nil {
-		return nil, counts, err
+		return nil, err
 	}
-	return &current, counts, nil
+	return &current, nil
+}
+
+// countGlobalAdminsTx counts global administrators under the global mutation
+// guard without enumerating or locking administrator rows.
+func countGlobalAdminsTx(tx *gorm.DB) (adminCounts, error) {
+	var total, active int64
+	if err := tx.Model(&model.User{}).
+		Where("role = ?", model.RoleAdmin).Count(&total).Error; err != nil {
+		return adminCounts{}, err
+	}
+	if err := tx.Model(&model.User{}).
+		Where("role = ? AND status = ?", model.RoleAdmin, model.COMMON_STATUS_ENABLE).Count(&active).Error; err != nil {
+		return adminCounts{}, err
+	}
+	return adminCounts{total: int(total), active: int(active)}, nil
+}
+
+func (us *UserService) accountNextRoleStatus(current, requested *model.User) (model.Role, model.StatusCode) {
+	nextRole := us.Role(current)
+	if requested.Role != "" {
+		nextRole = requested.Role
+	}
+	nextStatus := current.Status
+	if requested.Status != 0 {
+		nextStatus = requested.Status
+	}
+	return nextRole, nextStatus
+}
+
+// adminMutationAffectsGlobalInvariant reports whether the mutation changes
+// the global administrator set or an administrator's status. Ordinary
+// metadata/password updates of an admin do not need the global guard.
+func (us *UserService) adminMutationAffectsGlobalInvariant(current *model.User, nextRole model.Role, nextStatus model.StatusCode) bool {
+	if us.IsAdmin(current) {
+		return nextRole != model.RoleAdmin || nextStatus != current.Status
+	}
+	return nextRole == model.RoleAdmin
 }
 
 // checkRoleTransition keeps at least one administrator able to administer the
@@ -885,6 +1611,52 @@ func (us *UserService) BatchDeleteUserToken(ids []uint) error {
 
 func (us *UserService) BatchDeleteUserTokenByUser(ids []uint, userId uint) error {
 	return DB.Where("id in ? AND user_id = ?", ids, userId).Delete(&model.UserToken{}).Error
+}
+
+// UserTokensByIDsInScope validates that every distinct requested token id
+// exists inside scope; any missing or foreign id rejects the whole batch with
+// gorm.ErrRecordNotFound before a deletion runs.
+func (us *UserService) UserTokensByIDsInScope(scope Scope, ids []uint) ([]model.UserToken, error) {
+	if err := scope.Validate(); err != nil {
+		return nil, err
+	}
+	unique := make([]uint, 0, len(ids))
+	seen := make(map[uint]struct{}, len(ids))
+	for _, id := range ids {
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	if len(unique) == 0 {
+		return []model.UserToken{}, nil
+	}
+	tx, err := personalScopeQuery(DB.Model(&model.UserToken{}), scope, "user_id")
+	if err != nil {
+		return nil, err
+	}
+	var rows []model.UserToken
+	if err := tx.Where("id IN (?)", unique).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	if len(rows) != len(unique) {
+		return nil, gorm.ErrRecordNotFound
+	}
+	return rows, nil
+}
+
+// BatchDeleteUserTokenInScope validates every distinct id inside scope before
+// deleting the batch; a flag-on mixed or missing batch changes nothing.
+func (us *UserService) BatchDeleteUserTokenInScope(scope Scope, ids []uint) error {
+	if _, err := us.UserTokensByIDsInScope(scope, ids); err != nil {
+		return err
+	}
+	tx, err := personalScopeQuery(DB.Model(&model.UserToken{}), scope, "user_id")
+	if err != nil {
+		return err
+	}
+	return tx.Where("id IN (?)", ids).Delete(&model.UserToken{}).Error
 }
 
 func (us *UserService) VerifyJWT(token string) (uint, error) {

@@ -53,16 +53,27 @@ func AssignedDeviceCount(db *gorm.DB) (int64, error) {
 // relay_channels (a concurrent-pair cap enforced by HBBR, not a row count),
 // reports zero.
 func (s *LicenseService) QuotaUsage(name string) (uint64, error) {
+	return quotaUsageForDB(DB, name)
+}
+
+// QuotaUsageTx returns the current usage of one quota counted through db, so
+// a caller inside a transaction stays on that transaction. A nil db reports
+// zero usage.
+func (s *LicenseService) QuotaUsageTx(db *gorm.DB, name string) (uint64, error) {
+	return quotaUsageForDB(db, name)
+}
+
+func quotaUsageForDB(db *gorm.DB, name string) (uint64, error) {
 	switch name {
 	case model.LicenseQuotaUsers:
-		return countLicenseQuotaRows(&model.User{})
+		return countLicenseQuotaRows(db, &model.User{})
 	case model.LicenseQuotaManagedDevices:
-		count, err := ManagedDeviceCount(DB)
+		count, err := ManagedDeviceCount(db)
 		return uint64(count), err
 	case model.LicenseQuotaAddressBookEntries:
-		return countLicenseQuotaRows(&model.AddressBook{})
+		return countLicenseQuotaRows(db, &model.AddressBook{})
 	case model.LicenseQuotaAssignments:
-		count, err := AssignedDeviceCount(DB)
+		count, err := AssignedDeviceCount(db)
 		return uint64(count), err
 	case model.LicenseQuotaRelayChannels:
 		// A concurrent relay pair cap, not a row count: HBBR enforces it from
@@ -73,12 +84,12 @@ func (s *LicenseService) QuotaUsage(name string) (uint64, error) {
 	}
 }
 
-func countLicenseQuotaRows(dest any) (uint64, error) {
-	if DB == nil {
+func countLicenseQuotaRows(db *gorm.DB, dest any) (uint64, error) {
+	if db == nil {
 		return 0, nil
 	}
 	var count int64
-	err := DB.Model(dest).Count(&count).Error
+	err := db.Model(dest).Count(&count).Error
 	return uint64(count), err
 }
 

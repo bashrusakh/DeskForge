@@ -1,8 +1,9 @@
 package model
 
 type Peer struct {
-	RowId          uint   `json:"row_id" gorm:"primaryKey;"`
-	Id             string `json:"id"  gorm:"default:'';not null;index"`
+	RowId          uint   `json:"row_id" gorm:"primaryKey;index:idx_peers_org_match,priority:3"`
+	Id             string `json:"id"  gorm:"default:'';not null;index;index:idx_peers_org_id,priority:2"`
+	OrganizationId uint   `json:"-" gorm:"column:organization_id;default:0;not null;index:idx_peers_org_match,priority:1;index:idx_peers_org_id,priority:1"`
 	Cpu            string `json:"cpu"  gorm:"default:'';not null;"`
 	Hostname       string `json:"hostname"  gorm:"default:'';not null;"`
 	Memory         string `json:"memory"  gorm:"default:'';not null;"`
@@ -62,7 +63,7 @@ type Peer struct {
 	// MatchState records the projection's reconciliation result for this row:
 	// unreconciled, matched, quarantined, or registration_gone. See the
 	// PeerMatchState values.
-	MatchState int `json:"match_state" gorm:"default:0;not null;index"`
+	MatchState int `json:"match_state" gorm:"default:0;not null;index;index:idx_peers_org_match,priority:2"`
 	// QuarantineReason is a short machine-readable reason when MatchState is
 	// PeerMatchStateQuarantined, and empty otherwise.
 	QuarantineReason string `json:"quarantine_reason" gorm:"size:64;default:'';not null"`
