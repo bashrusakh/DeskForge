@@ -277,6 +277,63 @@ export const asyncRoutes: AppRouteRecord[] = [
       },
     ],
   },
+  // === Organization portal ===
+  {
+    path: '/org',
+    name: 'OrgPortal',
+    meta: { title: 'Organization', icon: 'OfficeBuilding', orgScoped: true },
+    component: () => import('@/layout/index.vue'),
+    children: [
+      {
+        path: '',
+        name: 'OrgHome',
+        meta: { title: 'OrgHome', icon: 'OfficeBuilding', orgScoped: true },
+        component: () => import('@/views/org/home.vue'),
+      },
+      {
+        path: 'users',
+        name: 'OrgUsers',
+        meta: { title: 'OrgUsers', icon: 'User', orgScoped: true },
+        component: () => import('@/views/org/users.vue'),
+      },
+      {
+        path: 'users/add',
+        name: 'OrgUserAdd',
+        meta: { title: 'OrgUserAdd', hide: true, activeMenu: 'OrgUsers', orgScoped: true },
+        component: () => import('@/views/org/userEdit.vue'),
+      },
+      {
+        path: 'users/edit/:id',
+        name: 'OrgUserEdit',
+        meta: { title: 'OrgUserEdit', hide: true, activeMenu: 'OrgUsers', orgScoped: true },
+        component: () => import('@/views/org/userEdit.vue'),
+      },
+      {
+        path: 'license',
+        name: 'OrgLicense',
+        meta: { title: 'OrgLicense', icon: 'Key', orgScoped: true },
+        component: () => import('@/views/org/license.vue'),
+      },
+      {
+        path: 'audit',
+        name: 'OrgAudit',
+        meta: { title: 'OrgAudit', icon: 'List', orgScoped: true },
+        component: () => import('@/views/org/audit.vue'),
+      },
+      {
+        path: 'devices',
+        name: 'OrgDevices',
+        meta: { title: 'OrgDevices', icon: 'Monitor', orgScoped: true },
+        component: () => import('@/views/org/devices.vue'),
+      },
+      {
+        path: 'device-groups',
+        name: 'OrgDeviceGroups',
+        meta: { title: 'OrgDeviceGroups', icon: 'ChatRound', orgScoped: true },
+        component: () => import('@/views/org/deviceGroups.vue'),
+      },
+    ],
+  },
   // === My Profile (user self-service) ===
   {
     path: '/my',

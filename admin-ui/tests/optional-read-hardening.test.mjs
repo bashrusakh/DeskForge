@@ -12,6 +12,8 @@ const src = path => readFileSync(new URL(path, import.meta.url), 'utf8')
 mock.module('@/store/user', () => ({ useUserStore: () => ({ token: '' }) }))
 mock.module('@/store/app', () => ({ useAppStore: () => ({ setting: { lang: 'en' } }) }))
 mock.module('@/store', () => ({ pinia: {} }))
+const orgScope = { isGlobalAdmin: true, selectedOrgId: 2 }
+mock.module('@/store/org', () => ({ useOrgStore: () => orgScope }))
 const toasts = []
 const elementPlus = await import('element-plus')
 mock.module('element-plus', () => ({ ...elementPlus, ElMessage: message => { toasts.push(message) } }))
@@ -97,4 +99,22 @@ test('background directory labels opt out of the auth redirect and error toast',
 test('peer enrichment on the login log opts out of the auth redirect and error toast', () => {
   assert.match(src('../src/views/login/log.ts'),
     /fetchPeers\(\{ uuids: uuid \}, \{ skipAuthRedirect: true, skipErrorMessage: true \}\)/)
+})
+
+test('org context 403 does not remove the token, reload or toast', async () => {
+  globalThis.window = { location: { reload: () => { redirects.push('reload') } } }
+  try {
+    reset()
+    orgScope.isGlobalAdmin = true
+    orgScope.selectedOrgId = 2
+    await assert.rejects(client.orgCurrent())
+    const url = new URL(requests[0].url)
+    assert.equal(url.pathname, '/api/admin/org/current')
+    assert.equal(url.searchParams.get('org_id'), '2')
+    assert.deepEqual(toasts, [])
+    assert.deepEqual(redirects, [])
+    assert.equal(src('../src/api/client.ts').includes('skipAuthRedirect: true'), true)
+  } finally {
+    delete globalThis.window
+  }
 })

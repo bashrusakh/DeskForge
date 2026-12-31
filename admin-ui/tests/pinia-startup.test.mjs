@@ -22,6 +22,7 @@ test('all admin stores initialize with the installed Pinia API and localize the 
     ['app.ts', 'useAppStore', 'App', 'setting'],
     ['router.ts', 'useRouteStore', 'router', 'routes'],
     ['tags.ts', 'useTagsStore', 'tags', 'tags'],
+    ['org.ts', 'useOrgStore', 'org', 'selectedOrgId'],
     ['user.ts', 'useUserStore', 'user', 'route_names'],
   ]) {
     const source = transpiler.transformSync(

@@ -68,6 +68,68 @@ test('partial grants and new personal working routes stay reachable without gran
   assert.deepEqual(buildSidebarRoutes([]), [])
 })
 
+const orgRoot = {
+  name: 'OrgPortal',
+  meta: { title: 'Organization' },
+  children: [
+    leaf('OrgHome'), leaf('OrgUsers'), leaf('OrgUserAdd', true), leaf('OrgUserEdit', true),
+    leaf('OrgLicense'), leaf('OrgAudit'), leaf('OrgDevices'), leaf('OrgDeviceGroups'),
+  ],
+}
+
+test('organization sidebar section follows the required order, hides edit routes and sits after server', () => {
+  const routes = [...admin, orgRoot]
+  const menu = buildSidebarRoutes(routes)
+  const sectionNames = menu.map(route => route.name)
+  assert.ok(sectionNames.indexOf('MenuOrganization') > sectionNames.indexOf('AdminServer'))
+  assert.ok(sectionNames.indexOf('MenuOrganization') < sectionNames.indexOf('MenuPersonalResources'))
+  const organization = menu.find(route => route.name === 'MenuOrganization')
+  assert.equal(organization.meta.title, 'Organization')
+  assert.equal(organization.meta.icon, 'OfficeBuilding')
+  assert.deepEqual(names(organization.children), [
+    'OrgHome', 'OrgUsers', 'OrgDevices', 'OrgDeviceGroups', 'OrgAudit', 'OrgLicense',
+  ])
+  assert.equal(names(organization.children).includes('OrgUserAdd'), false)
+  assert.equal(names(organization.children).includes('OrgUserEdit'), false)
+  assert.deepEqual(organization.children.map(route => route.meta.title), [
+    'OrgHome', 'OrgUsers', 'OrgDevices', 'OrgDeviceGroups', 'OrgAudit', 'OrgLicense',
+  ])
+})
+
+test('organization roles receive the org section only for org_admin and flag-on trees', () => {
+  const myProfile = admin.find(route => route.name === 'MyProfile')
+  const orgAdminMenu = buildSidebarRoutes([orgRoot, myProfile])
+  assert.deepEqual(orgAdminMenu.map(route => route.name), ['MenuOrganization', 'MenuPersonalResources'])
+  assert.deepEqual(names(orgAdminMenu.find(route => route.name === 'MenuOrganization').children), [
+    'OrgHome', 'OrgUsers', 'OrgDevices', 'OrgDeviceGroups', 'OrgAudit', 'OrgLicense',
+  ])
+
+  const memberMenu = buildSidebarRoutes([myProfile])
+  assert.deepEqual(memberMenu.map(route => route.name), ['MenuPersonalResources'])
+  assert.equal(JSON.stringify(memberMenu).includes('OrgHome'), false)
+
+  const globalWithOrg = buildSidebarRoutes([...admin, orgRoot])
+  assert.ok(globalWithOrg.some(route => route.name === 'MenuOrganization'))
+  const globalFlagOff = buildSidebarRoutes(admin)
+  assert.equal(globalFlagOff.some(route => route.name === 'MenuOrganization'), false)
+})
+
+test('organization sidebar children never duplicate routes and hidden org routes map to the section', () => {
+  const routes = [...admin, orgRoot]
+  const menu = buildSidebarRoutes(routes)
+  assert.equal(names(menu).includes('OrgUserAdd'), false)
+  assert.equal(names(menu).includes('OrgUserEdit'), false)
+  assert.deepEqual(names(menu), names(menu).filter((name, index) => names(menu).indexOf(name) === index))
+  assert.equal(findSidebarContext(routes, 'OrgHome'), 'Organization')
+  assert.equal(findSidebarContext(routes, 'OrgUsers'), 'Organization')
+  assert.equal(findSidebarContext(routes, 'OrgDevices'), 'Organization')
+  assert.equal(findSidebarContext(routes, 'OrgDeviceGroups'), 'Organization')
+  assert.equal(findSidebarContext(routes, 'OrgAudit'), 'Organization')
+  assert.equal(findSidebarContext(routes, 'OrgLicense'), 'Organization')
+  assert.equal(findSidebarContext(routes, 'OrgUserAdd'), 'Organization')
+  assert.equal(findSidebarContext(routes, 'OrgUserEdit'), 'Organization')
+})
+
 test('header context resolves sidebar section titles and hidden account routes', () => {
   const titles = { AdminSecurity: 'Security', AdminCustomClient: 'ClientBuilder', AdminServer: 'Server' }
   const routes = admin.map(route => titles[route.name]

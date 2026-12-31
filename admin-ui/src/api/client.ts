@@ -7,9 +7,11 @@ import { adminClient, type ApiEnvelopeError } from '@deskforge/api-client/runtim
 import type { operations } from '@deskforge/api-client/admin/api-schema'
 import { getToken, removeToken } from '@/utils/auth'
 import { useUserStore } from '@/store/user'
+import { useOrgStore } from '@/store/org'
 import { pinia } from '@/store'
 import { useAppStore } from '@/store/app'
 import { historyRangeParams } from '@/utils/historyRange'
+import { OrgAdminRequiredError, orgScopeQueryFor } from '@/utils/orgContext'
 
 // VITE_SERVER_API is the API origin (/api); every generated admin path already
 // starts with /admin. The production build is served at /admin/ by the same API.
@@ -1044,3 +1046,59 @@ export const licenseResetClock = () =>
 // not consumed by the admin UI.
 export const serverMetrics = (query?: MetricsQuery) =>
   adminRequest(signal => adminApi.GET('/admin/metrics', { params: { query }, signal }), licenseRequestOptions)
+
+// --- organization portal (U1 context/cache reads) ---------------------------
+// OrgGuard 403 responses are context outcomes, not an invalid admin session:
+// skip the login reload and let the org context gate or caller localize errors.
+// Only a global administrator sends ?org_id=N; org_admin always omits it.
+
+type OrgCurrentQuery = NonNullable<operations['AdminOrgCurrent']['parameters']['query']>
+type OrgDashboardQuery = NonNullable<operations['AdminOrgDashboard']['parameters']['query']>
+type OrgLicenseQuery = NonNullable<operations['AdminOrgLicense']['parameters']['query']>
+type OrganizationListQuery = NonNullable<operations['AdminOrganizationList']['parameters']['query']>
+
+const orgRequestOptions: AdminRequestOptions = {
+  skipAuthRedirect: true,
+  skipErrorMessage: true,
+}
+
+const orgScopeQuery = (): OrgCurrentQuery => {
+  const orgStore = useOrgStore(pinia)
+  return orgScopeQueryFor(orgStore.isGlobalAdmin, orgStore.selectedOrgId)
+}
+
+export const orgCurrent = async (options: AdminRequestOptions = {}) => {
+  const query: OrgCurrentQuery = orgScopeQuery()
+  return adminRequest(signal => adminApi.GET('/admin/org/current', {
+    params: { query },
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgDashboard = async (options: AdminRequestOptions = {}) => {
+  const query: OrgDashboardQuery = orgScopeQuery()
+  return adminRequest(signal => adminApi.GET('/admin/org/dashboard', {
+    params: { query },
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgLicense = async (options: AdminRequestOptions = {}) => {
+  const query: OrgLicenseQuery = orgScopeQuery()
+  return adminRequest(signal => adminApi.GET('/admin/org/license', {
+    params: { query },
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const organizationList = async (
+  query: OrganizationListQuery = {},
+  options: AdminRequestOptions = {},
+) => {
+  const orgStore = useOrgStore(pinia)
+  if (!orgStore.isGlobalAdmin) throw new OrgAdminRequiredError()
+  return adminRequest(signal => adminApi.GET('/admin/organization/list', {
+    params: { query },
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}

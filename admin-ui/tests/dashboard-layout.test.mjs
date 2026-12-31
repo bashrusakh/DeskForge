@@ -140,6 +140,48 @@ test('dashboard links follow the server route projection for every console role'
   }
 })
 
+test('organization route projection mirrors RouteNamesForPrincipal for each actor', () => {
+  // Mirrors api/model/user.go RouteNamesForPrincipal; the Go projection is authoritative.
+  const selfService = ['MyTagList', 'MyAddressBookList', 'MyInfo', 'MyAddressBookCollection',
+    'MyPeer', 'MyShareRecordList', 'MyLoginLog']
+  const orgPortal = ['OrgHome', 'OrgUsers', 'OrgUserAdd', 'OrgUserEdit',
+    'OrgLicense', 'OrgAudit', 'OrgDevices', 'OrgDeviceGroups']
+  const principalRoutes = (role, orgRole, organizationsEnabled) => {
+    if (!organizationsEnabled) {
+      if (role === 'admin') return ['*']
+      if (role === 'operator') return [...selfService, 'DashboardHome', 'Peer', 'DeviceGroup', 'UserAddressBookName', 'UserAddressBook', 'UserTag', 'DeviceToken', 'ServerMetrics', 'LoginLog']
+      if (role === 'auditor') return [...selfService, 'DashboardHome', 'LoginLog', 'AuditConn', 'AuditFile', 'ShareRecord', 'ServerMetrics']
+      return [...selfService]
+    }
+    if (role === 'admin') return ['*']
+    if (role === 'operator' || role === 'auditor') return principalRoutes(role, '', false)
+    if (role === 'self-service' && orgRole === 'org_admin') return [...selfService, ...orgPortal]
+    return [...selfService]
+  }
+
+  const orgAdmin = principalRoutes('self-service', 'org_admin', true)
+  for (const name of orgPortal) assert.equal(canAccessRoute(orgAdmin, name), true, name)
+  assert.equal(canAccessRoute(orgAdmin, 'UserList'), false)
+  assert.equal(canAccessRoute(orgAdmin, 'DashboardHome'), false)
+
+  const member = principalRoutes('self-service', 'org_member', true)
+  for (const name of orgPortal) assert.equal(canAccessRoute(member, name), false, name)
+  assert.equal(canAccessRoute(member, 'MyInfo'), true)
+
+  const globalAdmin = principalRoutes('admin', '', true)
+  assert.equal(canAccessRoute(globalAdmin, 'OrgHome'), true)
+  assert.equal(canAccessRoute(globalAdmin, 'OrgUserAdd'), true)
+  assert.equal(canAccessRoute(globalAdmin, 'UserList'), true)
+
+  const operator = principalRoutes('operator', '', true)
+  const auditor = principalRoutes('auditor', '', true)
+  for (const routeNames of [operator, auditor]) {
+    assert.equal(canAccessRoute(routeNames, 'OrgHome'), false)
+    assert.equal(canAccessRoute(routeNames, 'OrgUsers'), false)
+  }
+  assert.equal(principalRoutes('self-service', 'org_admin', false).includes('OrgHome'), false)
+})
+
 test('dashboard layout uses theme tokens and avoids hardcoded colors', () => {
   for (const path of ['views/index/index.vue', 'components/dashboard/ServerHealth.vue', 'components/dashboard/RelayActivity.vue']) {
     const text = src(path)

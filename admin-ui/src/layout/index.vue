@@ -17,7 +17,8 @@
           <router-view v-slot="{ Component }">
             <transition mode="out-in" name="el-fade-in-linear">
               <keep-alive :include="cachedTags">
-                <component :is="Component"/>
+                <org-context-state v-if="orgGateActive" @retry="retryOrgContext" @signout="signOutOrg" />
+                <component v-else :is="Component" :key="viewKey" />
               </keep-alive>
             </transition>
           </router-view>
@@ -30,15 +31,33 @@
 <script setup lang="ts">
   import { useAppStore } from '@/store/app'
   import { useTagsStore } from '@/store/tags'
+  import { useOrgStore } from '@/store/org'
+  import { useUserStore } from '@/store/user'
   import { ref, computed, watch } from 'vue'
-  import { useRoute } from 'vue-router'
+  import { useRoute, useRouter } from 'vue-router'
   import GAside from '@/layout/components/aside.vue'
   import GHeader from '@/layout/components/header.vue'
   import AdminMfaWarning from '@/components/AdminMfaWarning.vue'
+  import OrgContextState from '@/views/org/components/OrgContextState.vue'
+  import { useOrgContextSync } from '@/views/org/composables/useOrgContextSync'
+  import { isOrgRoute } from '@/utils/orgContext'
 
   const appStore = useAppStore()
   const tagStore = useTagsStore()
+  const orgStore = useOrgStore()
+  const userStore = useUserStore()
   const route = useRoute()
+  const router = useRouter()
+  const { retryOrgContext } = useOrgContextSync()
+  const orgRoute = computed(() => isOrgRoute(route))
+  const orgGateActive = computed(() => orgRoute.value && orgStore.contextState !== 'ready')
+  const viewKey = computed(() => orgRoute.value
+    ? `${typeof route.name === 'string' ? route.name : route.path}:${orgStore.contextEpoch}`
+    : undefined)
+  const signOutOrg = async () => {
+    await userStore.logout()
+    await router.replace('/login')
+  }
   const sideBarWidth = computed(() => appStore.setting.locale.sideBarWidth)
   const leftWidth = computed(() => {
     if (appStore.setting.isMobile) {

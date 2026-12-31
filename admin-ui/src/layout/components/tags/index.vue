@@ -12,44 +12,66 @@
 </template>
 
 <script lang="ts">
-  import { defineComponent, ref, onMounted, watch } from 'vue'
+  import { defineComponent, computed, onMounted, watch } from 'vue'
   import { useTagsStore } from '@/store/tags'
+  import { useUserStore } from '@/store/user'
+  import { useOrgStore } from '@/store/org'
+  import { canAccessRoute } from '@/layout/components/menu/sidebarRoutes'
+  import { defaultLandingRoute, isOrgRoute, orgLocation, safeInternalRedirect, type OrgLocation } from '@/utils/orgContext'
   import { useRoute, useRouter, type RouteLocationNormalizedLoaded } from 'vue-router'
   import { T } from '@/utils/i18n'
-
-  interface Tag {
-    name: string
-    path?: string
-    title?: string
-    active?: boolean
-    closeable?: boolean
-    keepAlive?: boolean
-  }
+  import type { Tag } from '@/store/tags'
 
   export default defineComponent({
     name: 'Index',
     setup () {
-      const tags = ref<Tag[]>([])
       const tagsStore = useTagsStore()
+      const tags = computed<Tag[]>(() => tagsStore.tags)
+      const userStore = useUserStore()
+      const orgStore = useOrgStore()
       const route = useRoute()
       const router = useRouter()
-      tags.value = tagsStore.tags
 
-      const addTag = (route: RouteLocationNormalizedLoaded) => {
-        if (!route.meta?.hide && route.name) {
-          tagsStore.addTag(route)
+      const principal = () => ({
+        role: userStore.role,
+        orgRole: userStore.org_role,
+        organizationsEnabled: userStore.organizations_enabled,
+        routeNames: userStore.route_names,
+      })
+
+      const tagTarget = (tag: Tag): string | OrgLocation => {
+        if (!canAccessRoute(userStore.route_names, tag.name)) {
+          return defaultLandingRoute(principal())
+        }
+        const fullPath = safeInternalRedirect(tag.fullPath) ?? safeInternalRedirect(tag.path)
+        if (fullPath) return fullPath
+        return orgLocation(tag.name, orgStore.isGlobalAdmin, orgStore.selectedOrgId, tag.query)
+      }
+
+      const navigateTag = (tag: Tag) => {
+        void router.push(tagTarget(tag))
+      }
+
+      const addTag = (current: RouteLocationNormalizedLoaded) => {
+        if (!current.meta?.hide && current.name) {
+          tagsStore.addTag(current)
         }
       }
       const close = (tag: Tag) => {
+        const wasActive = tag.active
         tagsStore.removeTag(tag)
-        if (tag.active) {
-          toLastTag()
+        if (!wasActive) return
+        const next = tags.value[tags.value.length - 1]
+        if (next) {
+          navigateTag(next)
+        } else {
+          void router.push(defaultLandingRoute(principal()))
         }
       }
       const toLastTag = () => {
-        if (tags.value.length) {
-          router.push({ name: tags.value[tags.value.length - 1].name })
-        }
+        const last = tags.value[tags.value.length - 1]
+        if (last) navigateTag(last)
+        else void router.push(defaultLandingRoute(principal()))
       }
       const init = () => {
         if (!tagsStore.tags.length) {
@@ -59,14 +81,18 @@
       }
 
       const toTag = (tag: Tag) => {
-        if (tag.name !== route.name) {
-          router.push({ name: tag.name })
-        }
+        if (tag.name === route.name && tag.fullPath === route.fullPath) return
+        navigateTag(tag)
       }
 
       onMounted(init)
-      watch(route, (val) => {
-        addTag(val)
+      watch(() => route.fullPath, () => {
+        addTag(route)
+      })
+      watch(() => [orgStore.contextState, orgStore.contextEpoch], () => {
+        if (orgStore.contextState === 'ready' && isOrgRoute(route) && userStore.organizations_enabled) {
+          addTag(route)
+        }
       })
       return {
         tags,

@@ -1,9 +1,12 @@
 import { defineStore, acceptHMRUpdate } from 'pinia'
 import { currentUser as current, userLogin as login, userLogout as logoutRequest } from '@/api/client'
-import { getToken, setToken, removeToken, setCode, removeCode } from '@/utils/auth'
+import { getToken, setToken, removeToken, setCode, removeCode, setOidcRedirect, removeOidcRedirect } from '@/utils/auth'
 import { useRouteStore } from '@/store/router'
+import { useOrgStore } from '@/store/org'
+import { useTagsStore } from '@/store/tags'
 import { useAppStore } from '@/store/app'
 import { oidcAuth, oidcQuery, verifyMFA } from '@/api/client'
+import { parseOrgId, safeInternalRedirect } from '@/utils/orgContext'
 import type { CurrentUser, LoginBody } from '@/types/api'
 
 type UserState = {
@@ -16,9 +19,34 @@ type UserState = {
   role: string
   avatar: string
   route_names: string[]
+  organizations_enabled: boolean
+  organization_id: number
+  org_role: string
 }
 
 let pendingLogout: Promise<boolean> | null = null
+
+const normalizeOrgFields = (userData: CurrentUser) => ({
+  organizations_enabled: userData.organizations_enabled === true,
+  organization_id: parseOrgId(userData.organization_id) ?? 0,
+  org_role: typeof userData.org_role === 'string' ? userData.org_role : '',
+})
+
+const principalFrom = (userData: CurrentUser) => {
+  const fields = normalizeOrgFields(userData)
+  return {
+    role: typeof userData.role === 'string' ? userData.role : '',
+    organization_id: fields.organization_id,
+    org_role: fields.org_role,
+    organizations_enabled: fields.organizations_enabled,
+  }
+}
+
+const resetSessionStores = () => {
+  useRouteStore().resetRoutes()
+  useOrgStore().reset()
+  useTagsStore().resetTags()
+}
 
 export const useUserStore = defineStore('user', {
   state: (): UserState => ({
@@ -31,6 +59,9 @@ export const useUserStore = defineStore('user', {
     role: '',
     avatar: '',
     route_names: [],
+    organizations_enabled: false,
+    organization_id: 0,
+    org_role: '',
   }),
 
   actions: {
@@ -52,7 +83,9 @@ export const useUserStore = defineStore('user', {
         } finally {
           removeToken()
           removeCode()
+          removeOidcRedirect()
           localStorage.removeItem('user_info')
+          resetSessionStores()
           this.$reset()
           pendingLogout = null
         }
@@ -63,15 +96,20 @@ export const useUserStore = defineStore('user', {
     },
 
     saveUserData (userData: CurrentUser) {
-      // useAppStore().getAppConfig()
       setToken(userData.token!)
-      //
       localStorage.setItem('user_info', JSON.stringify({ name: userData.username }))
+      resetSessionStores()
+      this.$reset()
+      const orgFields = normalizeOrgFields(userData)
       this.$patch({
         ...userData,
+        ...orgFields,
       })
+      useOrgStore().applyPrincipal(principalFrom(userData))
       if (userData.route_names && userData.route_names.length) {
-        useRouteStore().addRoutes(userData.route_names)
+        useRouteStore().addRoutes(userData.route_names, {
+          organizationsEnabled: orgFields.organizations_enabled,
+        })
       }
     },
 
@@ -107,15 +145,25 @@ export const useUserStore = defineStore('user', {
         useAppStore().loadConfig()
         const userData = res.data!
         setToken(userData.token!)
+        resetSessionStores()
+        this.$reset()
+        const orgFields = normalizeOrgFields(userData)
         this.$patch({
           ...userData,
+          ...orgFields,
         })
-        useRouteStore().addRoutes(userData.route_names!)
+        useOrgStore().applyPrincipal(principalFrom(userData))
+        useRouteStore().addRoutes(userData.route_names ?? [], {
+          organizationsEnabled: orgFields.organizations_enabled,
+        })
         return userData
       }
       return false
     },
-    async oidc (provider: string, platform: string, browser: string) {
+    async oidc (provider: string, platform: string, browser: string, redirect?: unknown) {
+      const safeRedirect = safeInternalRedirect(redirect)
+      if (safeRedirect) setOidcRedirect(safeRedirect)
+      else removeOidcRedirect()
       // oidc data need to be implement
       const data = {
         deviceInfo: {

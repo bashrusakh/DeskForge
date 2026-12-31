@@ -4470,5 +4470,140 @@
   },
   "AddressBookDeviceDeleted": {
     "One": "Deleted"
+  },
+  "OrgPortal": {
+    "One": "Organization portal"
+  },
+  "Organization": {
+    "One": "Organization"
+  },
+  "OrgHome": {
+    "One": "Organization overview"
+  },
+  "OrgUsers": {
+    "One": "Organization users"
+  },
+  "OrgUserAdd": {
+    "One": "Add organization user"
+  },
+  "OrgUserEdit": {
+    "One": "Edit organization user"
+  },
+  "OrgLicense": {
+    "One": "Organization license"
+  },
+  "OrgAudit": {
+    "One": "Organization audit"
+  },
+  "OrgDevices": {
+    "One": "Organization devices"
+  },
+  "OrgDeviceGroups": {
+    "One": "Organization device groups"
+  },
+  "OrgHomeHelp": {
+    "One": "Organization totals, seats and license status."
+  },
+  "OrgHomePlaceholder": {
+    "One": "Organization overview data will appear here."
+  },
+  "OrgUsersHelp": {
+    "One": "Manage members of this organization."
+  },
+  "OrgUsersPlaceholder": {
+    "One": "Organization users will appear here."
+  },
+  "OrgUserFormHelp": {
+    "One": "Add or update an organization member."
+  },
+  "OrgUserFormPlaceholder": {
+    "One": "Organization member form will appear here."
+  },
+  "OrgLicenseHelp": {
+    "One": "Read-only license state for this organization."
+  },
+  "OrgLicensePlaceholder": {
+    "One": "Organization license details will appear here."
+  },
+  "OrgAuditHelp": {
+    "One": "Read-only login, connection, file and server audit history for this organization."
+  },
+  "OrgAuditPlaceholder": {
+    "One": "Organization audit history will appear here."
+  },
+  "OrgDevicesHelp": {
+    "One": "Devices attributed to this organization."
+  },
+  "OrgDevicesPlaceholder": {
+    "One": "Organization devices will appear here."
+  },
+  "OrgDeviceGroupsHelp": {
+    "One": "Device groups belonging to this organization."
+  },
+  "OrgDeviceGroupsPlaceholder": {
+    "One": "Organization device groups will appear here."
+  },
+  "OrgRoleAdmin": {
+    "One": "Organization administrator"
+  },
+  "OrgRoleAdminHelp": {
+    "One": "Manages members, devices and audit history for this organization."
+  },
+  "OrgRoleMember": {
+    "One": "Organization member"
+  },
+  "OrgRoleMemberHelp": {
+    "One": "Can sign in to their own devices and personal resources."
+  },
+  "OrgSwitcherLabel": {
+    "One": "Organization"
+  },
+  "OrgSwitcherLoading": {
+    "One": "Loading organizations…"
+  },
+  "OrgSwitcherLoadFailed": {
+    "One": "Organizations could not be loaded."
+  },
+  "OrgSwitcherStale": {
+    "One": "Showing the last loaded organizations."
+  },
+  "OrgSwitcherEmpty": {
+    "One": "No enabled organizations."
+  },
+  "OrgCurrentOrganization": {
+    "One": "Current organization"
+  },
+  "OrgContextLoading": {
+    "One": "Loading organization context"
+  },
+  "OrgContextLoadingHelp": {
+    "One": "Checking the selected organization before showing its portal."
+  },
+  "OrgContextTitle": {
+    "One": "Organization context"
+  },
+  "OrgContextSelectTitle": {
+    "One": "Select an organization"
+  },
+  "OrgContextSelectHelp": {
+    "One": "Choose an enabled organization to open its portal."
+  },
+  "OrgContextInvalidTitle": {
+    "One": "Organization unavailable"
+  },
+  "OrgContextInvalidHelp": {
+    "One": "The selected organization is invalid, disabled or no longer available. Choose an enabled organization."
+  },
+  "OrgContextForbiddenTitle": {
+    "One": "Organization access denied"
+  },
+  "OrgContextForbiddenHelp": {
+    "One": "You do not have access to this organization or it is disabled."
+  },
+  "OrgContextErrorTitle": {
+    "One": "Organization context unavailable"
+  },
+  "OrgContextErrorHelp": {
+    "One": "The organization context could not be loaded. Retry or sign out."
   }
 }

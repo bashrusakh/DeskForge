@@ -4456,5 +4456,140 @@
   },
   "AddressBookDeviceDeleted": {
     "One": "已删除"
+  },
+  "OrgPortal": {
+    "One": "组织门户"
+  },
+  "Organization": {
+    "One": "组织"
+  },
+  "OrgHome": {
+    "One": "组织概览"
+  },
+  "OrgUsers": {
+    "One": "组织用户"
+  },
+  "OrgUserAdd": {
+    "One": "添加组织用户"
+  },
+  "OrgUserEdit": {
+    "One": "编辑组织用户"
+  },
+  "OrgLicense": {
+    "One": "组织许可证"
+  },
+  "OrgAudit": {
+    "One": "组织审计"
+  },
+  "OrgDevices": {
+    "One": "组织设备"
+  },
+  "OrgDeviceGroups": {
+    "One": "组织设备组"
+  },
+  "OrgHomeHelp": {
+    "One": "组织统计、席位和许可证状态。"
+  },
+  "OrgHomePlaceholder": {
+    "One": "组织概览数据将显示在这里。"
+  },
+  "OrgUsersHelp": {
+    "One": "管理此组织的成员。"
+  },
+  "OrgUsersPlaceholder": {
+    "One": "组织用户将显示在这里。"
+  },
+  "OrgUserFormHelp": {
+    "One": "添加或更新组织成员。"
+  },
+  "OrgUserFormPlaceholder": {
+    "One": "组织成员表单将显示在这里。"
+  },
+  "OrgLicenseHelp": {
+    "One": "此组织的只读许可证状态。"
+  },
+  "OrgLicensePlaceholder": {
+    "One": "组织许可证详情将显示在这里。"
+  },
+  "OrgAuditHelp": {
+    "One": "此组织的只读登录、连接、文件和服务器审计历史。"
+  },
+  "OrgAuditPlaceholder": {
+    "One": "组织审计历史将显示在这里。"
+  },
+  "OrgDevicesHelp": {
+    "One": "归属于此组织的设备。"
+  },
+  "OrgDevicesPlaceholder": {
+    "One": "组织设备将显示在这里。"
+  },
+  "OrgDeviceGroupsHelp": {
+    "One": "属于此组织的设备组。"
+  },
+  "OrgDeviceGroupsPlaceholder": {
+    "One": "组织设备组将显示在这里。"
+  },
+  "OrgRoleAdmin": {
+    "One": "组织管理员"
+  },
+  "OrgRoleAdminHelp": {
+    "One": "管理此组织的成员、设备和审计历史。"
+  },
+  "OrgRoleMember": {
+    "One": "组织成员"
+  },
+  "OrgRoleMemberHelp": {
+    "One": "只能登录使用自己的设备和个人资源。"
+  },
+  "OrgSwitcherLabel": {
+    "One": "组织"
+  },
+  "OrgSwitcherLoading": {
+    "One": "正在加载组织…"
+  },
+  "OrgSwitcherLoadFailed": {
+    "One": "无法加载组织。"
+  },
+  "OrgSwitcherStale": {
+    "One": "正在显示上次加载的组织。"
+  },
+  "OrgSwitcherEmpty": {
+    "One": "没有已启用的组织。"
+  },
+  "OrgCurrentOrganization": {
+    "One": "当前组织"
+  },
+  "OrgContextLoading": {
+    "One": "正在加载组织上下文"
+  },
+  "OrgContextLoadingHelp": {
+    "One": "正在显示门户前检查所选组织。"
+  },
+  "OrgContextTitle": {
+    "One": "组织上下文"
+  },
+  "OrgContextSelectTitle": {
+    "One": "选择组织"
+  },
+  "OrgContextSelectHelp": {
+    "One": "选择一个已启用的组织以打开其门户。"
+  },
+  "OrgContextInvalidTitle": {
+    "One": "组织不可用"
+  },
+  "OrgContextInvalidHelp": {
+    "One": "所选组织无效、已禁用或不再可用。请选择一个已启用的组织。"
+  },
+  "OrgContextForbiddenTitle": {
+    "One": "组织访问被拒绝"
+  },
+  "OrgContextForbiddenHelp": {
+    "One": "您无权访问此组织，或该组织已被禁用。"
+  },
+  "OrgContextErrorTitle": {
+    "One": "组织上下文不可用"
+  },
+  "OrgContextErrorHelp": {
+    "One": "无法加载组织上下文。请重试或退出登录。"
   }
 }

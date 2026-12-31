@@ -1,6 +1,7 @@
 const TokenKey = 'access_token'
 const OidcCode = 'oidc_code'
 const OidcCodeExpiry = 'oidc_code_expiry';
+const OidcRedirect = 'oidc_redirect';
 
 export function getToken (): string | null {
   return localStorage.getItem(TokenKey)
@@ -40,4 +41,22 @@ export function getCode (): string | null {
 export function removeCode() {
   localStorage.removeItem(OidcCode);
   localStorage.removeItem(OidcCodeExpiry);
+}
+
+export function setOidcRedirect (redirect: string) {
+  localStorage.setItem(OidcRedirect, redirect)
+}
+
+export function getOidcRedirect (): string | null {
+  return localStorage.getItem(OidcRedirect)
+}
+
+export function consumeOidcRedirect (): string | null {
+  const value = localStorage.getItem(OidcRedirect)
+  localStorage.removeItem(OidcRedirect)
+  return value
+}
+
+export function removeOidcRedirect () {
+  localStorage.removeItem(OidcRedirect)
 }

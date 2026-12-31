@@ -11,6 +11,7 @@
     </div>
   </div>
   <div class="header-right">
+    <org-context-control />
     <div class="header-status">
       <span>{{ T('RemoteAccessConsole') }}</span>
     </div>
@@ -25,6 +26,7 @@
   import { useAppStore } from '@/store/app'
   import { useRouteStore } from '@/store/router'
   import GTags from '@/layout/components/tags/index.vue'
+  import OrgContextControl from '@/views/org/components/OrgContextControl.vue'
   import { findSidebarContext } from '@/layout/components/menu/sidebarRoutes.ts'
   import { useRoute } from 'vue-router'
   import { T } from '@/utils/i18n'
@@ -33,7 +35,7 @@
     name: 'LayerHeader',
     created () {
     },
-    components: { HeaderMenu, Setting, GTags },
+    components: { HeaderMenu, Setting, GTags, OrgContextControl },
     watch: {},
     setup () {
       const appStore = useAppStore()

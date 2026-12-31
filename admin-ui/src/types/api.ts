@@ -60,3 +60,11 @@ export type ServerIdentity = {
   beta: boolean
   state: ServerIdentityState
 }
+
+// --- organization portal ----------------------------------------------------
+export type Organization = Schema<'model.Organization'>
+export type OrganizationList = Schema<'model.OrganizationList'>
+export type OrgDashboardStats = Schema<'service.OrgDashboardStats'>
+export type OrgLicenseStatus = Schema<'service.OrgLicenseStatus'>
+export type OrgUser = Schema<'model.User'>
+export type OrgUserList = Schema<'model.UserList'>

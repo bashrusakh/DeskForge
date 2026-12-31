@@ -29,22 +29,31 @@
   import { useRoute, useRouter } from 'vue-router'
   import { ElMessage } from 'element-plus'
   import { T } from '@/utils/i18n'
+  import { useUserStore } from '@/store/user'
+  import { defaultLandingRoute, readAuthRedirect } from '@/utils/orgContext'
   import ConnectionPulse from '@/components/ui/ConnectionPulse.vue'
   import ThemeSwitch from '@/components/ui/ThemeSwitch.vue'
 
   const oauthInfo = ref<{ op?: string; third_name?: string }>({})
   const route = useRoute()
   const router = useRouter()
+  const userStore = useUserStore()
+  const landingRoute = () => defaultLandingRoute({
+    role: userStore.role,
+    orgRole: userStore.org_role,
+    organizationsEnabled: userStore.organizations_enabled,
+    routeNames: userStore.route_names,
+  }, readAuthRedirect(route.query))
   const code = route.params?.code as string
   if (!code) {
-    router.push('/')
+    router.push(landingRoute())
   }
   const getInfo = async () => {
     const res = await info({ code }).catch((): false => false)
     if (res) {
       oauthInfo.value = res.data as { op?: string; third_name?: string }
     } else {
-      router.push('/')
+      router.push(landingRoute())
     }
   }
   getInfo()
@@ -57,7 +66,7 @@
       if (data.device_type === 'webadmin') {
         ElMessage.success(T('OperationSuccess'))
         //后台登录
-        router.push('/')
+        router.push(landingRoute())
       } else {
         ElMessage.success(T('OperationSuccessAndCloseAfter3Seconds'))
         setTimeout((_: unknown) => {
