@@ -102,27 +102,28 @@ defineEmits<{
 }>()
 </script>
 
-<style scoped lang="scss">
+<style lang="scss">
 .app-drawer { max-width: 100vw; }
 
-.app-drawer :deep(.el-drawer__header) {
+.app-drawer .el-drawer__header {
   padding: 20px 24px 16px;
   margin-bottom: 0;
   border-bottom: 1px solid var(--color-border);
 }
 
-.app-drawer :deep(.el-drawer__title) {
+.app-drawer .el-drawer__title {
   color: var(--color-text);
   font-size: 16px;
   font-weight: 700;
 }
 
-.app-drawer :deep(.el-drawer__body) {
+.app-drawer .el-drawer__body {
   padding: 24px;
+  min-height: 0;
 }
 
 .app-drawer__body {
-  height: calc(100vh - 140px);
+  height: 100%;
   overflow-y: auto;
 }
 
@@ -134,11 +135,11 @@ defineEmits<{
   border-top: 1px solid var(--color-border);
 }
 
-.app-drawer--danger :deep(.el-drawer__title) {
+.app-drawer--danger .el-drawer__title {
   color: var(--color-danger);
 }
 
-.app-drawer--danger :deep(.el-drawer__header) {
+.app-drawer--danger .el-drawer__header {
   border-bottom-color: color-mix(in srgb, var(--color-danger) 20%, transparent);
 }
 </style>

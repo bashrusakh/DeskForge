@@ -82,3 +82,4 @@ DESKFORGE_TEST_URL="http://127.0.0.1:$port" "$python" tests/admin_ui_server_visu
 DESKFORGE_TEST_URL="http://127.0.0.1:$port" "$python" tests/admin_ui_list_visual.py
 DESKFORGE_TEST_URL="http://127.0.0.1:$port" "$python" tests/admin_ui_access_visual.py
 DESKFORGE_TEST_URL="http://127.0.0.1:$port" "$python" tests/admin_ui_table_visual.py
+DESKFORGE_TEST_URL="http://127.0.0.1:$port" "$python" tests/admin_ui_org_visual.py
