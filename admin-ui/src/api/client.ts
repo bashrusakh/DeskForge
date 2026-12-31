@@ -1190,3 +1190,105 @@ export const orgGroupList = async (query: OrgGroupListQuery = {}, options: Admin
     signal,
   }), { ...orgRequestOptions, ...options })
 }
+
+// --- organization portal (U4 devices + device groups) -----------------------
+// Same scoped query policy as the U3 wrappers: only a global administrator
+// sends ?org_id=N, org_admin always omits it, and org errors stay local so the
+// org context gate owns the session decision.
+
+type OrgPeerListQuery = NonNullable<operations['AdminOrgPeerList']['parameters']['query']>
+type OrgPeerDetailQuery = NonNullable<operations['AdminOrgPeerDetail']['parameters']['query']>
+type OrgPeerStatusBody = operations['AdminOrgPeerStatus']['requestBody']['content']['application/json']
+type OrgPeerAssignBody = operations['AdminOrgPeerAssign']['requestBody']['content']['application/json']
+type OrgPeerDeleteBody = operations['AdminOrgPeerDelete']['requestBody']['content']['application/json']
+type OrgDeviceGroupListQuery = NonNullable<operations['AdminOrgDeviceGroupList']['parameters']['query']>
+type OrgDeviceGroupDetailQuery = NonNullable<operations['AdminOrgDeviceGroupDetail']['parameters']['query']>
+type OrgDeviceGroupCreateBody = operations['AdminOrgDeviceGroupCreate']['requestBody']['content']['application/json']
+type OrgDeviceGroupUpdateBody = operations['AdminOrgDeviceGroupUpdate']['requestBody']['content']['application/json']
+type OrgDeviceGroupDeleteBody = operations['AdminOrgDeviceGroupDelete']['requestBody']['content']['application/json']
+
+export const orgPeerList = async (query: OrgPeerListQuery = {}, options: AdminRequestOptions = {}) => {
+  const scoped = orgScopedQuery(query)
+  return adminRequest(signal => adminApi.GET('/admin/org/peer/list', {
+    params: { query: scoped },
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgPeerDetail = async (id: number, options: AdminRequestOptions = {}) => {
+  const query: OrgPeerDetailQuery = orgScopedQuery()
+  return adminRequest(signal => adminApi.GET('/admin/org/peer/detail/{id}', {
+    params: { path: { id }, query },
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgPeerStatus = async (body: OrgPeerStatusBody, options: AdminRequestOptions = {}) => {
+  const query = orgScopedQuery()
+  return adminRequest(signal => adminApi.POST('/admin/org/peer/status', {
+    params: { query },
+    body,
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgPeerAssign = async (body: OrgPeerAssignBody, options: AdminRequestOptions = {}) => {
+  const query = orgScopedQuery()
+  return adminRequest(signal => adminApi.POST('/admin/org/peer/assign', {
+    params: { query },
+    body,
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgPeerDelete = async (body: OrgPeerDeleteBody, options: AdminRequestOptions = {}) => {
+  const query = orgScopedQuery()
+  return adminRequest(signal => adminApi.POST('/admin/org/peer/delete', {
+    params: { query },
+    body,
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgDeviceGroupList = async (query: OrgDeviceGroupListQuery = {}, options: AdminRequestOptions = {}) => {
+  const scoped = orgScopedQuery(query)
+  return adminRequest(signal => adminApi.GET('/admin/org/device_group/list', {
+    params: { query: scoped },
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgDeviceGroupDetail = async (id: number, options: AdminRequestOptions = {}) => {
+  const query: OrgDeviceGroupDetailQuery = orgScopedQuery()
+  return adminRequest(signal => adminApi.GET('/admin/org/device_group/detail/{id}', {
+    params: { path: { id }, query },
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgDeviceGroupCreate = async (body: OrgDeviceGroupCreateBody, options: AdminRequestOptions = {}) => {
+  const query = orgScopedQuery()
+  return adminRequest(signal => adminApi.POST('/admin/org/device_group/create', {
+    params: { query },
+    body,
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgDeviceGroupUpdate = async (body: OrgDeviceGroupUpdateBody, options: AdminRequestOptions = {}) => {
+  const query = orgScopedQuery()
+  return adminRequest(signal => adminApi.POST('/admin/org/device_group/update', {
+    params: { query },
+    body,
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgDeviceGroupDelete = async (body: OrgDeviceGroupDeleteBody, options: AdminRequestOptions = {}) => {
+  const query = orgScopedQuery()
+  return adminRequest(signal => adminApi.POST('/admin/org/device_group/delete', {
+    params: { query },
+    body,
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}

@@ -4867,5 +4867,122 @@
   },
   "OrgUserDeletePermanentHelp": {
     "One": "删除账户及其拥有的数据。已验证的设备分配会阻止永久删除；请先重新分配设备。"
+  },
+  "OrgErrorItemNotFound": {
+    "One": "该项目未找到或在此组织中不可用。"
+  },
+  "OrgErrorParamsInvalid": {
+    "One": "请求参数无效。"
+  },
+  "OrgErrorOperationFailed": {
+    "One": "操作未能完成，请重试。"
+  },
+  "OrgDevicesLoadFailed": {
+    "One": "无法加载组织设备。"
+  },
+  "OrgDevicesOwnerDirectoryUnavailable": {
+    "One": "组织用户目录不可用。所有者名称将回退显示为 #ID。"
+  },
+  "OrgDevicesGroupDirectoryUnavailable": {
+    "One": "组织设备组目录不可用。组名将回退显示为 #ID。"
+  },
+  "OrgDevicesOwnerDirectoryFallback": {
+    "One": "所有者目录不可用时，仍可分配或清除所有者，也可输入此组织中成员的明确 ID。"
+  },
+  "OrgDevicesGroupDirectoryFallback": {
+    "One": "设备组目录不可用时，仍可保留当前组或清除分组，也可输入此组织中设备组的明确 ID。"
+  },
+  "OrgDeviceDetails": {
+    "One": "详情"
+  },
+  "OrgDeviceDetailTitle": {
+    "One": "设备详情"
+  },
+  "OrgDeviceLoading": {
+    "One": "正在加载设备详情…"
+  },
+  "OrgDeviceDetailLoadFailed": {
+    "One": "无法加载设备详情。"
+  },
+  "OrgDeviceNotFound": {
+    "One": "在此组织中未找到该设备，或该设备已不可用。"
+  },
+  "OrgDeviceOwnerIdFallback": {
+    "One": "所有者 ID 回退"
+  },
+  "OrgDeviceOwnerIdFallbackHelp": {
+    "One": "目录不可用时使用，替代所有者选择器。留空可保留当前所有者或通过选择器清除，也可输入此组织中成员的明确 ID。"
+  },
+  "OrgDeviceGroupIdFallback": {
+    "One": "设备组 ID 回退"
+  },
+  "OrgDeviceGroupIdFallbackHelp": {
+    "One": "目录不可用时使用，替代设备组选择器。留空可保留当前组或通过选择器清除，也可输入此组织中设备组的明确 ID。"
+  },
+  "OrgDeviceOwnerIdInvalid": {
+    "One": "请输入正数的所有者 ID。"
+  },
+  "OrgDeviceGroupIdInvalid": {
+    "One": "请输入正数的设备组 ID。"
+  },
+  "OrgDeviceOwnerInvalid": {
+    "One": "请选择有效的所有者。"
+  },
+  "OrgDeviceGroupInvalid": {
+    "One": "请选择有效的设备组。"
+  },
+  "OrgDeviceOwnerChangedWithoutDirectory": {
+    "One": "所有者目录不可用。请保留当前所有者、清除所有者，或输入明确的所有者 ID。"
+  },
+  "OrgDeviceGroupChangedWithoutDirectory": {
+    "One": "设备组目录不可用。请保留当前组、清除分组，或输入明确的设备组 ID。"
+  },
+  "OrgDeviceOwnerBlockedOption": {
+    "One": "{username}（已禁用）"
+  },
+  "OrgDeviceDeleteTitle": {
+    "One": "删除设备注册"
+  },
+  "OrgDeviceGroupsLoadFailed": {
+    "One": "无法加载组织设备组。"
+  },
+  "OrgDeviceGroupsEmptyTitle": {
+    "One": "尚无设备组"
+  },
+  "OrgDeviceGroupsEmptyHelp": {
+    "One": "创建设备组以整理此组织中的设备。"
+  },
+  "OrgDeviceGroupCreateTitle": {
+    "One": "创建设备组"
+  },
+  "OrgDeviceGroupEditTitle": {
+    "One": "编辑设备组"
+  },
+  "OrgDeviceGroupNameRequired": {
+    "One": "请输入设备组名称。"
+  },
+  "OrgDeviceGroupNameTooLong": {
+    "One": "设备组名称不能超过 128 个字符。"
+  },
+  "OrgDeviceGroupNameDuplicate": {
+    "One": "列表中已存在同名设备组。"
+  },
+  "OrgDeviceGroupNotFound": {
+    "One": "未找到该设备组，或该设备组已不可用。"
+  },
+  "OrgDeviceGroupLoading": {
+    "One": "正在加载设备组…"
+  },
+  "OrgDeviceGroupDetailLoadFailed": {
+    "One": "无法加载设备组。"
+  },
+  "OrgDeviceGroupDeleteTitle": {
+    "One": "删除设备组"
+  },
+  "OrgDeviceGroupDeleteConfirm": {
+    "One": "删除设备组“{name}”？"
+  },
+  "OrgDeviceGroupDeleteHelp": {
+    "One": "使用此组的组织设备将变为未分组，该组将被永久删除；设备和历史记录不会被删除。"
   }
 }

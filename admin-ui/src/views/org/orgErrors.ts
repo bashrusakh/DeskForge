@@ -36,6 +36,12 @@ export function orgErrorCode (error: unknown): number | null {
 }
 
 const orgValidationErrorKey = (message: string): string => {
+  if (/item[\s_-]*not[\s_-]*found|данные не найдены|数据不存在/.test(message)) {
+    return 'OrgErrorItemNotFound'
+  }
+  if (/params[\s_-]*(?:validation[\s_-]*failed|error)|ошибка параметра|参数错误/.test(message)) {
+    return 'OrgErrorParamsInvalid'
+  }
   if (/last[\s_-]*active[\s_-]*organization[\s_-]*administrator|last[\s_-]*admin/.test(message)) {
     return 'OrgErrorLastAdmin'
   }
@@ -48,6 +54,9 @@ const orgValidationErrorKey = (message: string): string => {
   if (/group must belong to the organization/.test(message)) return 'OrgErrorGroupInvalid'
   if (/username already exists/.test(message)) return 'OrgErrorUsernameExists'
   if (/email already exists/.test(message)) return 'OrgErrorEmailExists'
+  if (/the operation failed|операция не удалась|操作失败/.test(message)) {
+    return 'OrgErrorOperationFailed'
+  }
   return ORG_ERROR_FALLBACK
 }
 

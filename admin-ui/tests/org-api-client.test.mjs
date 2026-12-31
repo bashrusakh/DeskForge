@@ -255,3 +255,88 @@ test('user directory loader requests username ordering through the org users end
   }))
   assert.equal(new URL(requests.at(-1).url).searchParams.has('org_id'), false)
 })
+
+const orgDeviceCalls = [
+  ['orgPeerList', () => client.orgPeerList({
+    page: 2, page_size: 20, time_ago: -3600, presence: 'online', id: '123', hostname: 'host',
+    ip: '10.0.0.1', username: 'alice', alias: 'Ali', group_id: 3, match_state: 1,
+    assignment_state: 2, uuids: 'uuid-1', sort_by: 'hostname', sort_order: 'desc',
+  }), 'GET', '/api/admin/org/peer/list', {
+    page: '2', page_size: '20', time_ago: '-3600', presence: 'online', id: '123', hostname: 'host',
+    ip: '10.0.0.1', username: 'alice', alias: 'Ali', group_id: '3', match_state: '1',
+    assignment_state: '2', uuids: 'uuid-1', sort_by: 'hostname', sort_order: 'desc',
+  }],
+  ['orgPeerDetail', () => client.orgPeerDetail(9), 'GET', '/api/admin/org/peer/detail/9', {}],
+  ['orgPeerStatus', () => client.orgPeerStatus({ row_id: 9, status: 1 }),
+    'POST', '/api/admin/org/peer/status', null, { row_id: 9, status: 1 }],
+  ['orgPeerAssign', () => client.orgPeerAssign({ row_id: 9, user_id: 5, group_id: 0 }),
+    'POST', '/api/admin/org/peer/assign', null, { row_id: 9, user_id: 5, group_id: 0 }],
+  ['orgPeerDelete', () => client.orgPeerDelete({ row_id: 9 }),
+    'POST', '/api/admin/org/peer/delete', null, { row_id: 9 }],
+  ['orgDeviceGroupList', () => client.orgDeviceGroupList({
+    page: 1, page_size: 1000, name: 'Offic', sort_by: 'name', sort_order: 'asc',
+  }), 'GET', '/api/admin/org/device_group/list', {
+    page: '1', page_size: '1000', name: 'Offic', sort_by: 'name', sort_order: 'asc',
+  }],
+  ['orgDeviceGroupDetail', () => client.orgDeviceGroupDetail(4), 'GET', '/api/admin/org/device_group/detail/4', {}],
+  ['orgDeviceGroupCreate', () => client.orgDeviceGroupCreate({ name: 'Office' }),
+    'POST', '/api/admin/org/device_group/create', null, { name: 'Office' }],
+  ['orgDeviceGroupUpdate', () => client.orgDeviceGroupUpdate({ id: 4, name: 'Office 2' }),
+    'POST', '/api/admin/org/device_group/update', null, { id: 4, name: 'Office 2' }],
+  ['orgDeviceGroupDelete', () => client.orgDeviceGroupDelete({ id: 4, name: 'Office 2' }),
+    'POST', '/api/admin/org/device_group/delete', null, { id: 4, name: 'Office 2' }],
+]
+
+test('org device and device-group wrappers send exact paths, query and bodies for both roles', async () => {
+  for (const [isGlobalAdmin, selectedOrgId] of [[true, 2], [false, 2]]) {
+    for (const [name, call, method, path, params, body] of orgDeviceCalls) {
+      reset()
+      orgScope.isGlobalAdmin = isGlobalAdmin
+      orgScope.selectedOrgId = selectedOrgId
+      await call()
+      const request = requests.at(-1)
+      const url = new URL(request.url)
+      assert.equal(request.method, method, name)
+      assert.equal(url.pathname, path, name)
+      if (params !== null) {
+        for (const [key, value] of Object.entries(params)) {
+          assert.equal(url.searchParams.get(key), value, `${name} ${key}`)
+        }
+      }
+      if (isGlobalAdmin) assert.equal(url.searchParams.get('org_id'), '2', name)
+      else assert.equal(url.searchParams.has('org_id'), false, `${name} must omit org_id for org_admin`)
+      if (body !== undefined) assert.deepEqual(JSON.parse(await request.text()), body, name)
+    }
+  }
+})
+
+test('org device wrappers require a selected org for global admin before sending', async () => {
+  for (const [, call] of orgDeviceCalls) {
+    reset()
+    orgScope.isGlobalAdmin = true
+    orgScope.selectedOrgId = null
+    await assert.rejects(call(), error => error instanceof OrgSelectionRequiredError)
+    assert.equal(requests.length, 0)
+  }
+})
+
+test('org device wrappers keep 403/402/409 failures local without reload or toast', async () => {
+  const reloads = []
+  globalThis.window = { location: { reload: () => { reloads.push('reload') } } }
+  try {
+    for (const [code, message] of [[403, 'NoAccess'], [402, 'license expired'], [409, 'organization seat limit exceeded']]) {
+      for (const [name, call] of orgDeviceCalls) {
+        reset()
+        orgScope.isGlobalAdmin = true
+        orgScope.selectedOrgId = 2
+        responseBody = { code, message, data: {} }
+        await assert.rejects(call(), undefined, name)
+        assert.deepEqual(toasts, [], name)
+        assert.deepEqual(redirects, [], name)
+        assert.deepEqual(reloads, [], name)
+      }
+    }
+  } finally {
+    delete globalThis.window
+  }
+})
