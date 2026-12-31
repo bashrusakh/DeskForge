@@ -302,7 +302,8 @@ test('organization error mapping distinguishes entitlement and quota rejections'
   assert.equal(orgErrorKey({ code: 409, message: 'quota exceeded: managed_devices (3/2)' }), 'OrgErrorQuotaExceeded')
   assert.equal(orgErrorKey({ code: 409, message: '' }), 'OrgErrorQuotaExceeded')
   assert.equal(orgErrorKey({ code: 500, message: 'database is down' }), ORG_ERROR_FALLBACK)
-  assert.equal(orgErrorKey({ code: 101, message: 'username already exists' }), ORG_ERROR_FALLBACK)
+  assert.equal(orgErrorKey({ code: 101, message: 'username already exists' }), 'OrgErrorUsernameExists')
+  assert.equal(orgErrorKey({ code: 101, message: 'unknown validation failure' }), ORG_ERROR_FALLBACK)
   assert.equal(orgErrorKey(new Error('network')), ORG_ERROR_FALLBACK)
   assert.equal(orgErrorKey({ response: { status: 402, data: { message: 'license expired' } } }), 'OrgErrorLicenseExpired')
   assert.equal(

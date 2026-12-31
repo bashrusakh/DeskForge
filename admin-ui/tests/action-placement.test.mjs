@@ -61,3 +61,16 @@ test('action groups can shrink and wrap in a narrow workspace', () => {
     assert.match(css, /flex-wrap:\s*wrap/)
   }
 })
+
+test('organization user form keeps the primary action at the start edge within the shared measure', () => {
+  const form = src('views/org/userEdit.vue')
+  const footerStart = form.indexOf('<div class="org-user-form__footer">')
+  assert.ok(footerStart > 0)
+  const footer = form.slice(footerStart)
+  const save = footer.indexOf("T('Save')")
+  const cancel = footer.indexOf("T('Cancel')")
+  assert.ok(save >= 0 && cancel > save)
+  const css = style(form, '.org-user-form__footer')
+  assert.match(css, /justify-content:\s*flex-start/)
+  assert.match(form, /\.org-user-form\s*\{[^}]*max-width:\s*var\(--measure-form\)/)
+})

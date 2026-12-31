@@ -4758,5 +4758,128 @@
   },
   "OrgErrorQuotaExceeded": {
     "One": "A license quota has been reached."
+  },
+  "OrgErrorLastAdmin": {
+    "One": "The last active organization administrator cannot be demoted, disabled or deleted."
+  },
+  "OrgErrorSelfRole": {
+    "One": "You cannot change your own organization role."
+  },
+  "OrgErrorSelfStatus": {
+    "One": "You cannot change your own account status."
+  },
+  "OrgErrorSelfDelete": {
+    "One": "You cannot delete your own account."
+  },
+  "OrgErrorVerifiedAssignment": {
+    "One": "This account still has verified device assignments. Reassign those devices before permanently deleting it."
+  },
+  "OrgErrorGroupInvalid": {
+    "One": "The selected group does not belong to this organization."
+  },
+  "OrgErrorUsernameExists": {
+    "One": "That username is already in use."
+  },
+  "OrgErrorEmailExists": {
+    "One": "That email is already in use."
+  },
+  "OrgUsersAddMember": {
+    "One": "Add member"
+  },
+  "OrgUsersLoadFailed": {
+    "One": "Organization users could not be loaded."
+  },
+  "OrgUsersGroupDirectoryUnavailable": {
+    "One": "The organization group directory is unavailable. Group names fall back to #ID."
+  },
+  "OrgUsersGroupDirectoryFallback": {
+    "One": "You can still create a member in the default group or keep the current group when editing. Use a group ID only if it belongs to this organization."
+  },
+  "OrgUserRoleColumn": {
+    "One": "Organization role"
+  },
+  "OrgUserGroupDefault": {
+    "One": "Organization default group"
+  },
+  "OrgUserGroupHelp": {
+    "One": "Only groups belonging to this organization can be assigned. New members use the organization default group when no group is selected."
+  },
+  "OrgUserGroupIdFallback": {
+    "One": "Group ID fallback"
+  },
+  "OrgUserGroupIdFallbackHelp": {
+    "One": "Used instead of the group selector when the directory is unavailable. Leave empty to use the default group on create or keep the current group on edit, or enter an explicit group ID from this organization."
+  },
+  "OrgUserGroupIdInvalid": {
+    "One": "Enter a positive numeric group ID."
+  },
+  "OrgUserGroupInvalid": {
+    "One": "Select a valid group for this organization."
+  },
+  "OrgUserSelfRoleHint": {
+    "One": "You cannot change your own organization role."
+  },
+  "OrgUserStatusChangeInList": {
+    "One": "Change this account's status from the organization users list."
+  },
+  "OrgUserListProtectionTitle": {
+    "One": "Account protections"
+  },
+  "OrgUserListProtectionHint": {
+    "One": "You cannot disable or delete your own account. The server also prevents demoting, disabling or deleting the last active organization administrator, and permanent deletion is blocked while verified device assignments exist."
+  },
+  "OrgUserNotFound": {
+    "One": "The organization user was not found or is no longer available."
+  },
+  "OrgUserLoading": {
+    "One": "Loading organization user…"
+  },
+  "OrgUserLoadFailed": {
+    "One": "The organization user could not be loaded."
+  },
+  "OrgUserNoChanges": {
+    "One": "No changes to save."
+  },
+  "OrgUserFormInvalid": {
+    "One": "Check the highlighted fields and try again."
+  },
+  "BackToOrgUsers": {
+    "One": "Back to organization users"
+  },
+  "OrgUserDisable": {
+    "One": "Disable"
+  },
+  "OrgUserEnable": {
+    "One": "Enable"
+  },
+  "OrgUserDisableConfirm": {
+    "One": "Disable the account “{username}” and revoke its active sessions?"
+  },
+  "OrgUserResetPasswordTarget": {
+    "One": "Reset password for {username} (#{id})"
+  },
+  "OrgUserResetPasswordRevoke": {
+    "One": "The new password takes effect immediately and revokes all active sessions and tokens for this user."
+  },
+  "OrgUserDeleteTitle": {
+    "One": "Remove organization user"
+  },
+  "OrgUserDeleteMode": {
+    "One": "Action"
+  },
+  "OrgUserDeleteTarget": {
+    "One": "Choose what happens to {username} (#{id})."
+  },
+  "OrgUserDeleteDisable": {
+    "One": "Disable account"
+  },
+  "OrgUserDeleteDisableHelp": {
+    "One": "Keeps the account and its data, blocks sign-in and revokes all active sessions and tokens."
+  },
+  "OrgUserDeletePermanent": {
+    "One": "Delete permanently"
+  },
+  "OrgUserDeletePermanentHelp": {
+    "One": "Deletes the account and owned data. Verified device assignments block permanent deletion; reassign them first."
   }
 }

@@ -4744,5 +4744,128 @@
   },
   "OrgErrorQuotaExceeded": {
     "One": "已达到许可证配额。"
+  },
+  "OrgErrorLastAdmin": {
+    "One": "不能降级、禁用或删除最后一位活跃组织管理员。"
+  },
+  "OrgErrorSelfRole": {
+    "One": "不能更改自己的组织角色。"
+  },
+  "OrgErrorSelfStatus": {
+    "One": "不能更改自己账户的状态。"
+  },
+  "OrgErrorSelfDelete": {
+    "One": "不能删除自己的账户。"
+  },
+  "OrgErrorVerifiedAssignment": {
+    "One": "此账户仍存在已验证的设备分配。永久删除前请先重新分配这些设备。"
+  },
+  "OrgErrorGroupInvalid": {
+    "One": "所选组不属于此组织。"
+  },
+  "OrgErrorUsernameExists": {
+    "One": "该用户名已被使用。"
+  },
+  "OrgErrorEmailExists": {
+    "One": "该邮箱已被使用。"
+  },
+  "OrgUsersAddMember": {
+    "One": "添加成员"
+  },
+  "OrgUsersLoadFailed": {
+    "One": "无法加载组织用户。"
+  },
+  "OrgUsersGroupDirectoryUnavailable": {
+    "One": "组织用户组目录不可用。组名将回退显示为 #ID。"
+  },
+  "OrgUsersGroupDirectoryFallback": {
+    "One": "仍可在默认组中创建成员，或在编辑时保留当前组。仅当组 ID 属于此组织时才使用该 ID。"
+  },
+  "OrgUserRoleColumn": {
+    "One": "组织角色"
+  },
+  "OrgUserGroupDefault": {
+    "One": "组织默认组"
+  },
+  "OrgUserGroupHelp": {
+    "One": "只能分配属于此组织的组。未选择组时，新成员将使用组织默认组。"
+  },
+  "OrgUserGroupIdFallback": {
+    "One": "组 ID 备用输入"
+  },
+  "OrgUserGroupIdFallbackHelp": {
+    "One": "目录不可用时代替组选择器使用。留空则在创建时使用默认组或编辑时保留当前组；也可以输入此组织的明确组 ID。"
+  },
+  "OrgUserGroupIdInvalid": {
+    "One": "请输入正数形式的组 ID。"
+  },
+  "OrgUserGroupInvalid": {
+    "One": "请选择此组织的有效组。"
+  },
+  "OrgUserSelfRoleHint": {
+    "One": "不能更改自己的组织角色。"
+  },
+  "OrgUserStatusChangeInList": {
+    "One": "请在组织用户列表中更改此账户的状态。"
+  },
+  "OrgUserListProtectionTitle": {
+    "One": "账户保护"
+  },
+  "OrgUserListProtectionHint": {
+    "One": "不能禁用或删除自己的账户。服务器还会阻止降级、禁用或删除最后一位活跃组织管理员，并且存在已验证设备分配时会阻止永久删除。"
+  },
+  "OrgUserNotFound": {
+    "One": "未找到该组织用户，或该用户已不可用。"
+  },
+  "OrgUserLoading": {
+    "One": "正在加载组织用户…"
+  },
+  "OrgUserLoadFailed": {
+    "One": "无法加载组织用户。"
+  },
+  "OrgUserNoChanges": {
+    "One": "没有需要保存的更改。"
+  },
+  "OrgUserFormInvalid": {
+    "One": "请检查标记的字段后重试。"
+  },
+  "BackToOrgUsers": {
+    "One": "返回组织用户"
+  },
+  "OrgUserDisable": {
+    "One": "禁用"
+  },
+  "OrgUserEnable": {
+    "One": "启用"
+  },
+  "OrgUserDisableConfirm": {
+    "One": "禁用账户“{username}”并撤销其活动会话？"
+  },
+  "OrgUserResetPasswordTarget": {
+    "One": "重置 {username}（#{id}）的密码"
+  },
+  "OrgUserResetPasswordRevoke": {
+    "One": "新密码立即生效，并撤销此用户的所有活动会话和令牌。"
+  },
+  "OrgUserDeleteTitle": {
+    "One": "移除组织用户"
+  },
+  "OrgUserDeleteMode": {
+    "One": "操作"
+  },
+  "OrgUserDeleteTarget": {
+    "One": "选择对 {username}（#{id}）执行的操作。"
+  },
+  "OrgUserDeleteDisable": {
+    "One": "禁用账户"
+  },
+  "OrgUserDeleteDisableHelp": {
+    "One": "保留账户及其数据，阻止登录并撤销所有活动会话和令牌。"
+  },
+  "OrgUserDeletePermanent": {
+    "One": "永久删除"
+  },
+  "OrgUserDeletePermanentHelp": {
+    "One": "删除账户及其拥有的数据。已验证的设备分配会阻止永久删除；请先重新分配设备。"
   }
 }

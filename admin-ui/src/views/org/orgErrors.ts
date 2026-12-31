@@ -29,6 +29,28 @@ const errorMessage = (record: Record<string, unknown>): string => {
   return ''
 }
 
+export function orgErrorCode (error: unknown): number | null {
+  const record = errorRecord(error)
+  const response = errorRecord(record.response)
+  return numericCode(record.code) ?? numericCode(response.status)
+}
+
+const orgValidationErrorKey = (message: string): string => {
+  if (/last[\s_-]*active[\s_-]*organization[\s_-]*administrator|last[\s_-]*admin/.test(message)) {
+    return 'OrgErrorLastAdmin'
+  }
+  if (/cannot change your own organization role/.test(message)) return 'OrgErrorSelfRole'
+  if (/cannot change your own status/.test(message)) return 'OrgErrorSelfStatus'
+  if (/cannot delete your own account/.test(message)) return 'OrgErrorSelfDelete'
+  if (/verified[\s_-]*device[\s_-]*assignment|verified[\s_-]*assignment/.test(message)) {
+    return 'OrgErrorVerifiedAssignment'
+  }
+  if (/group must belong to the organization/.test(message)) return 'OrgErrorGroupInvalid'
+  if (/username already exists/.test(message)) return 'OrgErrorUsernameExists'
+  if (/email already exists/.test(message)) return 'OrgErrorEmailExists'
+  return ORG_ERROR_FALLBACK
+}
+
 export function orgErrorKey (error: unknown, cachedLicense?: OrgLicenseHint | null): string {
   const record = errorRecord(error)
   const response = errorRecord(record.response)
@@ -45,5 +67,6 @@ export function orgErrorKey (error: unknown, cachedLicense?: OrgLicenseHint | nu
     if (/user[\s_-]*quota|quota[\s_-]*exceeded:\s*users?/.test(message)) return 'OrgErrorUsersQuota'
     return 'OrgErrorQuotaExceeded'
   }
+  if (code === 101) return orgValidationErrorKey(message)
   return ORG_ERROR_FALLBACK
 }

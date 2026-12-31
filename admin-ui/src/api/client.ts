@@ -1102,3 +1102,91 @@ export const organizationList = async (
     signal,
   }), { ...orgRequestOptions, ...options })
 }
+
+// --- organization portal (U3 user management + group directory) ------------
+// Every org wrapper uses the same scoped query policy as the U1 reads: only a
+// global administrator sends ?org_id=N, org_admin always omits it, and org 403
+// responses stay local so the org context gate owns the session decision.
+
+type OrgUsersQuery = NonNullable<operations['AdminOrgUsers']['parameters']['query']>
+type OrgUserDetailQuery = NonNullable<operations['AdminOrgUsersDetail']['parameters']['query']>
+type OrgGroupListQuery = NonNullable<operations['AdminOrgGroupList']['parameters']['query']>
+type OrgUserCreateBody = operations['AdminOrgUsersCreate']['requestBody']['content']['application/json']
+type OrgUserUpdateBody = operations['AdminOrgUsersUpdate']['requestBody']['content']['application/json']
+type OrgUserStatusBody = operations['AdminOrgUsersStatus']['requestBody']['content']['application/json']
+type OrgUserDeleteBody = operations['AdminOrgUsersDelete']['requestBody']['content']['application/json']
+type OrgUserPasswordBody = operations['AdminOrgUsersChangePwd']['requestBody']['content']['application/json']
+
+const orgScopedQuery = <T extends object>(extra?: T) => {
+  const orgStore = useOrgStore(pinia)
+  return orgScopeQueryFor(orgStore.isGlobalAdmin, orgStore.selectedOrgId, extra)
+}
+
+export const orgUsers = async (query: OrgUsersQuery = {}, options: AdminRequestOptions = {}) => {
+  const scoped = orgScopedQuery(query)
+  return adminRequest(signal => adminApi.GET('/admin/org/users', {
+    params: { query: scoped },
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgUserDetail = async (id: number, options: AdminRequestOptions = {}) => {
+  const query: OrgUserDetailQuery = orgScopedQuery()
+  return adminRequest(signal => adminApi.GET('/admin/org/users/detail/{id}', {
+    params: { path: { id }, query },
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgUserCreate = async (body: OrgUserCreateBody, options: AdminRequestOptions = {}) => {
+  const query = orgScopedQuery()
+  return adminRequest(signal => adminApi.POST('/admin/org/users/create', {
+    params: { query },
+    body,
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgUserUpdate = async (body: OrgUserUpdateBody, options: AdminRequestOptions = {}) => {
+  const query = orgScopedQuery()
+  return adminRequest(signal => adminApi.POST('/admin/org/users/update', {
+    params: { query },
+    body,
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgUserUpdateStatus = async (body: OrgUserStatusBody, options: AdminRequestOptions = {}) => {
+  const query = orgScopedQuery()
+  return adminRequest(signal => adminApi.POST('/admin/org/users/status', {
+    params: { query },
+    body,
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgUserDelete = async (body: OrgUserDeleteBody, options: AdminRequestOptions = {}) => {
+  const query = orgScopedQuery()
+  return adminRequest(signal => adminApi.POST('/admin/org/users/delete', {
+    params: { query },
+    body,
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgUserChangePwd = async (body: OrgUserPasswordBody, options: AdminRequestOptions = {}) => {
+  const query = orgScopedQuery()
+  return adminRequest(signal => adminApi.POST('/admin/org/users/changePwd', {
+    params: { query },
+    body,
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgGroupList = async (query: OrgGroupListQuery = {}, options: AdminRequestOptions = {}) => {
+  const scoped = orgScopedQuery(query)
+  return adminRequest(signal => adminApi.GET('/admin/org/group/list', {
+    params: { query: scoped },
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}

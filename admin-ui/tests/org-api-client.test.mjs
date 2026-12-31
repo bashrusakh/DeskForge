@@ -39,6 +39,7 @@ afterAll(() => {
 
 const client = await import('../src/api/client.ts')
 const { OrgAdminRequiredError, OrgSelectionRequiredError } = await import('../src/utils/orgContext.ts')
+const { loadOrgUserDirectoryRows } = await import('../src/utils/orgDirectory.ts')
 
 const reset = () => {
   requests.length = 0
@@ -131,4 +132,126 @@ test('org wrapper 403 stays local and does not remove the token, reload or toast
   } finally {
     delete globalThis.window
   }
+})
+
+const orgUserCalls = [
+  ['orgUsers', () => client.orgUsers({
+    page: 2, page_size: 20, username: 'al', email: 'al@example.test', sort_by: 'username', sort_order: 'desc',
+  }), 'GET', '/api/admin/org/users', {
+    page: '2', page_size: '20', username: 'al', email: 'al@example.test', sort_by: 'username', sort_order: 'desc',
+  }],
+  ['orgUserDetail', () => client.orgUserDetail(5), 'GET', '/api/admin/org/users/detail/5', {}],
+  ['orgGroupList', () => client.orgGroupList({ page: 1, page_size: 1000, sort_by: 'name', sort_order: 'asc' }), 'GET', '/api/admin/org/group/list', {
+    page: '1', page_size: '1000', sort_by: 'name', sort_order: 'asc',
+  }],
+  ['orgUserCreate', () => client.orgUserCreate({ username: 'al', email: 'al@example.test', org_role: 'org_member', group_id: 0 }),
+    'POST', '/api/admin/org/users/create', null, { username: 'al', email: 'al@example.test', org_role: 'org_member', group_id: 0 }],
+  ['orgUserUpdate', () => client.orgUserUpdate({ id: 5, nickname: 'Alice', org_role: 'org_admin' }),
+    'POST', '/api/admin/org/users/update', null, { id: 5, nickname: 'Alice', org_role: 'org_admin' }],
+  ['orgUserUpdateStatus', () => client.orgUserUpdateStatus({ id: 5, status: 2 }),
+    'POST', '/api/admin/org/users/status', null, { id: 5, status: 2 }],
+  ['orgUserDelete', () => client.orgUserDelete({ id: 5, permanent: true }),
+    'POST', '/api/admin/org/users/delete', null, { id: 5, permanent: true }],
+  ['orgUserChangePwd', () => client.orgUserChangePwd({ id: 5, password: 'pass1' }),
+    'POST', '/api/admin/org/users/changePwd', null, { id: 5, password: 'pass1' }],
+]
+
+test('org user wrappers send exact paths, query and bodies for global admin and org_admin', async () => {
+  for (const [isGlobalAdmin, selectedOrgId] of [[true, 2], [false, 2]]) {
+    for (const [name, call, method, path, params, body] of orgUserCalls) {
+      reset()
+      orgScope.isGlobalAdmin = isGlobalAdmin
+      orgScope.selectedOrgId = selectedOrgId
+      await call()
+      const request = requests.at(-1)
+      const url = new URL(request.url)
+      assert.equal(request.method, method, name)
+      assert.equal(url.pathname, path, name)
+      if (params !== null) {
+        for (const [key, value] of Object.entries(params)) {
+          assert.equal(url.searchParams.get(key), value, `${name} ${key}`)
+        }
+      }
+      if (isGlobalAdmin) assert.equal(url.searchParams.get('org_id'), '2', name)
+      else assert.equal(url.searchParams.has('org_id'), false, `${name} must omit org_id for org_admin`)
+      if (body !== undefined) assert.deepEqual(JSON.parse(await request.text()), body, name)
+    }
+  }
+})
+
+test('org user wrappers require a selected org for global admin before sending', async () => {
+  reset()
+  orgScope.isGlobalAdmin = true
+  orgScope.selectedOrgId = null
+  for (const call of [
+    () => client.orgUsers({ page: 1 }),
+    () => client.orgGroupList({ page: 1 }),
+    () => client.orgUserDetail(5),
+    () => client.orgUserCreate({ username: 'al' }),
+    () => client.orgUserDelete({ id: 5, permanent: false }),
+  ]) {
+    reset()
+    orgScope.isGlobalAdmin = true
+    orgScope.selectedOrgId = null
+    await assert.rejects(call(), error => error instanceof OrgSelectionRequiredError)
+    assert.equal(requests.length, 0)
+  }
+})
+
+test('org user and group wrappers localize 403/402/409 without reload or toast', async () => {
+  const reloads = []
+  globalThis.window = { location: { reload: () => { reloads.push('reload') } } }
+  try {
+    for (const [code, message] of [[403, 'NoAccess'], [402, 'license expired'], [409, 'organization seat limit exceeded']]) {
+      reset()
+      orgScope.isGlobalAdmin = true
+      orgScope.selectedOrgId = 2
+      responseBody = { code, message, data: {} }
+      for (const call of [
+        () => client.orgUsers({ page: 1 }),
+        () => client.orgGroupList({ page: 1 }),
+        () => client.orgUserUpdate({ id: 5, nickname: 'x' }),
+      ]) {
+        reset()
+        orgScope.isGlobalAdmin = true
+        orgScope.selectedOrgId = 2
+        responseBody = { code, message, data: {} }
+        await assert.rejects(call())
+        assert.deepEqual(toasts, [])
+        assert.deepEqual(redirects, [])
+        assert.deepEqual(reloads, [])
+      }
+    }
+  } finally {
+    delete globalThis.window
+  }
+})
+
+test('user directory loader requests username ordering through the org users endpoint', async () => {
+  reset()
+  orgScope.isGlobalAdmin = true
+  orgScope.selectedOrgId = 2
+  responseBody = { code: 0, data: { total: 2, list: [{ id: 2 }, { id: 5 }] } }
+  const rows = await loadOrgUserDirectoryRows(params => client.orgUsers(params, {
+    skipErrorMessage: true,
+    skipAuthRedirect: true,
+  }))
+  assert.deepEqual(rows.map(row => row.id), [2, 5])
+  const url = new URL(requests.at(-1).url)
+  assert.equal(url.pathname, '/api/admin/org/users')
+  assert.equal(url.searchParams.get('sort_by'), 'username')
+  assert.equal(url.searchParams.get('sort_order'), 'asc')
+  assert.equal(url.searchParams.get('page'), '1')
+  assert.equal(url.searchParams.get('page_size'), '1000')
+  assert.equal(url.searchParams.get('org_id'), '2')
+
+  reset()
+  orgScope.isGlobalAdmin = false
+  orgScope.selectedOrgId = 2
+  responseBody = { code: 0, data: { total: 1, list: [{ id: 2 }] } }
+  await loadOrgUserDirectoryRows(params => client.orgUsers(params, {
+    skipErrorMessage: true,
+    skipAuthRedirect: true,
+  }))
+  assert.equal(new URL(requests.at(-1).url).searchParams.has('org_id'), false)
 })
