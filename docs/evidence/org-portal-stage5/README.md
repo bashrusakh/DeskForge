@@ -7,11 +7,19 @@ PR #773).
 
 Screenshots were captured from the built Admin UI at candidate
 `e900f6e10dc47df56fe8fc22ca28550355566b97` (`feat/123-org-portal-stage5`) with
-base `75c7d2c8793c29c0616fa64e4c828c808e958969`; the candidate visual report is
-`/tmp/opencode/stage5-candidate-visual/org/report.json`. The final branch adds
-the test-only CI fix commit
-`9c897746588571ba9b6bef7f1ad57b07de1653b3` (no Admin UI source change since
-`e900f6e1`) and this evidence commit.
+base `75c7d2c8793c29c0616fa64e4c828c808e958969`. The full 454-capture set with
+`report.json` and `geometry.json` was produced during local verification and is
+not committed; only the 20 key frames in this directory are retained. The full
+matrix can be reproduced with `tests/admin_ui_org_visual.py` using built head
+and base Admin UI dists (`DESKFORGE_VISUAL_BASE_DIST` for the base bundle).
+
+The visual run predates later branch commits: `9c897746` (test-only stale
+row-actions menu fix), `0cdd6918` (this visual evidence), `7bdfd8c7` (CI timeout
+adjustment for the browser/visual suite) and `b8b314d2` (bounded UX fixes: org
+switcher retry context sync and last-tag close consistency). Those later
+changes do not alter the rendered states in the 20 retained captures, and the
+full browser and visual matrix is re-run in CI on the final head. This README
+update is a documentation-only follow-up.
 
 Environment: Linux, `TZ=UTC`, bundled Chromium via Playwright 1.66, mock API
 only. Full matrix: 1280x800, 1920x1080 and 3440x1440 x light/dark x en/ru/zh-CN,
@@ -26,9 +34,11 @@ routes). No live Go/Rust/HBSS or live API.
 **Mock only:** built Admin UI against `OrgMockAPI` via Playwright route
 interception; no live Go/Rust services, HBBS/HBBR or live API. Full run: 454
 full-page captures (`captures` 454, `screenshots` 454, `org_captures` 319,
-`global_captures` 112, `scenario_captures` 23). Only the 20 key frames below are
-committed here; the full capture set, `report.json` and `geometry.json` remain
-local at `/tmp/opencode/stage5-candidate-visual`.
+`global_captures` 112, `scenario_captures` 23). The full 454-capture set,
+`report.json` and `geometry.json` were produced during local verification and
+are not committed; only the 20 key frames below are retained and can be
+reproduced with `tests/admin_ui_org_visual.py` using built head/base Admin UI
+dists.
 
 ## Retained files
 
@@ -84,7 +94,10 @@ PNGs and geometry assertions, not pixel-diff baselines.
 
 Base `75c7d2c8` predates the organization portal, so no base org pages are
 retained and base comparisons cover only flag-off global consumers/landing/404.
-Only 20 of 454 captures are committed here; the full set, report and geometry
-remain local at `/tmp/opencode/stage5-candidate-visual`. Screenshots were
-captured on `e900f6e1` before the test-only CI fix `9c897746`; Admin UI code is
-identical between the two commits.
+Only 20 of 454 captures are committed here; the full set, `report.json` and
+`geometry.json` were produced during local verification and are not committed.
+They can be regenerated with `tests/admin_ui_org_visual.py` using built head
+and base Admin UI dists. The retained screenshots were captured on `e900f6e1`;
+later branch commits (`9c897746`, `0cdd6918`, `7bdfd8c7`, `b8b314d2`) do not
+alter the rendered states in these 20 captures, and CI re-runs the full browser
+and visual matrix on the final head.
