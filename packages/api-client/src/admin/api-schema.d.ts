@@ -2577,7 +2577,7 @@ export interface paths {
         };
         /**
          * Current organization metadata
-         * @description Read-only metadata of the selected organization. Organization admins always address their own persisted organization; a global administrator must supply a valid enabled org_id query parameter.
+         * @description Read-only metadata of the selected organization. Organization principals address their own persisted organization; a global administrator must supply a valid enabled org_id query parameter.
          */
         get: operations["AdminOrgCurrent"];
         put?: never;
@@ -2939,7 +2939,7 @@ export interface paths {
         put?: never;
         /**
          * Create an organization user
-         * @description Organization administrator own organization or global administrator validated org_id selection. Creates a self-service member with optional hashed password, org role org_admin/org_member and organization-owned group; subject to feature, expiry, seat and users quota checks.
+         * @description Organization principal own organization or global administrator validated org_id selection. Creates a self-service member with optional hashed password, valid organization role and organization-owned group; non-default role assignment requires org.roles.assign and an assignable role; subject to feature, expiry, seat and users quota checks.
          */
         post: operations["AdminOrgUsersCreate"];
         delete?: never;
@@ -3019,7 +3019,7 @@ export interface paths {
         put?: never;
         /**
          * Update an organization user
-         * @description Updates allowed profile, group and organization-role fields without changing status, global role or organization ownership. Self organization-role changes and last active organization administrator demotion are refused; organization-role changes revoke target sessions transactionally.
+         * @description Updates allowed profile, group and organization-role fields without changing status, global role or organization ownership. Self organization-role changes, unauthorized role assignments and last active organization administrator demotion are refused; organization-role changes revoke target sessions transactionally.
          */
         post: operations["AdminOrgUsersUpdate"];
         delete?: never;
@@ -4106,6 +4106,8 @@ export interface components {
             has_local_password?: boolean;
             id?: number;
             nickname?: string;
+            org_assignable_roles?: string[];
+            org_permissions?: string[];
             org_role?: string;
             organization_id?: number;
             organizations_enabled?: boolean;
@@ -4123,6 +4125,8 @@ export interface components {
             id?: number;
             mfa_required?: boolean;
             nickname?: string;
+            org_assignable_roles?: string[];
+            org_permissions?: string[];
             org_role?: string;
             organization_id?: number;
             organizations_enabled?: boolean;
@@ -4159,6 +4163,8 @@ export interface components {
             has_local_password?: boolean;
             id?: number;
             nickname?: string;
+            org_assignable_roles?: string[];
+            org_permissions?: string[];
             org_role?: string;
             organization_id?: number;
             organizations_enabled?: boolean;

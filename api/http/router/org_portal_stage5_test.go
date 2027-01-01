@@ -157,6 +157,8 @@ func TestOrgPortalStage5OrgGuardMatrixAllNewRoutes(t *testing.T) {
 	s5EnsureAuditTables(t, h)
 	s5AddActor(t, h, "operator", model.RoleOperator, 0, "")
 	s5AddActor(t, h, "auditor", model.RoleAuditor, 0, "")
+	s5AddActor(t, h, "org-operator-a", model.RoleSelfService, h.orgA.Id, model.OrgRoleOperator)
+	s5AddActor(t, h, "org-auditor-a", model.RoleSelfService, h.orgA.Id, model.OrgRoleAuditor)
 	s5AddActor(t, h, "disabled-org-admin", model.RoleSelfService, h.orgDisabled.Id, model.OrgRoleAdmin)
 	s5AddActor(t, h, "unscoped", model.RoleSelfService, 0, "")
 	fake := &p6RouterLifecycle{
@@ -292,7 +294,7 @@ func TestOrgPortalStage5NonOpenedSurfacesAndLegacyRoutes(t *testing.T) {
 		{http.MethodPost, "/api/admin/user/create", `{"username":"nope"}`},
 	}
 	for _, tc := range deniedRoutes {
-		for _, token := range []string{h.tokens["org-admin-a"], h.tokens["member-a"]} {
+		for _, token := range []string{h.tokens["org-admin-a"], h.tokens["member-a"], h.tokens["org-operator-a"], h.tokens["org-auditor-a"]} {
 			status, env, raw := h.request(token, tc.method, tc.path, tc.body, nil)
 			if status != http.StatusOK || env.Code != 403 {
 				t.Fatalf("non-opened route %s %s status=%d code=%d raw=%s, want 403",
@@ -324,8 +326,10 @@ func TestOrgPortalStage5NonOpenedSurfacesAndLegacyRoutes(t *testing.T) {
 	if !ownTokens[tokenA.Id] || ownTokens[tokenB.Id] || ownTokens[tokenZero.Id] {
 		t.Fatalf("legacy org admin device token list = %v", ownTokens)
 	}
-	if status, env, raw := h.adminCall("member-a", http.MethodGet, "/api/admin/device_token/list", ""); status != http.StatusOK || env.Code != 403 {
-		t.Fatalf("legacy org member device token list status=%d code=%d raw=%s, want 403", status, env.Code, raw)
+	for _, actor := range []string{"member-a", "org-operator-a", "org-auditor-a"} {
+		if status, env, raw := h.adminCall(actor, http.MethodGet, "/api/admin/device_token/list", ""); status != http.StatusOK || env.Code != 403 {
+			t.Fatalf("legacy %s device token list status=%d code=%d raw=%s, want 403", actor, status, env.Code, raw)
+		}
 	}
 	globalTokens := orgAdminTokens(p6PeerMustOK(t, h, "global-admin", http.MethodGet,
 		"/api/admin/device_token/list?page=1&page_size=100", ""))

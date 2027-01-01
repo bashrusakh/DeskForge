@@ -55,9 +55,10 @@ func (us *GroupService) DeviceGroupListInScope(scope Scope, page, pageSize uint,
 // organization while organizations are enabled. An organization principal
 // always targets its own organization; global staff use the validated
 // organization selected by the controller. Under the organization SHARE lock
-// the expiration gate is checked before the row is written. Flag-off preserves
-// the legacy org-0 create.
-func (us *GroupService) DeviceGroupCreateInScope(scope Scope, orgID uint, u *model.DeviceGroup) error {
+// the actor's persisted organization permission is revalidated and then the
+// expiration gate is checked before the row is written. Flag-off preserves the
+// legacy org-0 create.
+func (us *GroupService) DeviceGroupCreateInScope(scope Scope, orgID uint, u *model.DeviceGroup, actor *model.User) error {
 	if !organizationsFeatureEnabled() {
 		return us.DeviceGroupCreate(u)
 	}
@@ -74,6 +75,11 @@ func (us *GroupService) DeviceGroupCreateInScope(scope Scope, orgID uint, u *mod
 		if _, err := LockOrganizationForShare(tx, orgID); err != nil {
 			return err
 		}
+		if !scope.Global {
+			if err := requireOrgActorPermissionTx(tx, actor, orgID, model.OrgPermissionGroupsManage); err != nil {
+				return err
+			}
+		}
 		if _, err := evaluateMutationEntitlementsTx(tx, false, false); err != nil {
 			return err
 		}
@@ -86,8 +92,9 @@ func (us *GroupService) DeviceGroupCreateInScope(scope Scope, orgID uint, u *mod
 // inside scope. Foreign or absent rows return gorm.ErrRecordNotFound; the
 // organization id is never writable. While organizations are enabled the
 // target's organization is read first, locked and re-checked enabled before
-// the target row lock, and the target organization is fenced unchanged.
-func (us *GroupService) DeviceGroupUpdateInScope(scope Scope, u *model.DeviceGroup) error {
+// the actor's persisted permission and the target row lock, and the target
+// organization is fenced unchanged.
+func (us *GroupService) DeviceGroupUpdateInScope(scope Scope, u *model.DeviceGroup, actor *model.User) error {
 	if err := scope.Validate(); err != nil {
 		return err
 	}
@@ -117,6 +124,11 @@ func (us *GroupService) DeviceGroupUpdateInScope(scope Scope, u *model.DeviceGro
 			}
 			if org.Status != model.OrganizationStatusEnabled {
 				return ErrOrganizationDisabled
+			}
+			if !scope.Global {
+				if err := requireOrgActorPermissionTx(tx, actor, orgID, model.OrgPermissionGroupsManage); err != nil {
+					return err
+				}
 			}
 			var current model.DeviceGroup
 			locked := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate})
@@ -152,10 +164,11 @@ func (us *GroupService) DeviceGroupUpdateInScope(scope Scope, u *model.DeviceGro
 
 // DeviceGroupDeleteInScope deletes one device group inside scope. While
 // organizations are enabled the transaction takes the organization UPDATE lock
-// first (serializing with disable and with peer/CLI SHARE operations), loads
-// the target inside scope, clears matching peers' group_id (own organization
-// only for a tenant scope; all matching rows for global staff while preserving
-// each peer's organization), removes device-group grants, deletes the group and
+// first (serializing with disable and with peer/CLI SHARE operations),
+// revalidates the actor's persisted organization permission, loads the target
+// inside scope, clears matching peers' group_id (own organization only for a
+// tenant scope; all matching rows for global staff while preserving each
+// peer's organization), removes device-group grants, deletes the group and
 // writes the device_group_delete audit entry attributed to the group's
 // organization.
 func (us *GroupService) DeviceGroupDeleteInScope(scope Scope, id uint, operator *model.User) error {
@@ -196,6 +209,11 @@ func (us *GroupService) deviceGroupDelete(scope Scope, id uint, orgHint uint, op
 			}
 			if org.Status != model.OrganizationStatusEnabled {
 				return ErrOrganizationDisabled
+			}
+			if !scope.Global {
+				if err := requireOrgActorPermissionTx(tx, operator, orgID, model.OrgPermissionGroupsManage); err != nil {
+					return err
+				}
 			}
 		}
 		locked := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate})
@@ -243,6 +261,7 @@ func (us *GroupService) deviceGroupDelete(scope Scope, id uint, orgHint uint, op
 	if errors.Is(outcome.closureErr, gorm.ErrRecordNotFound) ||
 		errors.Is(outcome.closureErr, ErrOrganizationDisabled) ||
 		errors.Is(outcome.closureErr, ErrOrgContextDenied) ||
+		errors.Is(outcome.closureErr, ErrOrgPermissionDenied) ||
 		errors.Is(outcome.closureErr, ErrScopeInvalid) {
 		return outcome.closureErr
 	}

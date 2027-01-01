@@ -1023,8 +1023,8 @@ func (us *UserService) HasRole(u *model.User, roles ...model.Role) bool {
 }
 
 // RouteNames returns the admin-console route projection for u, including the
-// organization portal routes for an organization administrator when the
-// organization feature is enabled.
+// organization portal routes allowed by the persisted organization role's
+// permissions when the organization feature is enabled.
 func (us *UserService) RouteNames(u *model.User) []string {
 	orgRole := ""
 	if u != nil {

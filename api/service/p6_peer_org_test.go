@@ -444,7 +444,7 @@ func TestP6PeerAssignmentOrganizationStateMachine(t *testing.T) {
 	groupA := p6Group(t, db, "P6 Group A", orgA.Id)
 	groupB := p6Group(t, db, "P6 Group B", orgB.Id)
 	group0 := p6Group(t, db, "P6 Group 0", 0)
-	operator := testOperator()
+	operator := p6User(t, db, "p6-assign-operator", model.RoleSelfService, orgA.Id, model.OrgRoleAdmin, model.COMMON_STATUS_ENABLE)
 	zero := uint(0)
 
 	cases := []struct {

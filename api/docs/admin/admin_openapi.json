@@ -501,6 +501,18 @@
           "nickname": {
             "type": "string"
           },
+          "org_assignable_roles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "org_permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "org_role": {
             "type": "string"
           },
@@ -553,6 +565,18 @@
           },
           "nickname": {
             "type": "string"
+          },
+          "org_assignable_roles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "org_permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "org_role": {
             "type": "string"
@@ -661,6 +685,18 @@
           },
           "nickname": {
             "type": "string"
+          },
+          "org_assignable_roles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "org_permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "org_role": {
             "type": "string"
@@ -13099,7 +13135,7 @@
     },
     "/admin/org/current": {
       "get": {
-        "description": "Read-only metadata of the selected organization. Organization admins always address their own persisted organization; a global administrator must supply a valid enabled org_id query parameter.",
+        "description": "Read-only metadata of the selected organization. Organization principals address their own persisted organization; a global administrator must supply a valid enabled org_id query parameter.",
         "operationId": "AdminOrgCurrent",
         "parameters": [
           {
@@ -14921,7 +14957,7 @@
     },
     "/admin/org/users/create": {
       "post": {
-        "description": "Organization administrator own organization or global administrator validated org_id selection. Creates a self-service member with optional hashed password, org role org_admin/org_member and organization-owned group; subject to feature, expiry, seat and users quota checks.",
+        "description": "Organization principal own organization or global administrator validated org_id selection. Creates a self-service member with optional hashed password, valid organization role and organization-owned group; non-default role assignment requires org.roles.assign and an assignable role; subject to feature, expiry, seat and users quota checks.",
         "operationId": "AdminOrgUsersCreate",
         "parameters": [
           {
@@ -15320,7 +15356,7 @@
     },
     "/admin/org/users/update": {
       "post": {
-        "description": "Updates allowed profile, group and organization-role fields without changing status, global role or organization ownership. Self organization-role changes and last active organization administrator demotion are refused; organization-role changes revoke target sessions transactionally.",
+        "description": "Updates allowed profile, group and organization-role fields without changing status, global role or organization ownership. Self organization-role changes, unauthorized role assignments and last active organization administrator demotion are refused; organization-role changes revoke target sessions transactionally.",
         "operationId": "AdminOrgUsersUpdate",
         "parameters": [
           {

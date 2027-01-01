@@ -175,7 +175,10 @@ func TestStage5LoginCurrentPrincipalContext(t *testing.T) {
 
 func stage5AssertLegacyKeysAbsent(t *testing.T, label, raw string) {
 	t.Helper()
-	for _, key := range []string{`"organization_id"`, `"org_role"`, `"organizations_enabled"`, `"organization_name"`} {
+	for _, key := range []string{
+		`"organization_id"`, `"org_role"`, `"organizations_enabled"`, `"organization_name"`,
+		`"org_permissions"`, `"org_assignable_roles"`,
+	} {
 		if strings.Contains(raw, key) {
 			t.Fatalf("%s leaked new key %s: %s", label, key, raw)
 		}
@@ -192,6 +195,9 @@ func TestStage5FlagOffPrincipalPayloadSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	orgAdmin := h.createUser("stage5-off-org-admin", model.RoleSelfService, org.Id, model.OrgRoleAdmin, model.COMMON_STATUS_ENABLE)
+	orgOperator := h.createUser("stage5-off-org-operator", model.RoleSelfService, org.Id, model.OrgRoleOperator, model.COMMON_STATUS_ENABLE)
+	orgAuditor := h.createUser("stage5-off-org-auditor", model.RoleSelfService, org.Id, model.OrgRoleAuditor, model.COMMON_STATUS_ENABLE)
+	orgMember := h.createUser("stage5-off-org-member", model.RoleSelfService, org.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
 	globalAdmin := h.createUser("stage5-off-global-admin", model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
 	actors := []struct {
 		name  string
@@ -200,6 +206,9 @@ func TestStage5FlagOffPrincipalPayloadSnapshot(t *testing.T) {
 		role  model.Role
 	}{
 		{"org_admin", orgAdmin, "stage5-off-org-admin-token", model.RoleSelfService},
+		{"org_operator", orgOperator, "stage5-off-org-operator-token", model.RoleSelfService},
+		{"org_auditor", orgAuditor, "stage5-off-org-auditor-token", model.RoleSelfService},
+		{"org_member", orgMember, "stage5-off-org-member-token", model.RoleSelfService},
 		{"global_admin", globalAdmin, "stage5-off-global-admin-token", model.RoleAdmin},
 	}
 	for _, actor := range actors {

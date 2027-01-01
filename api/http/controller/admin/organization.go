@@ -31,6 +31,7 @@ func failOrganizationOperation(c *gin.Context, err error) {
 		errors.Is(err, service.ErrOrganizationNoUpdate):
 		response.Fail(c, 101, err.Error())
 	case errors.Is(err, service.ErrOrgContextDenied),
+		errors.Is(err, service.ErrOrgPermissionDenied),
 		errors.Is(err, service.ErrOrgSelectionRequired),
 		errors.Is(err, service.ErrOrgSelectionInvalid),
 		errors.Is(err, service.ErrOrganizationDisabled),
@@ -85,6 +86,7 @@ func failOrgUserOperation(c *gin.Context, err error) {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 	case errors.Is(err, service.ErrOrgContextDenied),
+		errors.Is(err, service.ErrOrgPermissionDenied),
 		errors.Is(err, service.ErrOrgScopeRequired),
 		errors.Is(err, service.ErrOrgSelectionRequired),
 		errors.Is(err, service.ErrOrgSelectionInvalid),
@@ -242,7 +244,7 @@ func (ct *Organization) Disable(c *gin.Context) {
 // Current
 // @Tags ORG_PORTAL
 // @Summary Current organization metadata
-// @Description Read-only metadata of the selected organization. Organization admins always address their own persisted organization; a global administrator must supply a valid enabled org_id query parameter.
+// @Description Read-only metadata of the selected organization. Organization principals address their own persisted organization; a global administrator must supply a valid enabled org_id query parameter.
 // @Produce json
 // @Param org_id query int false "Organization id selected by a global administrator"
 // @Success 200 {object} response.Response{data=model.Organization}
@@ -390,7 +392,7 @@ func (ct *OrgPortal) Dashboard(c *gin.Context) {
 // CreateUser
 // @Tags ORG_PORTAL
 // @Summary Create an organization user
-// @Description Organization administrator own organization or global administrator validated org_id selection. Creates a self-service member with optional hashed password, org role org_admin/org_member and organization-owned group; subject to feature, expiry, seat and users quota checks.
+// @Description Organization principal own organization or global administrator validated org_id selection. Creates a self-service member with optional hashed password, valid organization role and organization-owned group; non-default role assignment requires org.roles.assign and an assignable role; subject to feature, expiry, seat and users quota checks.
 // @Accept json
 // @Produce json
 // @Param org_id query int false "Organization id selected by a global administrator"
@@ -435,7 +437,7 @@ func (ct *OrgPortal) CreateUser(c *gin.Context) {
 // UpdateUser
 // @Tags ORG_PORTAL
 // @Summary Update an organization user
-// @Description Updates allowed profile, group and organization-role fields without changing status, global role or organization ownership. Self organization-role changes and last active organization administrator demotion are refused; organization-role changes revoke target sessions transactionally.
+// @Description Updates allowed profile, group and organization-role fields without changing status, global role or organization ownership. Self organization-role changes, unauthorized role assignments and last active organization administrator demotion are refused; organization-role changes revoke target sessions transactionally.
 // @Accept json
 // @Produce json
 // @Param org_id query int false "Organization id selected by a global administrator"

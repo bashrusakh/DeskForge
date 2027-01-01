@@ -11,18 +11,16 @@ import (
 	"rustdesk-server/api/model"
 )
 
-const orgMemberFilter = "organization_id = ? AND role NOT IN (?, ?, ?) AND org_role IN (?, ?)"
-
-func orgMemberArgs(orgID uint) []any {
-	return []any{
-		orgID,
-		model.RoleAdmin, model.RoleOperator, model.RoleAuditor,
-		model.OrgRoleAdmin, model.OrgRoleMember,
-	}
+// orgMemberRoles restricts a user query to organization member rows: global
+// staff roles are excluded and every valid organization role is included.
+func orgMemberRoles(db *gorm.DB) *gorm.DB {
+	return db.Where("role NOT IN ? AND org_role IN ?",
+		[]model.Role{model.RoleAdmin, model.RoleOperator, model.RoleAuditor},
+		model.OrgRoles())
 }
 
 func orgMemberQuery(db *gorm.DB, orgID uint) *gorm.DB {
-	return db.Where(orgMemberFilter, orgMemberArgs(orgID)...)
+	return orgMemberRoles(db.Where("organization_id = ?", orgID))
 }
 
 // countOrgDevices counts peers owned by orgID. Catalog counts use the same
@@ -61,12 +59,12 @@ func countOrgAddressBookEntries(db *gorm.DB, orgID uint) (int64, error) {
 }
 
 // orgSeatQuery selects the members that occupy an organization seat: enabled
-// self-service accounts with a valid organization role. Disabled accounts and
-// global staff never consume a seat.
+// self-service accounts whose organization role occupies a seat under the
+// shared model policy. Disabled accounts and global staff never consume a seat.
 func orgSeatQuery(db *gorm.DB, orgID uint) *gorm.DB {
 	return db.Model(&model.User{}).Where(
-		"organization_id = ? AND role = ? AND org_role IN (?, ?) AND status = ?",
-		orgID, model.RoleSelfService, model.OrgRoleAdmin, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+		"organization_id = ? AND role = ? AND org_role IN ? AND status = ?",
+		orgID, model.RoleSelfService, model.OrgSeatRoles(), model.COMMON_STATUS_ENABLE)
 }
 
 func countOrgSeats(db *gorm.DB, orgID uint) (int64, error) {
@@ -171,9 +169,7 @@ func ListOrgUsersChecked(db *gorm.DB, scope Scope, page, pageSize uint, where fu
 	if err != nil {
 		return nil, err
 	}
-	tx = tx.Where("role NOT IN (?, ?, ?) AND org_role IN (?, ?)",
-		model.RoleAdmin, model.RoleOperator, model.RoleAuditor,
-		model.OrgRoleAdmin, model.OrgRoleMember)
+	tx = orgMemberRoles(tx)
 	if where != nil {
 		where(tx)
 	}

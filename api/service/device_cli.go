@@ -551,7 +551,7 @@ func assignResolvedDeviceCli(a DeviceCliAssignment, tokenId, orgID uint, flagOn 
 					Select("id", "role", "org_role", "organization_id").
 					Where("username_key = ? AND organization_id = ? AND role = ? AND org_role IN ?",
 						*key, orgID, model.RoleSelfService,
-						[]string{model.OrgRoleAdmin, model.OrgRoleMember}).
+						model.OrgRoles()).
 					Order("id asc").Limit(2).Find(&users).Error; err != nil {
 					return err
 				}

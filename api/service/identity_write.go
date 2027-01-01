@@ -194,7 +194,7 @@ func oauthEmailLinkCandidatesTx(tx *gorm.DB, orgID uint, emailKey *string) ([]mo
 	err := tx.Where(
 		"organization_id = ? AND email_key = ? AND email_link_eligible = ? AND role = ? AND org_role IN ?",
 		orgID, *emailKey, true, model.RoleSelfService,
-		[]string{model.OrgRoleAdmin, model.OrgRoleMember},
+		model.OrgRoles(),
 	).Order("id asc").Limit(2).Find(&users).Error
 	return users, err
 }

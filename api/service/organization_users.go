@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 	"unicode/utf8"
 
@@ -20,7 +21,7 @@ var (
 	ErrOrgUserPasswordInvalid    = errors.New("password must be 4 to 32 characters")
 	ErrOrgUserStatusInvalid      = errors.New("user status must be 1 or 2")
 	ErrOrgUserStatusNotAllowed   = errors.New("status cannot be changed by user update")
-	ErrOrgUserOrgRoleInvalid     = errors.New("org_role must be org_admin or org_member")
+	ErrOrgUserOrgRoleInvalid     = errors.New("org_role is not valid")
 	ErrOrgUserRoleForbidden      = errors.New("global roles cannot be assigned here")
 	ErrOrgUserGroupInvalid       = errors.New("group must belong to the organization")
 	ErrOrgUserSelfRoleChange     = errors.New("cannot change your own organization role")
@@ -108,7 +109,7 @@ func validateOrgPassword(password string) error {
 }
 
 func validateOrgRole(raw string) (string, error) {
-	if raw != model.OrgRoleAdmin && raw != model.OrgRoleMember {
+	if !model.ValidOrganizationRole(raw) {
 		return "", ErrOrgUserOrgRoleInvalid
 	}
 	return raw, nil
@@ -139,7 +140,7 @@ func orgUserStatusName(status model.StatusCode) string {
 
 func orgUserOccupiesSeat(role model.Role, orgRole string, status model.StatusCode) bool {
 	return role == model.RoleSelfService &&
-		(orgRole == model.OrgRoleAdmin || orgRole == model.OrgRoleMember) &&
+		model.OrgRoleOccupiesSeat(orgRole) &&
 		status == model.COMMON_STATUS_ENABLE
 }
 
@@ -152,15 +153,16 @@ func orgUserRoleIsActiveAdmin(orgRole string) bool {
 	return orgRole == model.OrgRoleAdmin
 }
 
-func withOrgUserMutation(db *gorm.DB, actorID uint, scope Scope, fn func(*gorm.DB, *model.Organization, *model.User, Entitlements) error) error {
-	return withOrgUserMutationGuards(db, actorID, scope, false, fn)
+func withOrgUserMutation(db *gorm.DB, actorID uint, scope Scope, requiredPermission model.OrgPermission, fn func(*gorm.DB, *model.Organization, *model.User, Entitlements) error) error {
+	return withOrgUserMutationGuards(db, actorID, scope, false, requiredPermission, fn)
 }
 
 // withOrgUserMutationGuards serializes organization user mutations under the
 // organization UPDATE lock. When checksGlobalQuota is set the global guard is
 // taken first (only while commercial enforcement is active) because the
-// mutation also checks the global users quota.
-func withOrgUserMutationGuards(db *gorm.DB, actorID uint, scope Scope, checksGlobalQuota bool, fn func(*gorm.DB, *model.Organization, *model.User, Entitlements) error) error {
+// mutation also checks the global users quota. The actor's persisted role is
+// revalidated against requiredPermission under that same lock.
+func withOrgUserMutationGuards(db *gorm.DB, actorID uint, scope Scope, checksGlobalQuota bool, requiredPermission model.OrgPermission, fn func(*gorm.DB, *model.Organization, *model.User, Entitlements) error) error {
 	if db == nil {
 		return errors.New("organization user operation: database is nil")
 	}
@@ -185,7 +187,7 @@ func withOrgUserMutationGuards(db *gorm.DB, actorID uint, scope Scope, checksGlo
 					return err
 				}
 			}
-			org, actor, err := lockOrgAndActorForMutation(tx, actorID, scope.OrgId)
+			org, actor, err := lockOrgAndActorForMutation(tx, actorID, scope.OrgId, requiredPermission)
 			if err != nil {
 				return err
 			}
@@ -203,7 +205,7 @@ func withOrgUserMutationGuards(db *gorm.DB, actorID uint, scope Scope, checksGlo
 	return errMutationGuardRetry
 }
 
-func lockOrgAndActorForMutation(tx *gorm.DB, actorID, orgID uint) (*model.Organization, *model.User, error) {
+func lockOrgAndActorForMutation(tx *gorm.DB, actorID, orgID uint, requiredPermission model.OrgPermission) (*model.Organization, *model.User, error) {
 	org, err := LockOrganizationForUpdate(tx, orgID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -227,10 +229,46 @@ func lockOrgAndActorForMutation(tx *gorm.DB, actorID, orgID uint) (*model.Organi
 	if actor.Role == model.RoleAdmin {
 		return org, &actor, nil
 	}
-	if actor.Role == model.RoleSelfService && actor.OrgRole == model.OrgRoleAdmin && actor.OrganizationId == org.Id {
-		return org, &actor, nil
+	if actor.Role != model.RoleSelfService || actor.OrganizationId != org.Id ||
+		!model.ValidOrganizationRole(actor.OrgRole) {
+		return nil, nil, ErrOrgContextDenied
 	}
-	return nil, nil, ErrOrgContextDenied
+	if !model.HasOrgPermission(actor.OrgRole, requiredPermission) {
+		return nil, nil, ErrOrgPermissionDenied
+	}
+	return org, &actor, nil
+}
+
+func orgRoleCoversPermissions(actorRole, targetRole string) bool {
+	for _, required := range model.OrgPermissions(targetRole) {
+		if !model.HasOrgPermission(actorRole, required) {
+			return false
+		}
+	}
+	return true
+}
+
+func requireOrgTargetPrivilege(actor, target *model.User) error {
+	if actor != nil && actor.Role == model.RoleAdmin {
+		return nil
+	}
+	if actor == nil || target == nil || !orgRoleCoversPermissions(actor.OrgRole, target.OrgRole) {
+		return ErrOrgPermissionDenied
+	}
+	return nil
+}
+
+func requireOrgRoleAssignment(actor *model.User, targetRole string) error {
+	if actor != nil && actor.Role == model.RoleAdmin {
+		return nil
+	}
+	if actor == nil || !model.HasOrgPermission(actor.OrgRole, model.OrgPermissionRolesAssign) {
+		return ErrOrgPermissionDenied
+	}
+	if !slices.Contains(model.AssignableOrgRoles(actor.OrgRole), targetRole) {
+		return ErrOrgPermissionDenied
+	}
+	return nil
 }
 
 func lockOrgUserTarget(tx *gorm.DB, orgID, id uint) (*model.User, error) {
@@ -419,7 +457,12 @@ func CreateOrgUserAudited(db *gorm.DB, actorID uint, scope Scope, input OrgUserC
 		}
 	}
 	var created *model.User
-	err = withOrgUserMutationGuards(db, actorID, scope, true, func(tx *gorm.DB, org *model.Organization, actor *model.User, ent Entitlements) error {
+	err = withOrgUserMutationGuards(db, actorID, scope, true, model.OrgPermissionUsersCreate, func(tx *gorm.DB, org *model.Organization, actor *model.User, ent Entitlements) error {
+		if orgRole != model.OrgRoleMember {
+			if err := requireOrgRoleAssignment(actor, orgRole); err != nil {
+				return err
+			}
+		}
 		groupID, err := resolveOrgUserGroup(tx, org.Id, input.GroupId, true)
 		if err != nil {
 			return err
@@ -514,7 +557,7 @@ func UpdateOrgUserAudited(db *gorm.DB, actorID uint, scope Scope, input OrgUserU
 		return nil, ErrOrgUserGroupInvalid
 	}
 	var updated *model.User
-	err = withOrgUserMutation(db, actorID, scope, func(tx *gorm.DB, org *model.Organization, actor *model.User, _ Entitlements) error {
+	err = withOrgUserMutation(db, actorID, scope, model.OrgPermissionUsersUpdate, func(tx *gorm.DB, org *model.Organization, actor *model.User, _ Entitlements) error {
 		target, err := lockOrgUserTarget(tx, org.Id, input.Id)
 		if err != nil {
 			return err
@@ -522,11 +565,21 @@ func UpdateOrgUserAudited(db *gorm.DB, actorID uint, scope Scope, input OrgUserU
 		if target.Id == actor.Id && input.OrgRole != nil {
 			return ErrOrgUserSelfRoleChange
 		}
+		if target.Id != actor.Id {
+			if err := requireOrgTargetPrivilege(actor, target); err != nil {
+				return err
+			}
+		}
 		nextOrgRole := target.OrgRole
 		if input.OrgRole != nil {
 			nextOrgRole = orgRole
 		}
 		roleChanged := nextOrgRole != target.OrgRole
+		if roleChanged {
+			if err := requireOrgRoleAssignment(actor, nextOrgRole); err != nil {
+				return err
+			}
+		}
 		if roleChanged && orgUserIsActiveAdmin(target) && !orgUserRoleIsActiveAdmin(nextOrgRole) {
 			activeAdmins, err := countActiveOrgAdminsTx(tx, org.Id)
 			if err != nil {
@@ -630,13 +683,16 @@ func UpdateOrgUserStatusAudited(db *gorm.DB, actorID uint, scope Scope, input Or
 		return nil, err
 	}
 	var updated *model.User
-	err = withOrgUserMutation(db, actorID, scope, func(tx *gorm.DB, org *model.Organization, actor *model.User, _ Entitlements) error {
+	err = withOrgUserMutation(db, actorID, scope, model.OrgPermissionUsersUpdate, func(tx *gorm.DB, org *model.Organization, actor *model.User, _ Entitlements) error {
 		target, err := lockOrgUserTarget(tx, org.Id, input.Id)
 		if err != nil {
 			return err
 		}
 		if target.Id == actor.Id {
 			return ErrOrgUserSelfStatusChange
+		}
+		if err := requireOrgTargetPrivilege(actor, target); err != nil {
+			return err
 		}
 		if newStatus != model.COMMON_STATUS_ENABLE && orgUserIsActiveAdmin(target) {
 			activeAdmins, err := countActiveOrgAdminsTx(tx, org.Id)
@@ -702,13 +758,16 @@ func DeleteOrgUserAudited(db *gorm.DB, actorID uint, scope Scope, input OrgUserD
 	if input.Id == 0 {
 		return ErrOrgUserIDInvalid
 	}
-	return withOrgUserMutation(db, actorID, scope, func(tx *gorm.DB, org *model.Organization, actor *model.User, _ Entitlements) error {
+	return withOrgUserMutation(db, actorID, scope, model.OrgPermissionUsersDelete, func(tx *gorm.DB, org *model.Organization, actor *model.User, _ Entitlements) error {
 		target, err := lockOrgUserTarget(tx, org.Id, input.Id)
 		if err != nil {
 			return err
 		}
 		if target.Id == actor.Id {
 			return ErrOrgUserSelfDelete
+		}
+		if err := requireOrgTargetPrivilege(actor, target); err != nil {
+			return err
 		}
 		if orgUserIsActiveAdmin(target) {
 			activeAdmins, err := countActiveOrgAdminsTx(tx, org.Id)
@@ -827,10 +886,15 @@ func ResetOrgUserPasswordAudited(db *gorm.DB, actorID uint, scope Scope, input O
 		return 0, err
 	}
 	var revoked int64
-	err = withOrgUserMutation(db, actorID, scope, func(tx *gorm.DB, org *model.Organization, actor *model.User, _ Entitlements) error {
+	err = withOrgUserMutation(db, actorID, scope, model.OrgPermissionUsersPasswordReset, func(tx *gorm.DB, org *model.Organization, actor *model.User, _ Entitlements) error {
 		target, err := lockOrgUserTarget(tx, org.Id, input.Id)
 		if err != nil {
 			return err
+		}
+		if target.Id != actor.Id {
+			if err := requireOrgTargetPrivilege(actor, target); err != nil {
+				return err
+			}
 		}
 		if err := tx.Model(target).Update("password", passwordHash).Error; err != nil {
 			return err

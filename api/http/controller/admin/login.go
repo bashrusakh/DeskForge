@@ -279,10 +279,17 @@ func responseLoginSuccess(c *gin.Context, u *model.User, token string) {
 	lp.RouteNames = service.AllService.UserService.RouteNames(u)
 	if service.OrganizationsFeatureEnabled() {
 		lp.OrganizationsEnabled = true
-		if u != nil && u.Role == model.RoleSelfService &&
-			(u.OrgRole == model.OrgRoleAdmin || u.OrgRole == model.OrgRoleMember) {
+		if u != nil && u.Role == model.RoleSelfService && model.ValidOrganizationRole(u.OrgRole) {
 			lp.OrganizationId = u.OrganizationId
 			lp.OrgRole = u.OrgRole
+			if permissions := model.OrgPermissionStrings(u.OrgRole); len(permissions) > 0 {
+				lp.OrgPermissions = permissions
+			}
+			if assignable := model.AssignableOrgRoles(u.OrgRole); len(assignable) > 0 {
+				lp.OrgAssignableRoles = assignable
+			}
+		} else if u != nil && u.Role == model.RoleAdmin {
+			lp.OrgAssignableRoles = model.OrgRoles()
 		}
 	}
 	response.Success(c, lp)

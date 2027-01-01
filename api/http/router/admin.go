@@ -570,56 +570,47 @@ func OrganizationBind(rg *gin.RouterGroup) {
 
 // OrgPortalBind exposes the organization portal. OrgGuard resolves the
 // persisted organization context (or a global administrator's validated
-// org_id query selection) and denies every other role. The five user mutation
-// routes reject an enforced expired license before requiring the multi_user
-// feature; the read directory and user detail stay available without either.
-// The read-only group directory carries the same device_groups feature gate as
-// the global /admin/group/* routes and exposes no mutation paths. Peer routes
-// are ungated and scoped like the existing peer services; device-group routes
-// use the device_groups feature, and device-group creation checks the
-// enforced-expiry gate before the feature guard. The four organization audit
-// reads are GET-only and scope-filtered; connection and file audit carry the
-// audit feature gate while login history and server audit stay ungated like
-// their legacy reads.
+// org_id query selection), then every route applies RequireOrgPermission with
+// the permission mapped to its operation before any expiry or feature
+// gate. The five user mutation routes reject an enforced expired license
+// before requiring the multi_user feature; the read directory and user detail
+// stay available without either. The read-only group directory carries the
+// same device_groups feature gate as the global /admin/group/* routes and
+// exposes no mutation paths. Peer routes are ungated and scoped like the
+// existing peer services; device-group routes use the device_groups feature,
+// and device-group creation checks the enforced-expiry gate before the feature
+// guard. The four organization audit reads are GET-only and scope-filtered;
+// connection and file audit carry the audit feature gate while login history
+// and server audit stay ungated like their legacy reads.
 func OrgPortalBind(rg *gin.RouterGroup) {
 	cont := &admin.OrgPortal{}
 	org := rg.Group("/org")
 	org.Use(middleware.OrgGuard(), middleware.RateLimit(utils.RateClassAdmin))
-	org.GET("/current", cont.Current)
-	org.GET("/license", cont.License)
-	org.GET("/users", cont.Users)
-	org.GET("/users/detail/:id", cont.UserDetail)
-	org.GET("/dashboard", cont.Dashboard)
-	org.GET("/peer/list", cont.PeerList)
-	org.GET("/peer/detail/:id", cont.PeerDetail)
-	org.POST("/peer/status", cont.PeerStatus)
-	org.POST("/peer/assign", cont.PeerAssign)
-	org.POST("/peer/delete", cont.PeerDelete)
-	org.GET("/login_log/list", cont.LoginLogList)
-	org.GET("/server_audit/list", cont.ServerAuditList)
-	auditConn := org.Group("/audit_conn").Use(featureGuard(model.LicenseFeatureAudit))
-	auditConn.GET("/list", cont.AuditConnList)
-	auditFile := org.Group("/audit_file").Use(featureGuard(model.LicenseFeatureAudit))
-	auditFile.GET("/list", cont.AuditFileList)
-	groups := org.Group("/group").Use(featureGuard(model.LicenseFeatureDeviceGroups))
-	groups.GET("/list", cont.GroupList)
-	deviceGroups := org.Group("/device_group").Use(featureGuard(model.LicenseFeatureDeviceGroups))
-	deviceGroups.GET("/list", cont.DeviceGroupList)
-	deviceGroups.GET("/detail/:id", cont.DeviceGroupDetail)
-	deviceGroups.POST("/update", cont.DeviceGroupUpdate)
-	deviceGroups.POST("/delete", cont.DeviceGroupDelete)
-	deviceGroupCreate := org.Group("/device_group")
-	deviceGroupCreate.Use(orgExpiredLicenseGate())
-	deviceGroupCreate.Use(featureGuard(model.LicenseFeatureDeviceGroups))
-	deviceGroupCreate.POST("/create", cont.DeviceGroupCreate)
-	mutations := org.Group("/users").
-		Use(middleware.RequireOrgMutationEntitlement()).
-		Use(featureGuard(model.LicenseFeatureMultiUser))
-	mutations.POST("/create", cont.CreateUser)
-	mutations.POST("/update", cont.UpdateUser)
-	mutations.POST("/status", cont.StatusUser)
-	mutations.POST("/delete", cont.DeleteUser)
-	mutations.POST("/changePwd", cont.ChangePwdUser)
+	org.GET("/current", middleware.RequireOrgPermission(model.OrgPermissionRead), cont.Current)
+	org.GET("/license", middleware.RequireOrgPermission(model.OrgPermissionLicenseRead), cont.License)
+	org.GET("/users", middleware.RequireOrgPermission(model.OrgPermissionUsersRead), cont.Users)
+	org.GET("/users/detail/:id", middleware.RequireOrgPermission(model.OrgPermissionUsersRead), cont.UserDetail)
+	org.GET("/dashboard", middleware.RequireOrgPermission(model.OrgPermissionRead), cont.Dashboard)
+	org.GET("/peer/list", middleware.RequireOrgPermission(model.OrgPermissionDevicesRead), cont.PeerList)
+	org.GET("/peer/detail/:id", middleware.RequireOrgPermission(model.OrgPermissionDevicesRead), cont.PeerDetail)
+	org.POST("/peer/status", middleware.RequireOrgPermission(model.OrgPermissionDevicesUpdate), cont.PeerStatus)
+	org.POST("/peer/assign", middleware.RequireOrgPermission(model.OrgPermissionDevicesAssign), cont.PeerAssign)
+	org.POST("/peer/delete", middleware.RequireOrgPermission(model.OrgPermissionDevicesDelete), cont.PeerDelete)
+	org.GET("/login_log/list", middleware.RequireOrgPermission(model.OrgPermissionAuditRead), cont.LoginLogList)
+	org.GET("/server_audit/list", middleware.RequireOrgPermission(model.OrgPermissionAuditRead), cont.ServerAuditList)
+	org.GET("/audit_conn/list", middleware.RequireOrgPermission(model.OrgPermissionAuditRead), featureGuard(model.LicenseFeatureAudit), cont.AuditConnList)
+	org.GET("/audit_file/list", middleware.RequireOrgPermission(model.OrgPermissionAuditRead), featureGuard(model.LicenseFeatureAudit), cont.AuditFileList)
+	org.GET("/group/list", middleware.RequireOrgPermission(model.OrgPermissionGroupsRead), featureGuard(model.LicenseFeatureDeviceGroups), cont.GroupList)
+	org.GET("/device_group/list", middleware.RequireOrgPermission(model.OrgPermissionGroupsRead), featureGuard(model.LicenseFeatureDeviceGroups), cont.DeviceGroupList)
+	org.GET("/device_group/detail/:id", middleware.RequireOrgPermission(model.OrgPermissionGroupsRead), featureGuard(model.LicenseFeatureDeviceGroups), cont.DeviceGroupDetail)
+	org.POST("/device_group/update", middleware.RequireOrgPermission(model.OrgPermissionGroupsManage), featureGuard(model.LicenseFeatureDeviceGroups), cont.DeviceGroupUpdate)
+	org.POST("/device_group/delete", middleware.RequireOrgPermission(model.OrgPermissionGroupsManage), featureGuard(model.LicenseFeatureDeviceGroups), cont.DeviceGroupDelete)
+	org.POST("/device_group/create", middleware.RequireOrgPermission(model.OrgPermissionGroupsManage), orgExpiredLicenseGate(), featureGuard(model.LicenseFeatureDeviceGroups), cont.DeviceGroupCreate)
+	org.POST("/users/create", middleware.RequireOrgPermission(model.OrgPermissionUsersCreate), middleware.RequireOrgMutationEntitlement(), featureGuard(model.LicenseFeatureMultiUser), cont.CreateUser)
+	org.POST("/users/update", middleware.RequireOrgPermission(model.OrgPermissionUsersUpdate), middleware.RequireOrgMutationEntitlement(), featureGuard(model.LicenseFeatureMultiUser), cont.UpdateUser)
+	org.POST("/users/status", middleware.RequireOrgPermission(model.OrgPermissionUsersUpdate), middleware.RequireOrgMutationEntitlement(), featureGuard(model.LicenseFeatureMultiUser), cont.StatusUser)
+	org.POST("/users/delete", middleware.RequireOrgPermission(model.OrgPermissionUsersDelete), middleware.RequireOrgMutationEntitlement(), featureGuard(model.LicenseFeatureMultiUser), cont.DeleteUser)
+	org.POST("/users/changePwd", middleware.RequireOrgPermission(model.OrgPermissionUsersPasswordReset), middleware.RequireOrgMutationEntitlement(), featureGuard(model.LicenseFeatureMultiUser), cont.ChangePwdUser)
 }
 
 // adminGuard enforces administrator privilege and then the privileged-admin
