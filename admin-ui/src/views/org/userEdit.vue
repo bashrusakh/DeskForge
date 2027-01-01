@@ -106,16 +106,18 @@
         <form-section :title="T('AccountAccess')">
           <div class="org-user-form__fields">
             <el-form-item :label="T('OrgUserRoleColumn')" prop="org_role">
-              <el-select v-model="form.org_role" :disabled="isSelfEdit">
+              <el-select v-if="canAssignRole" v-model="form.org_role" :disabled="isSelfEdit">
                 <el-option
-                    v-for="role in ORG_ROLES"
+                    v-for="role in assignableRoleOptions"
                     :key="role"
-                    :label="T(orgRoleLabelKey(role))"
+                    :label="orgRoleLabel(role)"
                     :value="role"
                 />
               </el-select>
+              <span v-else class="org-user-form__role-value">{{ orgRoleLabel(form.org_role) }}</span>
               <p v-if="isSelfEdit" class="org-user-form__help">{{ T('OrgUserSelfRoleHint') }}</p>
-              <p v-else class="org-user-form__help">{{ T(orgRoleHelpKey(form.org_role)) }}</p>
+              <p v-else-if="roleHelpKey" class="org-user-form__help">{{ T(roleHelpKey) }}</p>
+              <p v-else class="org-user-form__help">{{ T('OrgRoleUnknown') }}</p>
             </el-form-item>
             <el-form-item :label="T('Group')" prop="group_id" :error="groupErrorText || undefined">
               <el-select
@@ -204,12 +206,11 @@
   import type { OrgUser } from '@/types/api'
   import { loadDirectoryRows } from '@/utils/directoryRows.ts'
   import { orgLocation } from '@/utils/orgContext.ts'
+  import { ORG_PERMISSION } from '@/utils/orgPermissions'
   import {
-    DEFAULT_ORG_ROLE,
-    ORG_ROLES,
     isValidOrgRole,
+    orgRoleDisplayLabel,
     orgRoleHelpKey,
-    orgRoleLabelKey,
   } from '@/utils/orgRoles'
   import { DISABLE_STATUS, ENABLE_STATUS } from '@/utils/common_options'
   import { isValidAccountPassword } from '@/views/user/composables/accountActions'
@@ -227,6 +228,7 @@
     orgUserListRouteQuery,
     orgUserStatusLabelKey,
     orgUserStatusTagType,
+    orgUserRoleFromDetail,
     parseOrgGroupFallbackId,
     parseOrgUserId,
     resolveOrgUserGroupSelection,
@@ -278,6 +280,11 @@
   const isSelfEdit = computed(() =>
     isEditing.value && editingId.value !== null &&
     isOrgUserSelf({ id: editingId.value }, userStore.id))
+  const canAssignRole = computed(() =>
+    orgStore.can(ORG_PERMISSION.rolesAssign) && orgStore.orgAssignableRoles.length > 0)
+  const assignableRoleOptions = computed(() => orgStore.orgAssignableRoles)
+  const orgRoleLabel = (role: unknown): string => orgRoleDisplayLabel(role, T)
+  const roleHelpKey = computed(() => orgRoleHelpKey(form.org_role))
 
   const dirty = computed(() => orgUserFormSnapshot(form) !== baselineSnapshot.value)
   const markClean = (): void => { baselineSnapshot.value = orgUserFormSnapshot(form) }
@@ -306,7 +313,20 @@
       },
       trigger: 'blur',
     }],
-    org_role: [{ required: true, message: T('ParamRequired', { param: T('OrgUserRoleColumn') }) }],
+    org_role: [{
+      validator: (_rule, value, callback) => {
+        if (!canAssignRole.value || isValidOrgRole(value)) {
+          callback()
+          return
+        }
+        if (isEditing.value && original.value && value === original.value.org_role) {
+          callback()
+          return
+        }
+        callback(new Error(T('ParamRequired', { param: T('OrgUserRoleColumn') })))
+      },
+      trigger: 'change',
+    }],
   })
 
   const clearLocalPassword = (): void => {
@@ -385,7 +405,7 @@
 
   const applyDetail = (user: OrgUser): void => {
     const groupId = nonNegativeOrgGroupId(user.group_id)
-    const orgRole = isValidOrgRole(user.org_role) ? user.org_role : DEFAULT_ORG_ROLE
+    const orgRole = orgUserRoleFromDetail(user.org_role)
     const nextBaseline: OrgUserUpdateBaseline = {
       username: user.username ?? '',
       email: user.email ?? '',
@@ -501,10 +521,12 @@
           email: form.email,
           nickname: form.nickname,
           remark: form.remark,
-          org_role: form.org_role,
+          org_role: canAssignRole.value ? form.org_role : baseline.org_role,
           ...(resolution.groupId !== null ? { group_id: resolution.groupId } : {}),
         }
-        const payload = buildOrgUserUpdatePayload(id, baseline, draft)
+        const payload = buildOrgUserUpdatePayload(id, baseline, draft, {
+          includeRole: canAssignRole.value,
+        })
         if (!payload) {
           ElMessage.info(T('OrgUserNoChanges'))
           return
@@ -516,7 +538,9 @@
         }
         await finishSave(sessionToken)
       } else {
-        const payload = buildOrgUserCreatePayload(form, resolution.groupId)
+        const payload = buildOrgUserCreatePayload(form, resolution.groupId, {
+          includeRole: canAssignRole.value,
+        })
         if (!payload) {
           ElMessage.warning(T('OrgUserFormInvalid'))
           return
@@ -582,6 +606,14 @@
   color: var(--color-muted);
   font-size: var(--font-size-secondary);
   line-height: var(--line-height-secondary);
+  overflow-wrap: anywhere;
+}
+
+.org-user-form__role-value {
+  display: inline-block;
+  max-width: var(--measure-form-control);
+  color: var(--color-text);
+  line-height: var(--line-height-body);
   overflow-wrap: anywhere;
 }
 

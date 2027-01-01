@@ -1054,7 +1054,7 @@ export const serverMetrics = (query?: MetricsQuery) =>
 // --- organization portal (U1 context/cache reads) ---------------------------
 // OrgGuard 403 responses are context outcomes, not an invalid admin session:
 // skip the login reload and let the org context gate or caller localize errors.
-// Only a global administrator sends ?org_id=N; org_admin always omits it.
+// Only a global administrator sends ?org_id=N; organization principals omit it.
 
 type OrgCurrentQuery = NonNullable<operations['AdminOrgCurrent']['parameters']['query']>
 type OrgDashboardQuery = NonNullable<operations['AdminOrgDashboard']['parameters']['query']>
@@ -1158,8 +1158,8 @@ export const organizationDelete = async (body: OrganizationDeleteBody, options: 
 
 // --- organization portal (U3 user management + group directory) ------------
 // Every org wrapper uses the same scoped query policy as the U1 reads: only a
-// global administrator sends ?org_id=N, org_admin always omits it, and org 403
-// responses stay local so the org context gate owns the session decision.
+// global administrator sends ?org_id=N, organization principals always omit it,
+// and org 403 responses stay local so the org context gate owns the session decision.
 
 type OrgUsersQuery = NonNullable<operations['AdminOrgUsers']['parameters']['query']>
 type OrgUserDetailQuery = NonNullable<operations['AdminOrgUsersDetail']['parameters']['query']>
@@ -1246,8 +1246,8 @@ export const orgGroupList = async (query: OrgGroupListQuery = {}, options: Admin
 
 // --- organization portal (U4 devices + device groups) -----------------------
 // Same scoped query policy as the U3 wrappers: only a global administrator
-// sends ?org_id=N, org_admin always omits it, and org errors stay local so the
-// org context gate owns the session decision.
+// sends ?org_id=N, organization principals always omit it, and org errors stay
+// local so the org context gate owns the session decision.
 
 type OrgPeerListQuery = NonNullable<operations['AdminOrgPeerList']['parameters']['query']>
 type OrgPeerDetailQuery = NonNullable<operations['AdminOrgPeerDetail']['parameters']['query']>
@@ -1348,7 +1348,7 @@ export const orgDeviceGroupDelete = async (body: OrgDeviceGroupDeleteBody, optio
 
 // --- organization portal (U5 read-only audit) -------------------------------
 // Read-only wrappers reuse the same scoped query policy: only a global
-// administrator sends ?org_id=N, org_admin omits it, and failures stay local.
+// administrator sends ?org_id=N, organization principals omit it, and failures stay local.
 
 type OrgLoginLogListQuery = NonNullable<operations['AdminOrgLoginLogList']['parameters']['query']>
 type OrgAuditConnListQuery = NonNullable<operations['AdminOrgAuditConnList']['parameters']['query']>

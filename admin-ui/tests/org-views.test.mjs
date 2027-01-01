@@ -303,6 +303,9 @@ test('organization error mapping distinguishes entitlement and quota rejections'
   assert.equal(orgErrorKey({ code: 409, message: 'quota exceeded: managed_devices (3/2)' }), 'OrgErrorQuotaExceeded')
   assert.equal(orgErrorKey({ code: 409, message: '' }), 'OrgErrorQuotaExceeded')
   assert.equal(orgErrorKey({ code: 500, message: 'database is down' }), ORG_ERROR_FALLBACK)
+  for (const message of ['NoAccess', 'No access.', 'Нет доступа.', '无权限。']) {
+    assert.equal(orgErrorKey({ code: 403, message }), 'OrgErrorPermissionDenied', message)
+  }
   assert.equal(orgErrorKey({ code: 101, message: 'username already exists' }), 'OrgErrorUsernameExists')
   assert.equal(orgErrorKey({ code: 101, message: 'unknown validation failure' }), ORG_ERROR_FALLBACK)
   assert.equal(orgErrorKey(new Error('network')), ORG_ERROR_FALLBACK)
@@ -394,8 +397,16 @@ test('org views use only organization APIs and preserve org-scoped links', () =>
   for (const routeName of ['OrgUsers', 'OrgUserAdd', 'OrgDevices', 'OrgAudit', 'OrgLicense']) {
     assert.ok(home.includes(`orgLink('${routeName}')`), routeName)
   }
-  assert.match(home, /const addMemberLocation = computed\(\(\) => \{[\s\S]*?if \(canAccess\('OrgUserAdd'\)\) return orgLink\('OrgUserAdd'\)[\s\S]*?if \(canAccess\('OrgUsers'\)\) return orgLink\('OrgUsers'\)/)
+  assert.match(home, /const canViewUsers = computed\(\(\) =>[\s\S]*?canAccess\('OrgUsers'\) && orgStore\.can\(ORG_PERMISSION\.usersRead\)/)
+  assert.match(home, /const canViewDevices = computed\(\(\) =>[\s\S]*?canAccess\('OrgDevices'\) && orgStore\.can\(ORG_PERMISSION\.devicesRead\)/)
+  assert.match(home, /const canViewAudit = computed\(\(\) =>[\s\S]*?canAccess\('OrgAudit'\) && orgStore\.can\(ORG_PERMISSION\.auditRead\)/)
+  assert.match(home, /const canViewLicense = computed\(\(\) =>[\s\S]*?canAccess\('OrgLicense'\) && orgStore\.can\(ORG_PERMISSION\.licenseRead\)/)
+  assert.match(home, /const addMemberLocation = computed\(\(\) => \{[\s\S]*?if \(!orgStore\.can\(ORG_PERMISSION\.usersCreate\) \|\| !canAccess\('OrgUserAdd'\)\) return null[\s\S]*?return orgLink\('OrgUserAdd'\)/)
   assert.match(home, /<router-link\s+v-if="addMemberLocation"[\s\S]*?:to="addMemberLocation"[\s\S]*?T\('OrgHomeAddMember'\)/)
+  assert.match(home, /<router-link v-if="canViewUsers" :to="orgLink\('OrgUsers'\)/)
+  assert.match(home, /<router-link v-if="canViewDevices" :to="orgLink\('OrgDevices'\)/)
+  assert.match(home, /<router-link v-if="canViewAudit" :to="orgLink\('OrgAudit'\)/)
+  assert.match(home, /<page-section v-if="canViewLicense" :title="T\('OrgHomeLicenseTitle'\)"/)
   for (const token of [
     'OrgStatTotalUsers', 'OrgStatEnabledUsers', 'OrgStatDisabledUsers', 'OrgStatGroups',
     'OrgStatDeviceGroups', 'OrgStatDevices', 'seatUsageText', 'OrgHomeLicenseExpiredAlert',
@@ -404,6 +415,7 @@ test('org views use only organization APIs and preserve org-scoped links', () =>
   ]) {
     assert.ok(home.includes(token), token)
   }
+  assert.doesNotMatch(home, /org_admin|org_operator|org_auditor|org_member/)
   assert.ok(src('views/org/orgView.ts').includes('OrgSeatUsage'))
   assert.match(home, /role="status"/)
   assert.match(home, /T\('OrgHomeAddMember'\)/)

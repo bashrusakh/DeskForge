@@ -4558,6 +4558,21 @@
   "OrgRoleMemberHelp": {
     "One": "Can sign in to their own devices and personal resources."
   },
+  "OrgRoleOperator": {
+    "One": "Organization operator"
+  },
+  "OrgRoleOperatorHelp": {
+    "One": "Manages organization devices and device groups, and can view the overview, users and license. Cannot manage users, assign roles or view audit. Personal account features are unchanged."
+  },
+  "OrgRoleAuditor": {
+    "One": "Organization auditor"
+  },
+  "OrgRoleAuditorHelp": {
+    "One": "Read-only access to the organization overview, users, devices, device groups, audit and license. Cannot change organization data. Personal account features are unchanged."
+  },
+  "OrgRoleUnknown": {
+    "One": "Unrecognized organization role (shown as stored)."
+  },
   "OrgSwitcherLabel": {
     "One": "Organization"
   },
@@ -4771,6 +4786,18 @@
   "OrgErrorLastAdmin": {
     "One": "The last active organization administrator cannot be demoted, disabled or deleted."
   },
+  "OrgErrorPermissionDenied": {
+    "One": "You do not have permission to perform this action in the organization."
+  },
+  "OrgErrorRoleAssignForbidden": {
+    "One": "You do not have permission to assign organization roles."
+  },
+  "OrgErrorTargetForbidden": {
+    "One": "You do not have permission to manage this organization account."
+  },
+  "OrgErrorInvalidRole": {
+    "One": "Select a valid organization role."
+  },
   "OrgErrorSelfRole": {
     "One": "You cannot change your own organization role."
   },
@@ -4794,6 +4821,9 @@
   },
   "OrgUsersAddMember": {
     "One": "Add member"
+  },
+  "OrgUsersReadOnlyNotice": {
+    "One": "You have read-only access to organization users. Contact an organization administrator to change accounts."
   },
   "OrgUsersLoadFailed": {
     "One": "Organization users could not be loaded."

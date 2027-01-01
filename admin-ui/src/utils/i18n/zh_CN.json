@@ -4544,6 +4544,21 @@
   "OrgRoleMemberHelp": {
     "One": "只能登录使用自己的设备和个人资源。"
   },
+  "OrgRoleOperator": {
+    "One": "组织操作员"
+  },
+  "OrgRoleOperatorHelp": {
+    "One": "管理组织设备和设备组，并可查看概览、用户和许可证。无法管理用户、分配角色或查看审计。个人账户功能不受影响。"
+  },
+  "OrgRoleAuditor": {
+    "One": "组织审计员"
+  },
+  "OrgRoleAuditorHelp": {
+    "One": "只读访问组织概览、用户、设备、设备组、审计和许可证。无法更改组织数据。个人账户功能不受影响。"
+  },
+  "OrgRoleUnknown": {
+    "One": "无法识别的组织角色（按存储值显示）。"
+  },
   "OrgSwitcherLabel": {
     "One": "组织"
   },
@@ -4757,6 +4772,18 @@
   "OrgErrorLastAdmin": {
     "One": "不能降级、禁用或删除最后一位活跃组织管理员。"
   },
+  "OrgErrorPermissionDenied": {
+    "One": "您无权在组织中执行此操作。"
+  },
+  "OrgErrorRoleAssignForbidden": {
+    "One": "您无权分配组织角色。"
+  },
+  "OrgErrorTargetForbidden": {
+    "One": "您无权管理此组织账户。"
+  },
+  "OrgErrorInvalidRole": {
+    "One": "请选择有效的组织角色。"
+  },
   "OrgErrorSelfRole": {
     "One": "不能更改自己的组织角色。"
   },
@@ -4780,6 +4807,9 @@
   },
   "OrgUsersAddMember": {
     "One": "添加成员"
+  },
+  "OrgUsersReadOnlyNotice": {
+    "One": "您对组织用户只有只读访问权限。如需更改账户，请联系组织管理员。"
   },
   "OrgUsersLoadFailed": {
     "One": "无法加载组织用户。"

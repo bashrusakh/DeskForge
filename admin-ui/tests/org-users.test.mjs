@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { orgLocation } from '../src/utils/orgContext.ts'
-import { orgRoleHelpKey, orgRoleLabelKey } from '../src/utils/orgRoles.ts'
+import { orgRoleDisplayLabel, orgRoleHelpKey, orgRoleLabelKey } from '../src/utils/orgRoles.ts'
 import { loadDirectoryRows } from '../src/utils/directoryRows.ts'
 import { loadOrgUserDirectoryRows } from '../src/utils/orgDirectory.ts'
 import { ORG_ERROR_FALLBACK, orgErrorKey } from '../src/views/org/orgErrors.ts'
@@ -21,6 +21,7 @@ import {
   orgUserGroupErrorKey,
   orgUserGroupLabel,
   orgUserListRouteQuery,
+  orgUserRoleFromDetail,
   orgUserStatusLabelKey,
   orgUserStatusTagType,
   parseOrgGroupFallbackId,
@@ -72,10 +73,20 @@ test('org user list context round trips query fields and preserves org_id for gl
 
 test('org role labels fail closed, status tags are semantic and self rows are protected', () => {
   assert.equal(orgRoleLabelKey('org_admin'), 'OrgRoleAdmin')
+  assert.equal(orgRoleLabelKey('org_operator'), 'OrgRoleOperator')
+  assert.equal(orgRoleLabelKey('org_auditor'), 'OrgRoleAuditor')
   assert.equal(orgRoleLabelKey('org_member'), 'OrgRoleMember')
   for (const unknown of [undefined, null, '', 'admin', 'owner', 'constructor']) {
-    assert.equal(orgRoleLabelKey(unknown), 'OrgRoleMember', String(unknown))
+    assert.equal(orgRoleLabelKey(unknown), null, String(unknown))
+    assert.equal(orgRoleHelpKey(unknown), null, String(unknown))
   }
+  const keyTr = key => key
+  for (const unknown of [undefined, null, '']) {
+    assert.equal(orgRoleDisplayLabel(unknown, keyTr), 'OrgRoleUnknown', String(unknown))
+  }
+  assert.equal(orgRoleDisplayLabel('owner', keyTr), 'owner')
+  assert.equal(orgRoleDisplayLabel('constructor', keyTr), 'constructor')
+  assert.equal(orgRoleDisplayLabel('org_auditor', keyTr), 'OrgRoleAuditor')
   assert.equal(orgRoleHelpKey('org_admin'), 'OrgRoleAdminHelp')
   assert.equal(orgUserStatusLabelKey(1), 'AccountActive')
   assert.equal(orgUserStatusLabelKey(2), 'AccountBlocked')
@@ -144,6 +155,14 @@ test('create payload builder sends accepted fields and omits password when passw
   assert.equal(passwordless.group_id, 0)
   assert.equal(buildOrgUserCreatePayload({ ...form, group_id: null }, null), null)
   assert.equal(buildOrgUserCreatePayload({ ...form }, 9).group_id, 9)
+  assert.equal(buildOrgUserCreatePayload({ ...form, org_role: 'org_operator' }).org_role, 'org_operator')
+  assert.equal(buildOrgUserCreatePayload({ ...form, org_role: 'org_auditor' }).org_role, 'org_auditor')
+  assert.equal(buildOrgUserCreatePayload({ ...form, org_role: 'owner' }), null)
+  const withoutRole = buildOrgUserCreatePayload(form, undefined, { includeRole: false })
+  assert.equal(Object.prototype.hasOwnProperty.call(withoutRole, 'org_role'), false)
+  assert.equal(withoutRole.username, 'alice')
+  assert.equal(withoutRole.status, 1)
+  assert.equal(buildOrgUserCreatePayload(form, undefined, { includeRole: true }).org_role, 'org_admin')
 })
 
 test('update payload builder sends only changed pointers and never global role, status or password', () => {
@@ -172,6 +191,32 @@ test('update payload builder sends only changed pointers and never global role, 
   )
   assert.equal(buildOrgUserUpdatePayload(5, baseline, { ...baseline, group_id: 0 }), null)
   assert.equal(buildOrgUserUpdatePayload(0, baseline, { ...baseline, nickname: 'x' }), null)
+  assert.deepEqual(
+    buildOrgUserUpdatePayload(5, baseline, { ...baseline, nickname: 'Alicia', org_role: 'org_operator' }),
+    { id: 5, nickname: 'Alicia', org_role: 'org_operator' },
+  )
+  assert.deepEqual(
+    buildOrgUserUpdatePayload(5, baseline, { ...baseline, org_role: 'org_auditor' }),
+    { id: 5, org_role: 'org_auditor' },
+  )
+  assert.equal(buildOrgUserUpdatePayload(5, baseline, { ...baseline, org_role: 'owner' }), null)
+  const withoutRole = buildOrgUserUpdatePayload(
+    5, baseline, { ...baseline, nickname: 'Alicia', org_role: 'org_admin' }, { includeRole: false },
+  )
+  assert.deepEqual(withoutRole, { id: 5, nickname: 'Alicia' })
+  assert.equal(Object.prototype.hasOwnProperty.call(withoutRole, 'org_role'), false)
+  assert.equal(
+    buildOrgUserUpdatePayload(5, baseline, { ...baseline, org_role: 'org_admin' }, { includeRole: false }),
+    null,
+  )
+  const unknownBaseline = { ...baseline, org_role: 'legacy_owner' }
+  assert.deepEqual(
+    buildOrgUserUpdatePayload(5, unknownBaseline, { ...unknownBaseline, nickname: 'Alicia' }),
+    { id: 5, nickname: 'Alicia' },
+  )
+  assert.equal(orgUserRoleFromDetail('legacy_owner'), 'legacy_owner')
+  assert.equal(orgUserRoleFromDetail(undefined), '')
+  assert.equal(orgUserRoleFromDetail(7), '')
 })
 
 test('group directory fallback allows create default and unchanged edit while blocking unlisted changes', () => {
@@ -250,6 +295,12 @@ test('form snapshot tracks editable fields only and not-found errors cover 404 a
 
 test('organization validation and entitlement errors map to localized keys', () => {
   const cases = [
+    [{ code: 403, message: 'NoAccess' }, 'OrgErrorPermissionDenied'],
+    [{ code: 403, message: 'No access.' }, 'OrgErrorPermissionDenied'],
+    [{ code: 403, message: 'role assignment forbidden' }, 'OrgErrorRoleAssignForbidden'],
+    [{ code: 403, message: 'target privilege denied' }, 'OrgErrorTargetForbidden'],
+    [{ code: 101, message: 'org_role is not valid' }, 'OrgErrorInvalidRole'],
+    [{ code: 101, message: 'global roles cannot be assigned here' }, 'OrgErrorRoleAssignForbidden'],
     [{ code: 101, message: 'the last active organization administrator cannot be demoted, disabled or deleted' }, 'OrgErrorLastAdmin'],
     [{ code: 101, message: 'cannot change your own organization role' }, 'OrgErrorSelfRole'],
     [{ code: 101, message: 'cannot change your own status' }, 'OrgErrorSelfStatus'],
@@ -375,7 +426,25 @@ test('org user views use only org wrappers, shared primitives and accessible pat
   assert.match(users, /listLocation\('OrgUsers'\)/)
   assert.match(users, /orgLocation\(name, orgStore\.isGlobalAdmin, orgStore\.selectedOrgId/)
   assert.match(users, /T\('OrgUserRoleColumn'\)/)
-  assert.match(users, /orgRoleLabelKey\(row\.org_role\)/)
+  assert.match(users, /orgRoleText\(row\.org_role\)/)
+  assert.match(users, /orgRoleDisplayLabel\(role, T\)/)
+  assert.match(users, /isValidOrgRole\(row\.org_role\)/)
+  assert.match(users, /T\('OrgRoleUnknown'\)/)
+  assert.match(users, /orgStore\.can\(ORG_PERMISSION\.usersCreate\)/)
+  assert.match(users, /orgStore\.can\(ORG_PERMISSION\.usersUpdate\)/)
+  assert.match(users, /orgStore\.can\(ORG_PERMISSION\.usersDelete\)/)
+  assert.match(users, /orgStore\.can\(ORG_PERMISSION\.usersPasswordReset\)/)
+  assert.match(users, /const canAddMember = computed\(\(\) =>[\s\S]*?canCreateUsers\.value && canAccessRoute\(userStore\.route_names, 'OrgUserAdd'\)/)
+  assert.match(users, /const hasUserMutations = computed\(\(\) =>[\s\S]*?canCreateUsers\.value \|\| canUpdateUsers\.value \|\| canDeleteUsers\.value \|\| canResetPassword\.value/)
+  assert.match(users, /v-if="canAddMember"/)
+  assert.match(users, /v-if="!hasUserMutations"[\s\S]*?T\('OrgUsersReadOnlyNotice'\)/)
+  assert.match(users, /if \(hasRowActions\.value\)[\s\S]*?list\.push\(\{ label: T\('Actions'\), type: 'actions', slot: 'rowActions' \}\)/)
+  assert.match(users, /visible: canUpdateUsers\.value/)
+  assert.match(users, /visible: canResetPassword\.value/)
+  assert.match(users, /visible: manageable && canUpdateUsers\.value/)
+  assert.match(users, /visible: manageable && canDeleteUsers\.value/)
+  assert.match(users, /v-if="canResetPassword"/)
+  assert.match(users, /v-if="canDeleteUsers"/)
   assert.match(users, /orgUserGroupLabel\(row\.group_id/)
   assert.match(users, /orgUserStatusTagType\(row\.status\)/)
   assert.match(users, /formatDateTime\(value, \{ fallback: '—' \}\)/)
@@ -417,6 +486,16 @@ test('org user views use only org wrappers, shared primitives and accessible pat
   assert.match(form, /<form-section\b/)
   assert.match(form, /T\('OrgUserGroupHelp'\)/)
   assert.match(form, /T\('OrgUserSelfRoleHint'\)/)
+  assert.match(form, /:disabled="isSelfEdit"/)
+  assert.match(form, /orgStore\.can\(ORG_PERMISSION\.rolesAssign\)/)
+  assert.match(form, /orgStore\.orgAssignableRoles/)
+  assert.match(form, /const canAssignRole = computed\(\(\) =>\s*orgStore\.can\(ORG_PERMISSION\.rolesAssign\) && orgStore\.orgAssignableRoles\.length > 0\)/)
+  assert.match(form, /const assignableRoleOptions = computed\(\(\) => orgStore\.orgAssignableRoles\)/)
+  assert.match(form, /v-if="canAssignRole"/)
+  assert.match(form, /v-else class="org-user-form__role-value">\{\{ orgRoleLabel\(form\.org_role\) \}\}/)
+  assert.match(form, /orgUserRoleFromDetail\(user\.org_role\)/)
+  assert.match(form, /includeRole: canAssignRole\.value/)
+  assert.doesNotMatch(form, /ORG_ROLES/)
   assert.match(form, /T\('OrgUserStatusChangeInList'\)/)
   assert.match(form, /T\('OrgUsersGroupDirectoryFallback'\)/)
   assert.match(form, /T\('OrgUserGroupIdFallback'\)/)

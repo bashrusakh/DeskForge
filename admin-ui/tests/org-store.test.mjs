@@ -1,8 +1,29 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createPinia, setActivePinia } from 'pinia'
+import { readFileSync } from 'node:fs'
+import vm from 'node:vm'
+import { createPinia, defineStore, setActivePinia } from 'pinia'
 import { useOrgStore } from '../src/store/org.ts'
 import { useTagsStore } from '../src/store/tags.ts'
+import { parseOrgId, safeInternalRedirect } from '../src/utils/orgContext.ts'
+import { normalizeOrgPermissions } from '../src/utils/orgPermissions.ts'
+import { normalizeOrgAssignableRoles } from '../src/utils/orgRoles.ts'
+
+const ALL_ORG_PERMISSIONS = [
+  'org.read', 'org.license.read', 'org.users.read', 'org.users.create', 'org.users.update',
+  'org.users.delete', 'org.users.password_reset', 'org.roles.assign', 'org.devices.read',
+  'org.devices.update', 'org.devices.assign', 'org.devices.delete', 'org.groups.read',
+  'org.groups.manage', 'org.audit.read',
+]
+const OPERATOR_ORG_PERMISSIONS = [
+  'org.read', 'org.license.read', 'org.users.read', 'org.devices.read', 'org.devices.update',
+  'org.devices.assign', 'org.devices.delete', 'org.groups.read', 'org.groups.manage',
+]
+const AUDITOR_ORG_PERMISSIONS = [
+  'org.read', 'org.license.read', 'org.users.read', 'org.devices.read', 'org.groups.read',
+  'org.audit.read',
+]
+const ALL_ORG_ROLES = ['org_admin', 'org_operator', 'org_auditor', 'org_member']
 
 const dashboard = {
   organization_id: 2,
@@ -62,23 +83,61 @@ test('org store initializes its full U1 state and getters', () => {
   assert.equal(org.licenseLoadedAt, 0)
   assert.equal(org.licenseStale, false)
   assert.equal(org.isGlobalAdmin, false)
+  assert.equal(org.isOrgPrincipal, false)
   assert.equal(org.isOrgAdmin, false)
+  assert.deepEqual(org.orgPermissions, [])
+  assert.deepEqual(org.orgAssignableRoles, [])
+  assert.equal(org.can('org.read'), false)
   assert.equal(org.contextOrgId, null)
   assert.equal(org.requestOrgId, null)
   assert.equal(org.mutationBlockedByLicense, false)
 })
 
-test('principal mirroring distinguishes org_admin, member and global admin', () => {
+test('principal mirroring distinguishes org principals, member and global admin with permissions', () => {
   const { org } = fresh()
   org.applyPrincipal({
     role: 'self-service',
     organization_id: 7,
     org_role: 'org_admin',
     organizations_enabled: true,
+    org_permissions: [...ALL_ORG_PERMISSIONS, 'org.unknown', 'org.read'],
+    org_assignable_roles: ALL_ORG_ROLES,
   })
   assert.equal(org.organizationsEnabled, true)
+  assert.equal(org.isOrgPrincipal, true)
   assert.equal(org.isOrgAdmin, true)
   assert.equal(org.isGlobalAdmin, false)
+  assert.deepEqual(org.orgPermissions, ALL_ORG_PERMISSIONS)
+  assert.deepEqual(org.orgAssignableRoles, ALL_ORG_ROLES)
+  assert.equal(org.selectedOrgId, 7)
+  assert.equal(org.contextOrgId, 7)
+  assert.equal(org.requestOrgId, null)
+
+  org.applyPrincipal({
+    role: 'self-service',
+    organization_id: 7,
+    org_role: 'org_operator',
+    organizations_enabled: true,
+    org_permissions: OPERATOR_ORG_PERMISSIONS,
+  })
+  assert.equal(org.isOrgPrincipal, true)
+  assert.equal(org.isOrgAdmin, false)
+  assert.deepEqual(org.orgPermissions, OPERATOR_ORG_PERMISSIONS)
+  assert.deepEqual(org.orgAssignableRoles, [])
+  assert.equal(org.selectedOrgId, 7)
+  assert.equal(org.contextOrgId, 7)
+  assert.equal(org.requestOrgId, null)
+
+  org.applyPrincipal({
+    role: 'self-service',
+    organization_id: 7,
+    org_role: 'org_auditor',
+    organizations_enabled: true,
+    org_permissions: AUDITOR_ORG_PERMISSIONS,
+  })
+  assert.equal(org.isOrgPrincipal, true)
+  assert.equal(org.isOrgAdmin, false)
+  assert.deepEqual(org.orgPermissions, AUDITOR_ORG_PERMISSIONS)
   assert.equal(org.selectedOrgId, 7)
   assert.equal(org.contextOrgId, 7)
   assert.equal(org.requestOrgId, null)
@@ -89,13 +148,35 @@ test('principal mirroring distinguishes org_admin, member and global admin', () 
     org_role: 'org_member',
     organizations_enabled: true,
   })
+  assert.equal(org.isOrgPrincipal, false)
   assert.equal(org.isOrgAdmin, false)
+  assert.deepEqual(org.orgPermissions, [])
+  assert.equal(org.can('org.read'), false)
+  assert.equal(org.can('org.users.read'), false)
   assert.equal(org.contextOrgId, null)
   assert.equal(org.requestOrgId, null)
   assert.equal(org.selectedOrgId, null)
 
-  org.applyPrincipal({ role: 'admin', organizations_enabled: true })
+  org.applyPrincipal({
+    role: 'self-service',
+    organization_id: 7,
+    org_role: 'org_unknown',
+    organizations_enabled: true,
+    org_permissions: OPERATOR_ORG_PERMISSIONS,
+  })
+  assert.equal(org.isOrgPrincipal, false)
+  assert.equal(org.contextOrgId, null)
+  assert.equal(org.selectedOrgId, null)
+
+  org.applyPrincipal({
+    role: 'admin',
+    organizations_enabled: true,
+    org_assignable_roles: ALL_ORG_ROLES,
+  })
   assert.equal(org.isGlobalAdmin, true)
+  assert.equal(org.isOrgPrincipal, false)
+  assert.deepEqual(org.orgPermissions, [])
+  assert.deepEqual(org.orgAssignableRoles, ALL_ORG_ROLES)
   assert.equal(org.contextOrgId, null)
   assert.equal(org.requestOrgId, null)
   org.setSelectedOrgId(11)
@@ -105,6 +186,7 @@ test('principal mirroring distinguishes org_admin, member and global admin', () 
 
   org.applyPrincipal({ role: 'operator', organizations_enabled: true })
   assert.equal(org.isGlobalAdmin, false)
+  assert.equal(org.isOrgPrincipal, false)
   assert.equal(org.contextOrgId, null)
   assert.equal(org.requestOrgId, null)
 
@@ -113,10 +195,79 @@ test('principal mirroring distinguishes org_admin, member and global admin', () 
     organization_id: 0,
     org_role: 'org_admin',
     organizations_enabled: true,
+    org_permissions: ALL_ORG_PERMISSIONS,
   })
+  assert.equal(org.isOrgPrincipal, false)
   assert.equal(org.isOrgAdmin, true)
   assert.equal(org.contextOrgId, null)
   assert.equal(org.requestOrgId, null)
+
+  org.applyPrincipal({
+    role: 'self-service',
+    organization_id: 7,
+    org_role: 'org_operator',
+    organizations_enabled: false,
+    org_permissions: OPERATOR_ORG_PERMISSIONS,
+    org_assignable_roles: ALL_ORG_ROLES,
+  })
+  assert.deepEqual(org.orgPermissions, [])
+  assert.deepEqual(org.orgAssignableRoles, [])
+  assert.equal(org.isOrgPrincipal, false)
+  assert.equal(org.can('org.read'), false)
+  assert.equal(org.contextOrgId, null)
+  assert.equal(org.requestOrgId, null)
+})
+
+test('org action permission matrix enables only approved capabilities and keeps global admin full', () => {
+  const rolePermissions = {
+    org_admin: ALL_ORG_PERMISSIONS,
+    org_operator: OPERATOR_ORG_PERMISSIONS,
+    org_auditor: AUDITOR_ORG_PERMISSIONS,
+    org_member: [],
+  }
+  const actionExpectations = [
+    ['org.users.create', ['org_admin']],
+    ['org.users.update', ['org_admin']],
+    ['org.users.delete', ['org_admin']],
+    ['org.users.password_reset', ['org_admin']],
+    ['org.users.read', ['org_admin', 'org_operator', 'org_auditor']],
+    ['org.devices.read', ['org_admin', 'org_operator', 'org_auditor']],
+    ['org.devices.update', ['org_admin', 'org_operator']],
+    ['org.devices.assign', ['org_admin', 'org_operator']],
+    ['org.devices.delete', ['org_admin', 'org_operator']],
+    ['org.groups.read', ['org_admin', 'org_operator', 'org_auditor']],
+    ['org.groups.manage', ['org_admin', 'org_operator']],
+    ['org.audit.read', ['org_admin', 'org_auditor']],
+    ['org.license.read', ['org_admin', 'org_operator', 'org_auditor']],
+  ]
+  for (const [orgRole, permissions] of Object.entries(rolePermissions)) {
+    const { org } = fresh()
+    org.applyPrincipal({
+      role: 'self-service',
+      organizations_enabled: true,
+      organization_id: 7,
+      org_role: orgRole,
+      org_permissions: permissions,
+      org_assignable_roles: orgRole === 'org_admin' ? ALL_ORG_ROLES : [],
+    })
+    for (const [permission, allowedRoles] of actionExpectations) {
+      assert.equal(org.can(permission), allowedRoles.includes(orgRole), `${orgRole} ${permission}`)
+    }
+    assert.equal(org.requestOrgId, null, `${orgRole} requestOrgId`)
+  }
+  const { org } = fresh()
+  org.applyPrincipal({
+    role: 'admin',
+    organizations_enabled: true,
+    org_assignable_roles: ALL_ORG_ROLES,
+  })
+  assert.equal(org.isGlobalAdmin, true)
+  assert.equal(org.requestOrgId, null)
+  org.setSelectedOrgId(12)
+  assert.equal(org.requestOrgId, 12)
+  assert.equal(org.contextOrgId, 12)
+  assert.deepEqual(org.orgAssignableRoles, ALL_ORG_ROLES)
+  for (const permission of ALL_ORG_PERMISSIONS) assert.equal(org.can(permission), true, permission)
 })
 
 test('selection changes clear org caches, tags and epoch but keep the global org list', () => {
@@ -293,6 +444,8 @@ test('identity change and logout reset org state, caches, organizations and tags
     organization_id: 5,
     org_role: 'org_admin',
     organizations_enabled: true,
+    org_permissions: ALL_ORG_PERMISSIONS,
+    org_assignable_roles: ALL_ORG_ROLES,
   })
   org.setCurrentOrg({ id: 5, name: 'Five' })
   org.setDashboardCache(dashboard, 10)
@@ -306,11 +459,14 @@ test('identity change and logout reset org state, caches, organizations and tags
   org.applyPrincipal({
     role: 'self-service',
     organization_id: 6,
-    org_role: 'org_admin',
+    org_role: 'org_operator',
     organizations_enabled: true,
+    org_permissions: OPERATOR_ORG_PERMISSIONS,
   })
   assert.equal(org.contextEpoch, beforeIdentity + 1)
   assert.equal(org.selectedOrgId, 6)
+  assert.deepEqual(org.orgPermissions, OPERATOR_ORG_PERMISSIONS)
+  assert.deepEqual(org.orgAssignableRoles, [])
   assert.equal(org.currentOrg, null)
   assert.equal(org.dashboard, null)
   assert.equal(org.license, null)
@@ -324,6 +480,29 @@ test('identity change and logout reset org state, caches, organizations and tags
   org.setContextError('OrgContextErrorHelp')
   org.setOrganizations([{ id: 6, name: 'Six', status: 1 }])
   tags.addTag({ name: 'OrgUsers', fullPath: '/org/users?org_id=6', query: { org_id: '6' }, meta: { title: 'OrgUsers' } })
+  const beforePermissionChange = org.contextEpoch
+
+  org.applyPrincipal({
+    role: 'self-service',
+    organization_id: 6,
+    org_role: 'org_operator',
+    organizations_enabled: true,
+    org_permissions: OPERATOR_ORG_PERMISSIONS.filter(permission => permission !== 'org.devices.update'),
+  })
+  assert.equal(org.contextEpoch, beforePermissionChange + 1)
+  assert.equal(org.currentOrg, null)
+  assert.equal(org.dashboard, null)
+  assert.deepEqual(org.organizations, [])
+  assert.deepEqual(tags.tags, [])
+  assert.equal(org.can('org.devices.update'), false)
+  assert.equal(org.can('org.devices.read'), true)
+  assert.equal(org.selectedOrgId, 6)
+
+  org.setCurrentOrg({ id: 6, name: 'Six' })
+  org.setDashboardCache(dashboard, 10)
+  org.setContextState('ready')
+  org.setOrganizations([{ id: 6, name: 'Six', status: 1 }])
+  tags.addTag({ name: 'OrgUsers', fullPath: '/org/users?org_id=6', query: { org_id: '6' }, meta: { title: 'OrgUsers' } })
   const beforeReset = org.contextEpoch
 
   org.reset()
@@ -332,6 +511,8 @@ test('identity change and logout reset org state, caches, organizations and tags
   assert.equal(org.role, '')
   assert.equal(org.organizationId, 0)
   assert.equal(org.orgRole, '')
+  assert.deepEqual(org.orgPermissions, [])
+  assert.deepEqual(org.orgAssignableRoles, [])
   assert.equal(org.selectedOrgId, null)
   assert.equal(org.currentOrg, null)
   assert.equal(org.contextState, 'idle')
@@ -343,5 +524,119 @@ test('identity change and logout reset org state, caches, organizations and tags
   assert.deepEqual(tags.tags, [])
   assert.deepEqual(tags.cached, [])
   assert.equal(org.isGlobalAdmin, false)
+  assert.equal(org.isOrgPrincipal, false)
   assert.equal(org.isOrgAdmin, false)
+  assert.equal(org.can('org.read'), false)
+})
+
+test('user store persists org permission payload fields and resets them on logout', async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const org = useOrgStore(pinia)
+  const tags = useTagsStore(pinia)
+  let currentPayload = {}
+  let token = ''
+  const addedRoutes = []
+  const ctx = vm.createContext({
+    defineStore,
+    current: async () => ({ data: currentPayload }),
+    login: async () => ({}),
+    logoutRequest: async () => ({}),
+    oidcAuth: async () => ({}),
+    oidcQuery: async () => ({}),
+    verifyMFA: async () => ({}),
+    getToken: () => token,
+    setToken: value => { token = value },
+    removeToken: () => { token = '' },
+    setCode: () => {},
+    removeCode: () => {},
+    setOidcRedirect: () => {},
+    removeOidcRedirect: () => {},
+    useRouteStore: () => ({
+      resetRoutes: () => {},
+      addRoutes: (names, options) => { addedRoutes.push([names, options]) },
+    }),
+    useOrgStore,
+    useTagsStore,
+    useAppStore: () => ({ loadConfig: () => {} }),
+    parseOrgId,
+    safeInternalRedirect,
+    normalizeOrgPermissions,
+    normalizeOrgAssignableRoles,
+    localStorage: { setItem: () => {}, removeItem: () => {} },
+  })
+  const source = new Bun.Transpiler({ loader: 'ts' })
+    .transformSync(
+      readFileSync(new URL('../src/store/user.ts', import.meta.url), 'utf8')
+        .replace(/^import .*$/gm, '')
+        .split('if (import.meta.hot)')[0],
+    )
+    .replace(/export const /g, 'const ')
+  const useUserStore = vm.runInContext(source + '\nuseUserStore', ctx)
+  const user = useUserStore(pinia)
+
+  user.saveUserData({
+    token: 'operator-token',
+    id: 9,
+    username: 'operator',
+    role: 'self-service',
+    route_names: ['MyInfo', 'OrgHome', 'OrgUsers', 'OrgLicense', 'OrgDevices', 'OrgDeviceGroups'],
+    organizations_enabled: true,
+    organization_id: 7,
+    org_role: 'org_operator',
+    org_permissions: [...OPERATOR_ORG_PERMISSIONS, 'org.unknown', 'org.read'],
+  })
+  assert.deepEqual(user.org_permissions, OPERATOR_ORG_PERMISSIONS)
+  assert.deepEqual(user.org_assignable_roles, [])
+  assert.equal(org.isOrgPrincipal, true)
+  assert.equal(org.can('org.devices.update'), true)
+  assert.equal(org.can('org.users.update'), false)
+  assert.equal(org.contextOrgId, 7)
+
+  user.saveUserData({
+    token: 'admin-token',
+    id: 1,
+    username: 'admin',
+    role: 'admin',
+    route_names: ['*'],
+    organizations_enabled: true,
+    org_assignable_roles: [...ALL_ORG_ROLES, ''],
+  })
+  assert.deepEqual(user.org_permissions, [])
+  assert.deepEqual(user.org_assignable_roles, ALL_ORG_ROLES)
+  assert.equal(org.isGlobalAdmin, true)
+  assert.equal(org.isOrgPrincipal, false)
+  assert.equal(org.can('org.users.create'), true)
+
+  currentPayload = {
+    token: 'auditor-token',
+    id: 10,
+    username: 'auditor',
+    role: 'self-service',
+    route_names: ['MyInfo', 'OrgHome', 'OrgUsers', 'OrgLicense', 'OrgAudit', 'OrgDevices', 'OrgDeviceGroups'],
+    organizations_enabled: true,
+    organization_id: 8,
+    org_role: 'org_auditor',
+    org_permissions: AUDITOR_ORG_PERMISSIONS,
+  }
+  await user.info()
+  assert.equal(user.org_role, 'org_auditor')
+  assert.deepEqual(user.org_permissions, AUDITOR_ORG_PERMISSIONS)
+  assert.deepEqual(user.org_assignable_roles, [])
+  assert.equal(org.isOrgPrincipal, true)
+  assert.equal(org.can('org.audit.read'), true)
+  assert.equal(org.can('org.groups.manage'), false)
+  assert.equal(addedRoutes.length > 0, true)
+
+  await user.logout()
+  assert.deepEqual([...user.org_permissions], [])
+  assert.deepEqual([...user.org_assignable_roles], [])
+  assert.equal(user.organizations_enabled, false)
+  assert.equal(user.organization_id, 0)
+  assert.equal(user.org_role, '')
+  assert.equal(org.isOrgPrincipal, false)
+  assert.equal(org.isGlobalAdmin, false)
+  assert.equal(org.selectedOrgId, null)
+  assert.equal(org.can('org.read'), false)
+  assert.deepEqual(tags.tags, [])
 })

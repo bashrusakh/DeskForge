@@ -5,13 +5,15 @@ import { useOrgStore } from '@/store/org'
 import { orgCurrent, organizationList } from '@/api/client'
 import { getToken } from '@/utils/auth'
 import { isOrgRoute, matchesOrgId, organizationGateStatus, parseOrgId, stripOrgQuery } from '@/utils/orgContext'
+import { ORG_PERMISSION } from '@/utils/orgPermissions'
 import type { Organization } from '@/types/api'
 import { loadOrgLicense } from './orgLicenseCache'
 
 const ORGANIZATION_PAGE_SIZE = 10000
 
 const identityKey = (orgStore: ReturnType<typeof useOrgStore>): string =>
-  `${orgStore.organizationsEnabled ? 1 : 0}|${orgStore.role}|${orgStore.organizationId}|${orgStore.orgRole}`
+  `${orgStore.organizationsEnabled ? 1 : 0}|${orgStore.role}|${orgStore.organizationId}|${orgStore.orgRole}` +
+  `|${orgStore.orgPermissions.join(',')}|${orgStore.orgAssignableRoles.join(',')}`
 
 let organizationsRequest: { identity: string; promise: Promise<boolean> } | null = null
 let organizationsGeneration = 0
@@ -111,6 +113,8 @@ export function useOrgContextSync () {
       organization_id: userStore.organization_id,
       org_role: userStore.org_role,
       organizations_enabled: userStore.organizations_enabled,
+      org_permissions: userStore.org_permissions,
+      org_assignable_roles: userStore.org_assignable_roles,
     })
   }
 
@@ -178,10 +182,10 @@ export function useOrgContextSync () {
     if (!onOrgRoute) {
       if (userStore.organizations_enabled === true) {
         syncPrincipal()
-        if (orgStore.isGlobalAdmin || orgStore.isOrgAdmin) {
+        if (orgStore.isGlobalAdmin || orgStore.isOrgPrincipal) {
           if (await stripOrgIdQuery()) return
         }
-        if (orgStore.isOrgAdmin) {
+        if (orgStore.isOrgPrincipal) {
           const ownOrgId = parseOrgId(orgStore.organizationId)
           if (ownOrgId !== null && !matchesOrgId(orgStore.currentOrg, ownOrgId) && pendingOrgId !== ownOrgId) {
             if (orgStore.selectedOrgId !== ownOrgId) orgStore.setSelection(ownOrgId)
@@ -202,7 +206,7 @@ export function useOrgContextSync () {
 
     syncPrincipal()
 
-    if (orgStore.isOrgAdmin) {
+    if (orgStore.isOrgPrincipal) {
       if (await stripOrgIdQuery()) return
       const ownOrgId = parseOrgId(orgStore.organizationId)
       if (ownOrgId === null) {
@@ -286,6 +290,8 @@ export function useOrgContextSync () {
       userStore.role,
       userStore.organization_id,
       userStore.org_role,
+      userStore.org_permissions.join(','),
+      userStore.org_assignable_roles.join(','),
     ],
     () => {
       void sync()
@@ -296,7 +302,8 @@ export function useOrgContextSync () {
   watch(
     () => [route.fullPath, orgStore.contextState, orgStore.contextEpoch] as const,
     () => {
-      if (!getToken() || !isOrgRoute(route) || orgStore.contextState !== 'ready') return
+      if (!getToken() || !isOrgRoute(route) || orgStore.contextState !== 'ready' ||
+          !orgStore.can(ORG_PERMISSION.licenseRead)) return
       void loadOrgLicense()
     },
     { immediate: true, flush: 'post' },

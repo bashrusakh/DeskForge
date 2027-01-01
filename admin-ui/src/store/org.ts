@@ -1,5 +1,7 @@
 import { defineStore, acceptHMRUpdate } from 'pinia'
 import { parseOrgId, type OrgContextState } from '../utils/orgContext'
+import { normalizeOrgPermissions, type OrgPermission } from '../utils/orgPermissions'
+import { isValidOrgRole, normalizeOrgAssignableRoles } from '../utils/orgRoles'
 import { useTagsStore } from './tags'
 import type { Organization, OrgDashboardStats, OrgLicenseStatus } from '../types/api'
 
@@ -7,6 +9,8 @@ export interface OrgPrincipal {
   organizations_enabled?: unknown
   organization_id?: unknown
   org_role?: unknown
+  org_permissions?: unknown
+  org_assignable_roles?: unknown
   role?: unknown
 }
 
@@ -15,6 +19,8 @@ interface OrgState {
   role: string
   organizationId: number
   orgRole: string
+  orgPermissions: OrgPermission[]
+  orgAssignableRoles: string[]
   selectedOrgId: number | null
   currentOrg: Organization | null
   contextState: OrgContextState
@@ -42,6 +48,8 @@ const initialState = (): OrgState => ({
   role: '',
   organizationId: 0,
   orgRole: '',
+  orgPermissions: [],
+  orgAssignableRoles: [],
   selectedOrgId: null,
   currentOrg: null,
   contextState: 'idle',
@@ -64,12 +72,32 @@ const initialState = (): OrgState => ({
   licenseStale: false,
 })
 
-const normalizePrincipal = (principal: OrgPrincipal) => ({
-  organizationsEnabled: principal.organizations_enabled === true,
-  role: typeof principal.role === 'string' ? principal.role : '',
-  organizationId: parseOrgId(principal.organization_id) ?? 0,
-  orgRole: typeof principal.org_role === 'string' ? principal.org_role : '',
-})
+const normalizePrincipal = (principal: OrgPrincipal) => {
+  const organizationsEnabled = principal.organizations_enabled === true
+  return {
+    organizationsEnabled,
+    role: typeof principal.role === 'string' ? principal.role : '',
+    organizationId: parseOrgId(principal.organization_id) ?? 0,
+    orgRole: typeof principal.org_role === 'string' ? principal.org_role : '',
+    orgPermissions: organizationsEnabled ? normalizeOrgPermissions(principal.org_permissions) : [],
+    orgAssignableRoles: organizationsEnabled ? normalizeOrgAssignableRoles(principal.org_assignable_roles) : [],
+  }
+}
+
+type OrgPrincipalState = Pick<
+  OrgState,
+  'organizationsEnabled' | 'role' | 'organizationId' | 'orgRole' | 'orgPermissions'
+>
+
+const isOrgPrincipalState = (state: OrgPrincipalState): boolean =>
+  state.organizationsEnabled &&
+  state.role === 'self-service' &&
+  isValidOrgRole(state.orgRole) &&
+  parseOrgId(state.organizationId) !== null &&
+  state.orgPermissions.length > 0
+
+const sameStringList = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && a.every((value, index) => value === b[index])
 
 export const useOrgStore = defineStore('org', {
   state: (): OrgState => initialState(),
@@ -77,18 +105,24 @@ export const useOrgStore = defineStore('org', {
   getters: {
     isGlobalAdmin: (state): boolean =>
       state.organizationsEnabled && state.role === 'admin',
+    // A portal principal is a flag-on self-service account with a valid org
+    // role, its own organization id and a non-empty permission projection.
+    // org_member and unknown/empty-permission roles stay on the personal path.
+    isOrgPrincipal: (state): boolean => isOrgPrincipalState(state),
     isOrgAdmin: (state): boolean =>
       state.organizationsEnabled && state.role === 'self-service' && state.orgRole === 'org_admin',
+    can: (state) => (permission: OrgPermission): boolean => {
+      if (state.organizationsEnabled && state.role === 'admin') return true
+      return state.organizationsEnabled && state.orgPermissions.includes(permission)
+    },
     contextOrgId: (state): number | null => {
       if (!state.organizationsEnabled) return null
       if (state.role === 'admin') return parseOrgId(state.selectedOrgId)
-      if (state.role === 'self-service' && state.orgRole === 'org_admin') {
-        return parseOrgId(state.organizationId)
-      }
+      if (isOrgPrincipalState(state)) return parseOrgId(state.organizationId)
       return null
     },
-    // Only a global administrator sends org_id; org_admin addresses the
-    // persisted own organization and never sends a query selection.
+    // Only a global administrator sends org_id; an organization principal
+    // addresses the persisted own organization and never sends a selection.
     requestOrgId: (state): number | null => {
       if (!(state.organizationsEnabled && state.role === 'admin')) return null
       return parseOrgId(state.selectedOrgId)
@@ -109,14 +143,19 @@ export const useOrgStore = defineStore('org', {
         role: this.role,
         organizationId: this.organizationId,
         orgRole: this.orgRole,
+        orgPermissions: [...this.orgPermissions],
+        orgAssignableRoles: [...this.orgAssignableRoles],
       }
       const hadPrincipal = previous.role !== '' || previous.organizationId !== 0 ||
-        previous.orgRole !== '' || previous.organizationsEnabled
+        previous.orgRole !== '' || previous.organizationsEnabled ||
+        previous.orgPermissions.length > 0 || previous.orgAssignableRoles.length > 0
       const identityChanged = hadPrincipal && (
         previous.organizationsEnabled !== next.organizationsEnabled ||
         previous.role !== next.role ||
         previous.organizationId !== next.organizationId ||
-        previous.orgRole !== next.orgRole
+        previous.orgRole !== next.orgRole ||
+        !sameStringList(previous.orgPermissions, next.orgPermissions) ||
+        !sameStringList(previous.orgAssignableRoles, next.orgAssignableRoles)
       )
       if (identityChanged) {
         const nextEpoch = this.contextEpoch + 1
@@ -126,8 +165,7 @@ export const useOrgStore = defineStore('org', {
       } else {
         this.$patch(next)
       }
-      if (next.organizationsEnabled && next.role === 'self-service' &&
-          next.orgRole === 'org_admin' && next.organizationId > 0) {
+      if (isOrgPrincipalState(next)) {
         this.selectedOrgId = next.organizationId
       } else if (!(next.organizationsEnabled && next.role === 'admin')) {
         this.selectedOrgId = null

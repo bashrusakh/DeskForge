@@ -5,7 +5,7 @@
         <el-button :icon="Refresh" :loading="listRes.loading" :disabled="listRes.loading" @click="getList">
           {{ T('Refresh') }}
         </el-button>
-        <el-button type="primary" @click="openCreate">{{ T('Create') }}</el-button>
+        <el-button v-if="canManageGroups" type="primary" @click="openCreate">{{ T('Create') }}</el-button>
       </template>
     </page-header>
 
@@ -49,7 +49,7 @@
               :description="T('OrgDeviceGroupsEmptyHelp')"
           >
             <template #actions>
-              <el-button type="primary" @click="openCreate">{{ T('Create') }}</el-button>
+              <el-button v-if="canManageGroups" type="primary" @click="openCreate">{{ T('Create') }}</el-button>
             </template>
           </empty-state>
         </template>
@@ -71,6 +71,7 @@
     </page-section>
 
     <app-dialog
+        v-if="canManageGroups"
         v-model="formDialog.visible"
         :title="formDialogTitle"
         :loading="formDialog.submitting || formDialog.loadingDetail"
@@ -128,6 +129,7 @@
     </app-dialog>
 
     <app-dialog
+        v-if="canManageGroups"
         v-model="deleteDialog.visible"
         :title="T('OrgDeviceGroupDeleteTitle')"
         :loading="deleteDialog.submitting"
@@ -179,6 +181,7 @@
   import EmptyState from '@/components/ui/EmptyState.vue'
   import LoadingState from '@/components/ui/LoadingState.vue'
   import AppDialog from '@/components/ui/AppDialog.vue'
+  import { ORG_PERMISSION } from '@/utils/orgPermissions'
   import { ORG_ERROR_FALLBACK, orgErrorKey } from './orgErrors'
   import {
     buildOrgDeviceGroupCreatePayload,
@@ -219,6 +222,7 @@
     error: false,
   })
   const listErrorKey = ref('')
+  const canManageGroups = computed(() => orgStore.can(ORG_PERMISSION.groupsManage))
 
   const getList = createLatestListLoader<OrgDeviceGroup, OrgDeviceGroup>(
     listQuery,
@@ -251,12 +255,17 @@
   const filterFields = computed(() => [
     { key: 'name', label: T('Name'), component: 'el-input' },
   ])
-  const columns = computed(() => [
-    { prop: 'name', label: T('Name'), type: 'text' },
-    { prop: 'created_at', label: T('CreatedAt'), type: 'date', slot: 'createdAt' },
-    { prop: 'updated_at', label: T('UpdatedAt'), type: 'date', slot: 'updatedAt' },
-    { label: T('Actions'), type: 'actions', slot: 'rowActions' },
-  ].map(column => sortableColumn(column, sortFields)))
+  const columns = computed(() => {
+    const list: Array<{ prop?: string; label: string; type?: string; slot?: string }> = [
+      { prop: 'name', label: T('Name'), type: 'text' },
+      { prop: 'created_at', label: T('CreatedAt'), type: 'date', slot: 'createdAt' },
+      { prop: 'updated_at', label: T('UpdatedAt'), type: 'date', slot: 'updatedAt' },
+    ].map(column => sortableColumn(column, sortFields))
+    if (canManageGroups.value) {
+      list.push({ label: T('Actions'), type: 'actions', slot: 'rowActions' })
+    }
+    return list
+  })
 
   const formatTime = (value: unknown): string => display.formatDateTime(value, { fallback: '—' })
   const listErrorTitle = computed(() =>
@@ -331,6 +340,7 @@
   }
 
   const openCreate = (): void => {
+    if (!canManageGroups.value) return
     detailGeneration += 1
     formDialog.mode = 'create'
     formDialog.id = 0
@@ -344,6 +354,7 @@
     formDialog.visible = true
   }
   const openEdit = (row: OrgDeviceGroup): void => {
+    if (!canManageGroups.value) return
     const id = parseOrgDeviceGroupId(row.id)
     if (id === null) return
     formDialog.mode = 'edit'
@@ -373,7 +384,7 @@
   })
 
   const submit = async (): Promise<void> => {
-    if (formDialog.submitting || formDialog.loadingDetail || !formReady.value) return
+    if (!canManageGroups.value || formDialog.submitting || formDialog.loadingDetail || !formReady.value) return
     formDialog.showValidation = true
     formDialog.errorKey = ''
     const validation = validateOrgDeviceGroupName(
@@ -420,6 +431,7 @@
     errorKey: '',
   })
   const openDelete = (row: OrgDeviceGroup): void => {
+    if (!canManageGroups.value) return
     const id = parseOrgDeviceGroupId(row.id)
     if (id === null) return
     deleteDialog.id = id
@@ -429,7 +441,7 @@
     deleteDialog.visible = true
   }
   const submitDelete = async (): Promise<void> => {
-    if (deleteDialog.submitting) return
+    if (!canManageGroups.value || deleteDialog.submitting) return
     deleteDialog.errorKey = ''
     const payload = buildOrgDeviceGroupDeletePayload(deleteDialog.id, deleteDialog.name)
     if (!payload) return
@@ -455,6 +467,7 @@
   })
 
   const deviceGroupRowActions = (row: OrgDeviceGroup) => {
+    if (!canManageGroups.value) return []
     const id = parseOrgDeviceGroupId(row.id)
     return [
       { id: 'edit', label: T('Edit'), run: () => openEdit(row), disabled: id === null },

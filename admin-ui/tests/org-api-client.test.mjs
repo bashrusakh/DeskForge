@@ -52,7 +52,7 @@ const reset = () => {
   orgScope.selectedOrgId = null
 }
 
-test('org wrappers send org_id only for a global admin and omit it for org_admin', async () => {
+test('org wrappers send org_id only for a global admin and omit it for every org principal role', async () => {
   reset()
   orgScope.isGlobalAdmin = true
   orgScope.selectedOrgId = 2
@@ -71,21 +71,22 @@ test('org wrappers send org_id only for a global admin and omit it for org_admin
     assert.equal(url.searchParams.get('page'), null)
   }
 
-  reset()
-  orgScope.isGlobalAdmin = false
-  orgScope.selectedOrgId = 2
-  for (const [call, path] of [
-    [() => client.orgCurrent(), '/api/admin/org/current'],
-    [() => client.orgDashboard(), '/api/admin/org/dashboard'],
-    [() => client.orgLicense(), '/api/admin/org/license'],
-  ]) {
-    reset()
-    orgScope.isGlobalAdmin = false
-    orgScope.selectedOrgId = 2
-    await call()
-    const url = new URL(requests.at(-1).url)
-    assert.equal(url.pathname, path)
-    assert.equal(url.searchParams.has('org_id'), false)
+  for (const orgRole of ['org_admin', 'org_operator', 'org_auditor']) {
+    for (const [call, path] of [
+      [() => client.orgCurrent(), '/api/admin/org/current'],
+      [() => client.orgDashboard(), '/api/admin/org/dashboard'],
+      [() => client.orgLicense(), '/api/admin/org/license'],
+    ]) {
+      reset()
+      orgScope.isGlobalAdmin = false
+      orgScope.selectedOrgId = 2
+      orgScope.orgRole = orgRole
+      await call()
+      const url = new URL(requests.at(-1).url)
+      assert.equal(url.pathname, path, `${orgRole} ${path}`)
+      assert.equal(url.searchParams.has('org_id'), false, `${orgRole} must omit org_id`)
+      delete orgScope.orgRole
+    }
   }
 
   reset()

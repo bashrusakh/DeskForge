@@ -26,9 +26,9 @@
 
     <nav v-if="hasQuickLinks" class="org-quick-links" :aria-label="T('OrgHomeLinksTitle')">
       <span class="org-quick-links__label">{{ T('OrgHomeLinksTitle') }}</span>
-      <router-link v-if="canAccess('OrgUsers')" :to="orgLink('OrgUsers')" class="org-quick-link">{{ T('OrgHomeLinkUsers') }}</router-link>
-      <router-link v-if="canAccess('OrgDevices')" :to="orgLink('OrgDevices')" class="org-quick-link">{{ T('OrgHomeLinkDevices') }}</router-link>
-      <router-link v-if="canAccess('OrgAudit')" :to="orgLink('OrgAudit')" class="org-quick-link">{{ T('OrgHomeLinkAudit') }}</router-link>
+      <router-link v-if="canViewUsers" :to="orgLink('OrgUsers')" class="org-quick-link">{{ T('OrgHomeLinkUsers') }}</router-link>
+      <router-link v-if="canViewDevices" :to="orgLink('OrgDevices')" class="org-quick-link">{{ T('OrgHomeLinkDevices') }}</router-link>
+      <router-link v-if="canViewAudit" :to="orgLink('OrgAudit')" class="org-quick-link">{{ T('OrgHomeLinkAudit') }}</router-link>
     </nav>
 
     <page-section :title="T('OrgHomeOverviewTitle')" :subtitle="T('OrgHomeOverviewHelp')">
@@ -64,10 +64,10 @@
       </dl>
     </page-section>
 
-    <page-section :title="T('OrgHomeLicenseTitle')" :subtitle="T('OrgHomeLicenseHelp')">
+    <page-section v-if="canViewLicense" :title="T('OrgHomeLicenseTitle')" :subtitle="T('OrgHomeLicenseHelp')">
       <template #actions>
         <el-button v-if="licenseError" size="small" @click="loadLicense(true)">{{ T('Retry') }}</el-button>
-        <router-link v-if="canAccess('OrgLicense')" :to="orgLink('OrgLicense')" class="org-section-link">{{ T('OrgHomeOpenLicense') }}</router-link>
+        <router-link v-if="canViewLicense" :to="orgLink('OrgLicense')" class="org-section-link">{{ T('OrgHomeOpenLicense') }}</router-link>
       </template>
       <el-alert
           v-if="licenseError && licenseData"
@@ -106,7 +106,7 @@
           show-icon
           :title="T('OrgHomeLicenseExpiredAlert')"
       >
-        <router-link v-if="canAccess('OrgLicense')" :to="orgLink('OrgLicense')" class="org-inline-link">
+        <router-link v-if="canViewLicense" :to="orgLink('OrgLicense')" class="org-inline-link">
           {{ T('OrgHomeOpenLicense') }}
         </router-link>
       </el-alert>
@@ -118,7 +118,7 @@
           show-icon
           :title="graceAlertTitle"
       >
-        <router-link v-if="canAccess('OrgLicense')" :to="orgLink('OrgLicense')" class="org-inline-link">
+        <router-link v-if="canViewLicense" :to="orgLink('OrgLicense')" class="org-inline-link">
           {{ T('OrgHomeOpenLicense') }}
         </router-link>
       </el-alert>
@@ -193,6 +193,7 @@
   import { orgCurrent, orgDashboard } from '@/api/client'
   import { loadOrgLicense as loadLicense } from './composables/orgLicenseCache'
   import { matchesOrgId, orgLocation } from '@/utils/orgContext'
+  import { ORG_PERMISSION } from '@/utils/orgPermissions'
   import { useDisplayTime } from '@/composables/useDisplayTime'
   import {
     formatLicenseTime,
@@ -262,12 +263,20 @@
   })
 
   const canAccess = (name: string): boolean => canAccessRoute(userStore.route_names, name)
-  const hasQuickLinks = computed(() => canAccess('OrgUsers') || canAccess('OrgDevices') || canAccess('OrgAudit'))
+  const canReadOrg = computed(() => orgStore.can(ORG_PERMISSION.read))
+  const canViewUsers = computed(() =>
+    canAccess('OrgUsers') && orgStore.can(ORG_PERMISSION.usersRead))
+  const canViewDevices = computed(() =>
+    canAccess('OrgDevices') && orgStore.can(ORG_PERMISSION.devicesRead))
+  const canViewAudit = computed(() =>
+    canAccess('OrgAudit') && orgStore.can(ORG_PERMISSION.auditRead))
+  const canViewLicense = computed(() =>
+    canAccess('OrgLicense') && orgStore.can(ORG_PERMISSION.licenseRead))
+  const hasQuickLinks = computed(() => canViewUsers.value || canViewDevices.value || canViewAudit.value)
   const orgLink = (name: string) => orgLocation(name, orgStore.isGlobalAdmin, orgStore.selectedOrgId)
   const addMemberLocation = computed(() => {
-    if (canAccess('OrgUserAdd')) return orgLink('OrgUserAdd')
-    if (canAccess('OrgUsers')) return orgLink('OrgUsers')
-    return null
+    if (!orgStore.can(ORG_PERMISSION.usersCreate) || !canAccess('OrgUserAdd')) return null
+    return orgLink('OrgUserAdd')
   })
 
   const errorDetail = (key: string): string => (key ? T(key) : '')
@@ -327,13 +336,18 @@
   const refreshAll = async (): Promise<void> => {
     if (refreshing.value) return
     orgStore.invalidateMutationCaches()
-    await Promise.all([loadCurrent(), loadDashboard(true), loadLicense(true)])
+    const tasks: Promise<void>[] = []
+    if (canReadOrg.value) tasks.push(loadCurrent(), loadDashboard(true))
+    if (canViewLicense.value) tasks.push(loadLicense(true))
+    await Promise.all(tasks)
   }
 
   onMounted(() => {
-    if (!orgStore.currentOrg) void loadCurrent()
-    void loadDashboard()
-    void loadLicense()
+    if (canReadOrg.value) {
+      if (!orgStore.currentOrg) void loadCurrent()
+      void loadDashboard()
+    }
+    if (canViewLicense.value) void loadLicense()
   })
 </script>
 

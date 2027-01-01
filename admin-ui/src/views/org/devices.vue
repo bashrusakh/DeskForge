@@ -166,6 +166,7 @@
     />
 
     <app-dialog
+        v-if="canAssignDevices"
         v-model="assignDialog.visible"
         :title="T('PeerAssignTitle')"
         :loading="assignDialog.submitting"
@@ -277,6 +278,7 @@
     </app-dialog>
 
     <app-dialog
+        v-if="canDeleteDevices"
         v-model="deleteDialog.visible"
         :title="T('OrgDeviceDeleteTitle')"
         :loading="deleteDialog.submitting"
@@ -348,6 +350,7 @@
     PEER_STATUS_ENABLED,
     type PeerManagementRow,
   } from '@/views/peer/peerManagement'
+  import { ORG_PERMISSION } from '@/utils/orgPermissions'
   import { ORG_ERROR_FALLBACK, orgErrorKey } from './orgErrors'
   import {
     ORG_DEVICE_PAGE_SIZES,
@@ -661,8 +664,13 @@
     detailDrawerVisible.value = true
   }
 
+  const canUpdateDevices = computed(() => orgStore.can(ORG_PERMISSION.devicesUpdate))
+  const canAssignDevices = computed(() => orgStore.can(ORG_PERMISSION.devicesAssign))
+  const canDeleteDevices = computed(() => orgStore.can(ORG_PERMISSION.devicesDelete))
+
   const pendingStatus = reactive(new Set<number>())
   const changeStatus = async (row: OrgDeviceRow, status: number): Promise<void> => {
+    if (!canUpdateDevices.value) return
     const state = orgDeviceActionState(row)
     const id = parseOrgDeviceRowId(row.row_id)
     if (id === null || !state.matched || pendingStatus.has(id)) return
@@ -741,7 +749,7 @@
   })
 
   const openAssign = (row: OrgDeviceRow): void => {
-    if (!orgDeviceActionState(row).matched) return
+    if (!canAssignDevices.value || !orgDeviceActionState(row).matched) return
     const id = parseOrgDeviceRowId(row.row_id)
     if (id === null) return
     assignDialog.row = row
@@ -758,7 +766,7 @@
   }
 
   const submitAssign = async (): Promise<void> => {
-    if (assignDialog.submitting || !assignDialog.row) return
+    if (!canAssignDevices.value || assignDialog.submitting || !assignDialog.row) return
     assignDialog.errorKey = ''
     const rowId = parseOrgDeviceRowId(assignDialog.row.row_id)
     if (rowId === null) return
@@ -820,7 +828,7 @@
     deleteDialog.errorKey = ''
   })
   const openDelete = (row: OrgDeviceRow): void => {
-    if (!orgDeviceActionState(row).matched) return
+    if (!canDeleteDevices.value || !orgDeviceActionState(row).matched) return
     const id = parseOrgDeviceRowId(row.row_id)
     if (id === null) return
     deleteDialog.rowId = id
@@ -830,7 +838,7 @@
     deleteDialog.visible = true
   }
   const submitDelete = async (): Promise<void> => {
-    if (deleteDialog.submitting) return
+    if (!canDeleteDevices.value || deleteDialog.submitting) return
     deleteDialog.errorKey = ''
     const payload = buildOrgPeerDeletePayload(deleteDialog.rowId)
     if (!payload) return
@@ -865,7 +873,7 @@
         id: 'enableDevice',
         label: T('EnableDevice'),
         run: () => changeStatus(row, PEER_STATUS_ENABLED),
-        visible: state.matched,
+        visible: state.matched && canUpdateDevices.value,
         disabled: id === null || state.enableDisabled || busy,
         loading: busy,
       },
@@ -873,7 +881,7 @@
         id: 'disableDevice',
         label: T('DisableDevice'),
         run: () => changeStatus(row, PEER_STATUS_DISABLED),
-        visible: state.matched,
+        visible: state.matched && canUpdateDevices.value,
         disabled: id === null || state.disableDisabled || busy,
         loading: busy,
       },
@@ -881,7 +889,7 @@
         id: 'assign',
         label: T('Assign'),
         run: () => openAssign(row),
-        visible: state.matched,
+        visible: state.matched && canAssignDevices.value,
         disabled: id === null || busy,
       },
       {
@@ -889,7 +897,7 @@
         label: T('Delete'),
         danger: true,
         run: () => openDelete(row),
-        visible: state.matched,
+        visible: state.matched && canDeleteDevices.value,
         disabled: id === null || busy,
       },
     ]

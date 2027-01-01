@@ -7,6 +7,8 @@ import { useTagsStore } from '@/store/tags'
 import { useAppStore } from '@/store/app'
 import { oidcAuth, oidcQuery, verifyMFA } from '@/api/client'
 import { parseOrgId, safeInternalRedirect } from '@/utils/orgContext'
+import { normalizeOrgPermissions, type OrgPermission } from '@/utils/orgPermissions'
+import { normalizeOrgAssignableRoles } from '@/utils/orgRoles'
 import type { CurrentUser, LoginBody } from '@/types/api'
 
 type UserState = {
@@ -22,15 +24,22 @@ type UserState = {
   organizations_enabled: boolean
   organization_id: number
   org_role: string
+  org_permissions: OrgPermission[]
+  org_assignable_roles: string[]
 }
 
 let pendingLogout: Promise<boolean> | null = null
 
-const normalizeOrgFields = (userData: CurrentUser) => ({
-  organizations_enabled: userData.organizations_enabled === true,
-  organization_id: parseOrgId(userData.organization_id) ?? 0,
-  org_role: typeof userData.org_role === 'string' ? userData.org_role : '',
-})
+const normalizeOrgFields = (userData: CurrentUser) => {
+  const organizationsEnabled = userData.organizations_enabled === true
+  return {
+    organizations_enabled: organizationsEnabled,
+    organization_id: parseOrgId(userData.organization_id) ?? 0,
+    org_role: typeof userData.org_role === 'string' ? userData.org_role : '',
+    org_permissions: organizationsEnabled ? normalizeOrgPermissions(userData.org_permissions) : [],
+    org_assignable_roles: organizationsEnabled ? normalizeOrgAssignableRoles(userData.org_assignable_roles) : [],
+  }
+}
 
 const principalFrom = (userData: CurrentUser) => {
   const fields = normalizeOrgFields(userData)
@@ -39,6 +48,8 @@ const principalFrom = (userData: CurrentUser) => {
     organization_id: fields.organization_id,
     org_role: fields.org_role,
     organizations_enabled: fields.organizations_enabled,
+    org_permissions: fields.org_permissions,
+    org_assignable_roles: fields.org_assignable_roles,
   }
 }
 
@@ -62,6 +73,8 @@ export const useUserStore = defineStore('user', {
     organizations_enabled: false,
     organization_id: 0,
     org_role: '',
+    org_permissions: [],
+    org_assignable_roles: [],
   }),
 
   actions: {

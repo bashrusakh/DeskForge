@@ -139,7 +139,7 @@ test('global organizations section sits between users and address book without r
   assert.ok(fullNames.indexOf('MenuOrganization') < fullNames.indexOf('MenuPersonalResources'))
 
   const source = readFileSync(new URL('../src/layout/components/menu/sidebarRoutes.ts', import.meta.url), 'utf8')
-  assert.doesNotMatch(source, /org_admin|org_member|adminRole/)
+  assert.doesNotMatch(source, /org_admin|org_operator|org_auditor|org_member|adminRole/)
 })
 
 test('organization roles receive the org section only for org_admin and flag-on trees', () => {
@@ -158,6 +158,30 @@ test('organization roles receive the org section only for org_admin and flag-on 
   assert.ok(globalWithOrg.some(route => route.name === 'MenuOrganization'))
   const globalFlagOff = buildSidebarRoutes(admin)
   assert.equal(globalFlagOff.some(route => route.name === 'MenuOrganization'), false)
+})
+
+test('organization route projections render only the granted org subset for delegated roles', () => {
+  const myProfile = admin.find(route => route.name === 'MyProfile')
+  const operatorRoot = {
+    name: 'OrgPortal',
+    meta: { title: 'Organization' },
+    children: ['OrgHome', 'OrgUsers', 'OrgLicense', 'OrgDevices', 'OrgDeviceGroups'].map(name => leaf(name)),
+  }
+  const operatorMenu = buildSidebarRoutes([operatorRoot, myProfile])
+  assert.deepEqual(names(operatorMenu.find(route => route.name === 'MenuOrganization').children), [
+    'OrgHome', 'OrgUsers', 'OrgDevices', 'OrgDeviceGroups', 'OrgLicense',
+  ])
+
+  const auditorRoot = {
+    name: 'OrgPortal',
+    meta: { title: 'Organization' },
+    children: ['OrgHome', 'OrgUsers', 'OrgLicense', 'OrgAudit', 'OrgDevices', 'OrgDeviceGroups'].map(name => leaf(name)),
+  }
+  const auditorMenu = buildSidebarRoutes([auditorRoot, myProfile])
+  assert.deepEqual(names(auditorMenu.find(route => route.name === 'MenuOrganization').children), [
+    'OrgHome', 'OrgUsers', 'OrgDevices', 'OrgDeviceGroups', 'OrgAudit', 'OrgLicense',
+  ])
+  assert.equal(names(auditorMenu).includes('OrgUserAdd'), false)
 })
 
 test('organization sidebar children never duplicate routes and hidden org routes map to the section', () => {

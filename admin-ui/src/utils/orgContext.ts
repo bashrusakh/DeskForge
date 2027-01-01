@@ -25,6 +25,15 @@ export const ORG_HOME_PATH = '/org'
 export const MY_INFO_PATH = '/my/info'
 export const DASHBOARD_PATH = '/dashboard'
 
+const ORG_LANDING_ROUTES: ReadonlyArray<readonly [string, string]> = [
+  ['OrgHome', ORG_HOME_PATH],
+  ['OrgUsers', '/org/users'],
+  ['OrgDevices', '/org/devices'],
+  ['OrgDeviceGroups', '/org/device-groups'],
+  ['OrgAudit', '/org/audit'],
+  ['OrgLicense', '/org/license'],
+]
+
 const ORG_ROUTE_NAME_SET = new Set<string>(ORG_ROUTE_NAMES)
 const ORGANIZATIONS_ADMIN_ROUTE_NAME_SET = new Set<string>(ORGANIZATIONS_ADMIN_ROUTE_NAMES)
 const AUTH_LOOP_PATHS = new Set(['/login', '/register', '/oauth'])
@@ -314,19 +323,24 @@ export function defaultLandingRoute (principal: LandingPrincipal, redirect?: unk
   if (safe) return safe
   const organizationsEnabled = (principal.organizationsEnabled ?? principal.organizations_enabled) === true
   const routeNames = principal.routeNames ?? principal.route_names ?? []
-  const orgRole = principal.orgRole ?? principal.org_role
   if (organizationsEnabled && principal.role === 'self-service') {
-    if (orgRole === 'org_admin' && routeNames.includes('OrgHome')) return ORG_HOME_PATH
+    if (routeNames.includes('OrgHome')) return ORG_HOME_PATH
+    for (const [name, path] of ORG_LANDING_ROUTES) {
+      if (name !== 'OrgHome' && routeNames.includes(name)) return path
+    }
     if (routeNames.includes('MyInfo')) return MY_INFO_PATH
   }
   return DASHBOARD_PATH
 }
 
-const LANDING_ROUTE_NAMES: Record<string, string> = {
-  [ORG_HOME_PATH]: 'OrgHome',
+const LANDING_ROUTE_NAMES: Record<string, string> = Object.fromEntries(
+  ORG_LANDING_ROUTES.map(([name, path]) => [path, name]),
+)
+Object.assign(LANDING_ROUTE_NAMES, {
   [DASHBOARD_PATH]: 'DashboardHome',
   [MY_INFO_PATH]: 'MyInfo',
-}
+})
+const ORG_LANDING_PATHS = new Set(ORG_LANDING_ROUTES.map(([, path]) => path))
 
 // A principal's tag/navigation fallback must stay on a route the server
 // authorized. Flag-off self-service users have no DashboardHome, so prefer
@@ -339,7 +353,7 @@ export function accessibleLandingRoute (principal: LandingPrincipal): string {
   const preferred = defaultLandingRoute(principal)
   const preferredName = LANDING_ROUTE_NAMES[preferred]
   if (preferredName && allowed(preferredName) &&
-      (preferred !== ORG_HOME_PATH || organizationsEnabled)) {
+      (!ORG_LANDING_PATHS.has(preferred) || organizationsEnabled)) {
     return preferred
   }
   if (allowed('DashboardHome')) return DASHBOARD_PATH

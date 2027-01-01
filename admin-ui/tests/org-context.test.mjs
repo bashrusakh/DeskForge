@@ -25,7 +25,17 @@ import {
   stripOrgQuery,
   OrgSelectionRequiredError,
 } from '../src/utils/orgContext.ts'
-import { ORG_ROLES, isOrgAdminRole, isValidOrgRole, normalizeOrgRole, orgRoleHelpKey, orgRoleLabelKey } from '../src/utils/orgRoles.ts'
+import {
+  ORG_ROLES,
+  isOrgAdminRole,
+  isValidOrgRole,
+  normalizeOrgRole,
+  orgRoleDisplayLabel,
+  orgRoleHelpKey,
+  orgRoleLabelKey,
+} from '../src/utils/orgRoles.ts'
+import { ORG_PERMISSION, ORG_PERMISSIONS, normalizeOrgPermissions } from '../src/utils/orgPermissions.ts'
+import { useOrgStore } from '../src/store/org.ts'
 import { useTagsStore } from '../src/store/tags.ts'
 
 const src = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
@@ -280,6 +290,127 @@ test('org context sync retains every organization and gate links known disabled 
 
   const control = src('views/org/components/OrgContextControl.vue')
   assert.match(control, /orgStore\.enabledOrganizations/)
+  assert.match(control, /orgStore\.isOrgPrincipal/)
+  assert.doesNotMatch(control, /orgStore\.isOrgAdmin/)
+  assert.match(sync, /orgStore\.isOrgPrincipal/)
+  assert.doesNotMatch(sync, /isOrgAdmin|orgRole === 'org_admin'/)
+  assert.doesNotMatch(src('utils/orgContext.ts'), /orgRole === 'org_admin|orgRole\s*===/)
+})
+
+test('permission parser keeps canonical known permissions only', () => {
+  assert.deepEqual([...ORG_PERMISSIONS].length, 15)
+  assert.deepEqual(normalizeOrgPermissions([
+    'org.read', 'org.roles.assign', 'org.unknown', '', 4, null, 'org.read', 'org.audit.read',
+  ]), ['org.read', 'org.roles.assign', 'org.audit.read'])
+  assert.deepEqual(normalizeOrgPermissions(undefined), [])
+  assert.deepEqual(normalizeOrgPermissions('org.read'), [])
+})
+
+test('org principal predicate excludes org_member and empty permission roles', () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const org = useOrgStore(pinia)
+  for (const orgRole of ['org_member', 'org_unknown']) {
+    org.applyPrincipal({
+      role: 'self-service', organizations_enabled: true, organization_id: 7, org_role: orgRole,
+      org_permissions: orgRole === 'org_unknown' ? ['org.read'] : [],
+    })
+    assert.equal(org.isOrgPrincipal, false, orgRole)
+    assert.equal(org.contextOrgId, null, orgRole)
+    assert.equal(org.requestOrgId, null, orgRole)
+  }
+  org.applyPrincipal({
+    role: 'self-service', organizations_enabled: true, organization_id: 7,
+    org_role: 'org_operator', org_permissions: [],
+  })
+  assert.equal(org.isOrgPrincipal, false, 'empty org_permissions')
+  assert.equal(org.contextOrgId, null)
+  assert.equal(org.requestOrgId, null)
+  for (const orgRole of ['org_admin', 'org_operator', 'org_auditor']) {
+    org.applyPrincipal({
+      role: 'self-service', organizations_enabled: true, organization_id: 7,
+      org_role: orgRole, org_permissions: ['org.read'],
+    })
+    assert.equal(org.isOrgPrincipal, true, orgRole)
+    assert.equal(org.contextOrgId, 7, orgRole)
+    assert.equal(org.requestOrgId, null, orgRole)
+  }
+})
+
+test('org context sync never loads org context for org_member and loads it for an org principal', async () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const orgStore = useOrgStore(pinia)
+  const route = { fullPath: '/my/info', path: '/my/info', query: {}, hash: '' }
+  const userStore = {
+    organizations_enabled: true,
+    role: 'self-service',
+    organization_id: 7,
+    org_role: 'org_member',
+    org_permissions: [],
+    org_assignable_roles: [],
+  }
+  const calls = []
+  const replaced = []
+  const ctx = vm.createContext({
+    watch: () => {},
+    onScopeDispose: () => {},
+    useRoute: () => route,
+    useRouter: () => ({
+      replace: async target => { replaced.push(target) },
+      push: async target => { replaced.push(target) },
+    }),
+    useUserStore: () => userStore,
+    useOrgStore: () => orgStore,
+    orgCurrent: async () => {
+      calls.push('orgCurrent')
+      return { data: { id: 7, name: 'Org Seven' } }
+    },
+    organizationList: async () => {
+      calls.push('organizationList')
+      return { data: { list: [], total: 0 } }
+    },
+    getToken: () => 'session-token',
+    isOrgRoute,
+    matchesOrgId,
+    organizationGateStatus,
+    parseOrgId,
+    stripOrgQuery,
+    ORG_PERMISSION,
+    loadOrgLicense: async () => { calls.push('loadOrgLicense') },
+  })
+  const source = new Bun.Transpiler({ loader: 'ts' })
+    .transformSync(
+      src('views/org/composables/useOrgContextSync.ts')
+        .replace(/^import .*$/gm, ''),
+    )
+    .replace(/\bexport\s+/g, '')
+  const useOrgContextSync = vm.runInContext(source + '\nuseOrgContextSync', ctx)
+  const { syncOrgContext } = useOrgContextSync()
+
+  await syncOrgContext()
+  assert.deepEqual(calls, [])
+  assert.equal(orgStore.isOrgPrincipal, false)
+  assert.equal(orgStore.contextState, 'idle')
+
+  route.fullPath = '/org/users'
+  route.path = '/org/users'
+  await syncOrgContext()
+  assert.deepEqual(calls, [])
+  assert.deepEqual(replaced, ['/404'])
+
+  Object.assign(userStore, {
+    org_role: 'org_operator',
+    org_permissions: ['org.read', 'org.users.read', 'org.devices.read'],
+    org_assignable_roles: [],
+  })
+  replaced.length = 0
+  await syncOrgContext()
+  assert.deepEqual(calls, ['orgCurrent'])
+  assert.equal(orgStore.isOrgPrincipal, true)
+  assert.equal(orgStore.selectedOrgId, 7)
+  assert.equal(orgStore.contextState, 'ready')
+  assert.equal(orgStore.currentOrg?.name, 'Org Seven')
 })
 
 test('route store applies the flag, includes hidden org routes and resets identity routes cleanly', () => {
@@ -375,12 +506,24 @@ test('route store applies the flag, includes hidden org routes and resets identi
   assert.equal(live.has('OrgPortal'), false)
 })
 
-test('defaultLandingRoute follows the principal matrix and safe explicit redirects', () => {
+test('defaultLandingRoute follows the principal route matrix and safe explicit redirects', () => {
   const orgAdmin = {
     role: 'self-service',
     orgRole: 'org_admin',
     organizationsEnabled: true,
-    routeNames: ['MyInfo', 'OrgHome', 'OrgUsers'],
+    routeNames: ['MyInfo', 'OrgHome', 'OrgUsers', 'OrgDevices', 'OrgDeviceGroups', 'OrgAudit', 'OrgLicense'],
+  }
+  const orgOperator = {
+    role: 'self-service',
+    orgRole: 'org_operator',
+    organizationsEnabled: true,
+    routeNames: ['MyInfo', 'OrgHome', 'OrgUsers', 'OrgLicense', 'OrgDevices', 'OrgDeviceGroups'],
+  }
+  const orgAuditor = {
+    role: 'self-service',
+    orgRole: 'org_auditor',
+    organizationsEnabled: true,
+    routeNames: ['MyInfo', 'OrgHome', 'OrgUsers', 'OrgLicense', 'OrgAudit', 'OrgDevices', 'OrgDeviceGroups'],
   }
   const member = {
     role: 'self-service',
@@ -393,9 +536,20 @@ test('defaultLandingRoute follows the principal matrix and safe explicit redirec
   assert.equal(defaultLandingRoute(orgAdmin, '//evil.example'), '/org')
   assert.equal(defaultLandingRoute(orgAdmin, '/login?redirect=/org'), '/org')
   assert.equal(defaultLandingRoute(orgAdmin), '/org')
+  assert.equal(defaultLandingRoute(orgOperator), '/org')
+  assert.equal(defaultLandingRoute(orgAuditor), '/org')
   assert.equal(defaultLandingRoute(member), '/my/info')
   assert.equal(defaultLandingRoute({ ...orgAdmin, routeNames: ['MyInfo'] }), '/my/info')
   assert.equal(defaultLandingRoute({ ...orgAdmin, routeNames: [] }), '/dashboard')
+  for (const [routeNames, expected] of [
+    [['MyInfo', 'OrgLicense', 'OrgAudit', 'OrgDeviceGroups', 'OrgDevices', 'OrgUsers'], '/org/users'],
+    [['MyInfo', 'OrgLicense', 'OrgAudit', 'OrgDeviceGroups', 'OrgDevices'], '/org/devices'],
+    [['MyInfo', 'OrgLicense', 'OrgAudit', 'OrgDeviceGroups'], '/org/device-groups'],
+    [['MyInfo', 'OrgLicense', 'OrgAudit'], '/org/audit'],
+    [['MyInfo', 'OrgLicense'], '/org/license'],
+  ]) {
+    assert.equal(defaultLandingRoute({ ...orgOperator, routeNames }), expected, routeNames.join(','))
+  }
   assert.equal(defaultLandingRoute({ role: 'admin', organizationsEnabled: true, routeNames: ['*'] }), '/dashboard')
   assert.equal(defaultLandingRoute({ role: 'operator', organizationsEnabled: true, routeNames: ['MyInfo', 'DashboardHome'] }), '/dashboard')
   assert.equal(defaultLandingRoute({ role: 'auditor', organizationsEnabled: true, routeNames: ['MyInfo', 'DashboardHome'] }), '/dashboard')
@@ -425,6 +579,18 @@ test('accessibleLandingRoute keeps tag fallback on a permitted route for every p
   }), '/my/info')
   assert.equal(accessibleLandingRoute({
     role: 'self-service',
+    orgRole: 'org_operator',
+    organizationsEnabled: true,
+    routeNames: ['MyInfo', 'OrgUsers', 'OrgLicense'],
+  }), '/org/users')
+  assert.equal(accessibleLandingRoute({
+    role: 'self-service',
+    orgRole: 'org_auditor',
+    organizationsEnabled: true,
+    routeNames: ['MyInfo', 'OrgLicense'],
+  }), '/org/license')
+  assert.equal(accessibleLandingRoute({
+    role: 'self-service',
     orgRole: 'org_admin',
     organizationsEnabled: true,
     routeNames: ['OrgHome', 'MyInfo'],
@@ -447,6 +613,12 @@ test('accessibleLandingRoute keeps tag fallback on a permitted route for every p
     organizationsEnabled: false,
     routeNames: ['MyInfo'],
   }), '/my/info')
+  assert.equal(accessibleLandingRoute({
+    role: 'self-service',
+    orgRole: 'org_admin',
+    organizationsEnabled: false,
+    routeNames: ['OrgHome', 'MyInfo'],
+  }), '/my/info')
 })
 
 test('safe redirect validation preserves fullPath and query while rejecting loops and external paths', () => {
@@ -465,20 +637,34 @@ test('safe redirect validation preserves fullPath and query while rejecting loop
 })
 
 test('organization roles fail closed and map labels and help keys', () => {
-  assert.deepEqual([...ORG_ROLES], ['org_admin', 'org_member'])
-  assert.equal(isValidOrgRole('org_admin'), true)
-  assert.equal(isValidOrgRole('org_member'), true)
+  assert.deepEqual([...ORG_ROLES], ['org_admin', 'org_operator', 'org_auditor', 'org_member'])
+  for (const valid of ['org_admin', 'org_operator', 'org_auditor', 'org_member']) {
+    assert.equal(isValidOrgRole(valid), true)
+  }
   assert.equal(isValidOrgRole('admin'), false)
   for (const unknown of [undefined, null, '', 'Admin', 'owner', 'constructor']) {
     assert.equal(isValidOrgRole(unknown), false)
     assert.equal(normalizeOrgRole(unknown), 'org_member')
-    assert.equal(orgRoleLabelKey(unknown), 'OrgRoleMember')
-    assert.equal(orgRoleHelpKey(unknown), 'OrgRoleMemberHelp')
+    assert.equal(orgRoleLabelKey(unknown), null)
+    assert.equal(orgRoleHelpKey(unknown), null)
     assert.equal(isOrgAdminRole(unknown), false)
   }
   assert.equal(orgRoleLabelKey('org_admin'), 'OrgRoleAdmin')
+  assert.equal(orgRoleLabelKey('org_operator'), 'OrgRoleOperator')
+  assert.equal(orgRoleLabelKey('org_auditor'), 'OrgRoleAuditor')
+  assert.equal(orgRoleLabelKey('org_member'), 'OrgRoleMember')
   assert.equal(orgRoleHelpKey('org_admin'), 'OrgRoleAdminHelp')
+  assert.equal(orgRoleHelpKey('org_operator'), 'OrgRoleOperatorHelp')
+  assert.equal(orgRoleHelpKey('org_auditor'), 'OrgRoleAuditorHelp')
+  assert.equal(orgRoleHelpKey('org_member'), 'OrgRoleMemberHelp')
   assert.equal(isOrgAdminRole('org_admin'), true)
+  assert.equal(isOrgAdminRole('org_operator'), false)
+  assert.equal(isOrgAdminRole('org_auditor'), false)
+  const keyTr = key => key
+  assert.equal(orgRoleDisplayLabel('org_operator', keyTr), 'OrgRoleOperator')
+  assert.equal(orgRoleDisplayLabel('owner', keyTr), 'owner')
+  assert.equal(orgRoleDisplayLabel('constructor', keyTr), 'constructor')
+  assert.equal(orgRoleDisplayLabel(undefined, keyTr), 'OrgRoleUnknown')
 })
 
 test('tags store fullPath/query and clear org tags on switch or reset', () => {

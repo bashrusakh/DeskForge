@@ -5,7 +5,7 @@
         <el-button :icon="Refresh" :loading="listRes.loading" :disabled="listRes.loading" @click="refreshAll">
           {{ T('Refresh') }}
         </el-button>
-        <router-link :to="addLocation" custom v-slot="{ href }">
+        <router-link v-if="canAddMember" :to="addLocation" custom v-slot="{ href }">
           <el-button type="primary" tag="a" :href="href" @click.prevent="toAdd">{{ T('OrgUsersAddMember') }}</el-button>
         </router-link>
       </template>
@@ -17,6 +17,16 @@
         <span>{{ T('OrgUserListProtectionHint') }}</span>
       </info-hint>
     </div>
+
+    <el-alert
+        v-if="!hasUserMutations"
+        class="org-users__alert"
+        type="info"
+        :closable="false"
+        show-icon
+        role="status"
+        :title="T('OrgUsersReadOnlyNotice')"
+    />
 
     <page-section>
       <filter-bar :fields="filterFields" :filters="listQuery" @filter="handlerQuery" />
@@ -51,7 +61,12 @@
           :columns="columns"
       >
         <template #orgRole="{ row }">
-          <cell-text :text="T(orgRoleLabelKey(row.org_role))" />
+          <div class="org-users__role">
+            <cell-text :text="orgRoleText(row.org_role)" />
+            <info-hint v-if="!isValidOrgRole(row.org_role)" :label="T('OrgRoleUnknown')">
+              <span>{{ T('OrgRoleUnknown') }}</span>
+            </info-hint>
+          </div>
         </template>
         <template #group="{ row }">
           <el-tag>
@@ -93,6 +108,7 @@
     </page-section>
 
     <app-dialog
+        v-if="canResetPassword"
         v-model="resetDialog.visible"
         :title="T('ResetPassword')"
         :loading="resetDialog.submitting"
@@ -131,6 +147,7 @@
     </app-dialog>
 
     <app-dialog
+        v-if="canDeleteUsers"
         v-model="deleteDialog.visible"
         :title="T('OrgUserDeleteTitle')"
         :loading="deleteDialog.submitting"
@@ -186,7 +203,9 @@
   import type { OrgUserStatusBody } from '@/types/api'
   import { loadDirectoryRows } from '@/utils/directoryRows.ts'
   import { orgLocation, type OrgQuery } from '@/utils/orgContext.ts'
-  import { orgRoleLabelKey } from '@/utils/orgRoles.ts'
+  import { ORG_PERMISSION } from '@/utils/orgPermissions.ts'
+  import { isValidOrgRole, orgRoleDisplayLabel } from '@/utils/orgRoles.ts'
+  import { canAccessRoute } from '@/layout/components/menu/sidebarRoutes.ts'
   import { ENABLE_STATUS, DISABLE_STATUS } from '@/utils/common_options'
   import { applyServerSort, createLatestListLoader, sortableColumn, type SortEvent } from '@/utils/serverSort.ts'
   import { requestStatusChange, isValidAccountPassword } from '@/views/user/composables/accountActions.ts'
@@ -260,6 +279,17 @@
   const addLocation = computed(() =>
     orgLocation('OrgUserAdd', orgStore.isGlobalAdmin, orgStore.selectedOrgId, listRouteQuery()))
 
+  const canCreateUsers = computed(() => orgStore.can(ORG_PERMISSION.usersCreate))
+  const canUpdateUsers = computed(() => orgStore.can(ORG_PERMISSION.usersUpdate))
+  const canDeleteUsers = computed(() => orgStore.can(ORG_PERMISSION.usersDelete))
+  const canResetPassword = computed(() => orgStore.can(ORG_PERMISSION.usersPasswordReset))
+  const canAddMember = computed(() =>
+    canCreateUsers.value && canAccessRoute(userStore.route_names, 'OrgUserAdd'))
+  const hasUserMutations = computed(() =>
+    canCreateUsers.value || canUpdateUsers.value || canDeleteUsers.value || canResetPassword.value)
+  const hasRowActions = computed(() =>
+    canUpdateUsers.value || canDeleteUsers.value || canResetPassword.value)
+
   const defaultSort = computed<{ prop?: string; order?: 'ascending' | 'descending' }>(() => ({
     prop: listQuery.sort_by,
     order: listQuery.sort_order === 'desc' ? 'descending' : 'ascending',
@@ -268,19 +298,25 @@
     { key: 'username', label: T('Username'), component: 'el-input' },
     { key: 'email', label: T('Email'), component: 'el-input' },
   ])
-  const columns = computed(() => [
-    { prop: 'username', label: T('Username'), type: 'text' },
-    { prop: 'email', label: T('Email'), type: 'text' },
-    { prop: 'nickname', label: T('Nickname'), type: 'text' },
-    { label: T('OrgUserRoleColumn'), type: 'text', slot: 'orgRole' },
-    { label: T('Group'), type: 'tag', slot: 'group' },
-    { label: T('Status'), type: 'status', slot: 'status' },
-    { prop: 'created_at', label: T('CreatedAt'), type: 'date', slot: 'createdAt' },
-    { prop: 'updated_at', label: T('UpdatedAt'), type: 'date', slot: 'updatedAt' },
-    { prop: 'remark', label: T('Remark'), type: 'text', slot: 'remark' },
-    { label: T('Actions'), type: 'actions', slot: 'rowActions' },
-  ].map(column => sortableColumn(column, [...ORG_USER_SORT_FIELDS])))
+  const columns = computed(() => {
+    const list = [
+      { prop: 'username', label: T('Username'), type: 'text' },
+      { prop: 'email', label: T('Email'), type: 'text' },
+      { prop: 'nickname', label: T('Nickname'), type: 'text' },
+      { label: T('OrgUserRoleColumn'), type: 'text', slot: 'orgRole' },
+      { label: T('Group'), type: 'tag', slot: 'group' },
+      { label: T('Status'), type: 'status', slot: 'status' },
+      { prop: 'created_at', label: T('CreatedAt'), type: 'date', slot: 'createdAt' },
+      { prop: 'updated_at', label: T('UpdatedAt'), type: 'date', slot: 'updatedAt' },
+      { prop: 'remark', label: T('Remark'), type: 'text', slot: 'remark' },
+    ].map(column => sortableColumn(column, [...ORG_USER_SORT_FIELDS]))
+    if (hasRowActions.value) {
+      list.push({ label: T('Actions'), type: 'actions', slot: 'rowActions' })
+    }
+    return list
+  })
 
+  const orgRoleText = (role: unknown): string => orgRoleDisplayLabel(role, T)
   const listErrorText = computed(() => T(listErrorKey.value || ORG_ERROR_FALLBACK))
   const groupErrorText = computed(() => T(groupErrorKey.value || 'OrgUsersGroupDirectoryUnavailable'))
   const formatTime = (value: unknown): string => display.formatDateTime(value, { fallback: '—' })
@@ -368,8 +404,12 @@
       openingForm = false
     }
   }
-  const toAdd = (): Promise<void> => openForm(addLocation.value)
+  const toAdd = (): Promise<void> | undefined => {
+    if (!canAddMember.value) return undefined
+    return openForm(addLocation.value)
+  }
   const toEdit = (row: OrgUserRow): Promise<void> | undefined => {
+    if (!canUpdateUsers.value) return undefined
     const id = parseOrgUserId(row.id)
     if (id === null) return undefined
     return openForm({
@@ -382,7 +422,7 @@
   const confirmingStatus = reactive(new Set<number>())
   const changeStatus = async (row: OrgUserRow): Promise<void> => {
     const id = parseOrgUserId(row.id)
-    if (id === null || !canManage(row) || pendingStatus.has(id) || confirmingStatus.has(id)) return
+    if (!canUpdateUsers.value || id === null || !canManage(row) || pendingStatus.has(id) || confirmingStatus.has(id)) return
     const next = row.status === ENABLE_STATUS ? DISABLE_STATUS : ENABLE_STATUS
     confirmingStatus.add(id)
     let failureKey = ''
@@ -431,6 +471,7 @@
     submitting: false,
   })
   const openResetPassword = (row: OrgUserRow): void => {
+    if (!canResetPassword.value) return
     const id = parseOrgUserId(row.id)
     if (id === null) return
     resetDialog.userId = id
@@ -486,6 +527,7 @@
   const deleteConfirmText = computed(() =>
     T(deleteDialog.mode === 'delete' ? 'OrgUserDeletePermanent' : 'OrgUserDeleteDisable'))
   const openDelete = (row: OrgUserRow): void => {
+    if (!canDeleteUsers.value) return
     const id = parseOrgUserId(row.id)
     if (id === null) return
     deleteDialog.userId = id
@@ -518,13 +560,19 @@
     const manageable = canManage(row)
     const id = parseOrgUserId(row.id)
     return [
-      { id: 'toEdit', label: T('Edit'), run: () => toEdit(row) },
-      { id: 'resetPassword', label: T('ResetPassword'), run: () => openResetPassword(row), disabled: id === null },
+      { id: 'toEdit', label: T('Edit'), run: () => toEdit(row), visible: canUpdateUsers.value, disabled: id === null },
+      {
+        id: 'resetPassword',
+        label: T('ResetPassword'),
+        run: () => openResetPassword(row),
+        visible: canResetPassword.value,
+        disabled: id === null,
+      },
       {
         id: 'changeStatus',
         label: T(row.status === ENABLE_STATUS ? 'OrgUserDisable' : 'OrgUserEnable'),
         run: () => changeStatus(row),
-        visible: manageable,
+        visible: manageable && canUpdateUsers.value,
         disabled: id === null || pendingStatus.has(id) || confirmingStatus.has(id),
         danger: row.status === ENABLE_STATUS,
       },
@@ -532,7 +580,7 @@
         id: 'delete',
         label: T('Delete'),
         run: () => openDelete(row),
-        visible: manageable,
+        visible: manageable && canDeleteUsers.value,
         disabled: id === null,
         danger: true,
       },
@@ -550,6 +598,13 @@
 
 .org-users__alert {
   margin-bottom: var(--space-1);
+}
+
+.org-users__role {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
 }
 
 .org-users__protections {
