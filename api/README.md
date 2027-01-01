@@ -73,8 +73,8 @@ generated from the annotations in the controllers; regenerate them with
 | --- | --- |
 | `/admin/` | Admin UI (SPA) |
 | `/api/admin/*` | Admin UI REST API; public login/config/capability routes, personal/self-service routes, privileged console routes, and flag-gated organization routes |
-| `/api/admin/organization/*` | Stage-2 global organization administration (global administrator only, requires `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`) |
-| `/api/admin/org/*` | Organization portal (25 flag-gated routes): organization administrator own organization or global administrator selected `org_id`; reads, user management, devices/device groups and read-only audit history |
+| `/api/admin/organization/*` | Global organization administration (6 flag-gated routes: list, create, detail, update, disable, delete; global administrator only, requires `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`) |
+| `/api/admin/org/*` | Organization portal (25 flag-gated routes): portal roles (`org_admin`, `org_operator`, `org_auditor`) for their own organization or global administrator selected `org_id`; per-route permission checks; reads, user management, devices/device groups and read-only audit history |
 | `/api/*` | PC client API (login, address book, peers) |
 | `/swagger/*`, `/admin/swagger/*` | Client and admin Swagger docs when the effective `app.show-swagger` setting is 1 (on by default) |
 | `/webclient/` | Web client when `RUSTDESK_API_APP_WEB_CLIENT=1` (on by default); redirects to `/webclient/ui/` |
@@ -170,28 +170,36 @@ admin UI menu is projected from the same role model the API guards
 (`route_names` in the login payload), not a literal copy of its route list:
 some API-only surfaces have no page (server audit, for example), and the account
 directory read backs shared components rather than a page of its own. With
-organizations enabled, a persisted `org_admin` of its own enabled organization
-also gets read-only access to that organization's login history, connection/file
-audit and server audit lists (organization > 0 rows only) through
-the organization portal `/api/admin/org/*` routes below, plus the legacy
-own-organization reads and peer/device-group/device-token mutations described
-here; log deletion and ACL administration remain global-staff administrator
-actions. The portal also exposes own-organization user detail, a read-only user
-group directory, peer list/detail/status/assign/delete and device-group
+organizations enabled, valid organization roles are `org_admin`, `org_operator`,
+`org_auditor` and `org_member` (stored in `users.org_role`). All four are
+ordinary self-service accounts with the normal personal/native capabilities;
+organization roles grant portal permissions only (see
+[Organization portal](#organization-portal)). A persisted `org_admin` of its
+own enabled organization also gets read-only access to that organization's
+login history, connection/file audit and server audit lists (organization > 0
+rows only) through the organization portal `/api/admin/org/*` routes below,
+plus the legacy own-organization reads and peer/device-group/device-token
+mutations described here; log deletion and ACL administration remain
+global-staff administrator actions. The portal also exposes own-organization
+user detail, a read-only user group directory, peer
+list/detail/status/assign/delete and device-group
 list/detail/create/update/delete; injected `org_id` query values are ignored for
-`org_admin`. The legacy peer routes (`GET /api/admin/peer/list`,
+organization principals. The legacy peer routes (`GET /api/admin/peer/list`,
 `GET /api/admin/peer/detail/{id}`,
 `POST /api/admin/peer/update|assign|status|delete|batchDelete`), device groups
 (`/api/admin/device_group/*`) and device API tokens
 (`/api/admin/device_token/*`) keep their stage-4 dual-role behavior for
-`org_admin`; `peer/create` and `peer/import` remain global-staff-only. User
-groups (`/api/admin/group/*`) remain on the existing administrator-only
-global-staff guard: `org_admin` and `org_member` are denied, and no mutation
+`org_admin` and global staff only; the new delegated roles (`org_operator`,
+`org_auditor`) are portal-only and receive `403`, while `peer/create` and
+`peer/import` remain global-staff-only. User groups (`/api/admin/group/*`)
+remain on the existing administrator-only global-staff guard: every
+organization principal (including `org_admin`) is denied, and no mutation
 routes are exposed under `/api/admin/org/group/*`; the portal's
 `GET /api/admin/org/group/list` is a read-only own-organization directory only.
 Admin address books/collections/rules, tags, share records, user tokens, access
 policy, global user administration, license mutations, backup and device-token
-UI surface are not opened in the organization portal. Global staff must supply
+UI surface are not opened in the organization portal; the share-picker
+organization directory remains `org_admin`-only. Global staff must supply
 the validated `org_id` query parameter when creating a user group, device group
 or device API token (missing, malformed, unknown or disabled selections return
 the bounded `101` Params error). With organizations enabled, a created user
@@ -201,8 +209,9 @@ organization-0 user group is created; user-group update writes only the form's
 missing or out-of-scope target returns the not-found envelope without mutating
 the target. Global administrators and operators keep the legacy `GlobalScope`
 for device groups and device tokens, and global administrators keep it for user
-groups. `org_member` is denied on these admin routes, and flag-off keeps the
-original guard and organization-0 user-group behavior.
+groups. `org_member` and accounts lacking the route permission are denied on
+these admin routes, and flag-off keeps the original guard and organization-0
+user-group behavior.
 
 Upgrading from the single `is_admin` flag (schema 309) keeps former admins as
 `admin` and makes every other account `self-service`; the legacy column is
@@ -227,9 +236,80 @@ Shadow logs use fixed route templates and never contain usernames, organization
 names, email, tokens, IPs, request bodies, query strings or raw URLs; the
 default single-tenant baseline has zero unexpected divergences.
 
-With the flag on, the 25 `/api/admin/org/*` routes and the 5 global
+With the flag on, the 25 `/api/admin/org/*` routes and the 6 global
 `/api/admin/organization/*` routes are additive and existing routes keep their
-guards:
+guards.
+
+### Role and permission contract
+
+Organization roles are stored in `users.org_role`; the single mapping is
+`api/model/organization_permissions.go`. Unknown or empty roles hold no
+permissions and fail closed.
+
+| Role | Implemented portal permissions |
+| --- | --- |
+| `org_admin` | All 15: `org.read`, `org.license.read`, `org.users.read`, `org.users.create`, `org.users.update`, `org.users.delete`, `org.users.password_reset`, `org.roles.assign`, `org.devices.read`, `org.devices.update`, `org.devices.assign`, `org.devices.delete`, `org.groups.read`, `org.groups.manage`, `org.audit.read` |
+| `org_operator` | `org.read`, `org.license.read`, `org.users.read`, `org.devices.read`, `org.devices.update`, `org.devices.assign`, `org.devices.delete`, `org.groups.read`, `org.groups.manage` |
+| `org_auditor` | `org.read`, `org.license.read`, `org.users.read`, `org.devices.read`, `org.groups.read`, `org.audit.read` |
+| `org_member` | None; personal surface only; denied all `/api/admin/org/*` routes |
+
+Reserved names (`org.address_book.manage`, `org.settings.manage`) are not
+implemented and appear in no role or payload.
+
+Every `/api/admin/org/*` route maps to exactly one permission:
+
+| Route(s) under `/api/admin/org/` | Required permission |
+| --- | --- |
+| `GET current`, `GET dashboard` | `org.read` |
+| `GET license` | `org.license.read` |
+| `GET users`, `GET users/detail/{id}` | `org.users.read` |
+| `POST users/create` | `org.users.create` |
+| `POST users/update`, `POST users/status` | `org.users.update` |
+| `POST users/delete` | `org.users.delete` |
+| `POST users/changePwd` | `org.users.password_reset` |
+| `GET peer/list`, `GET peer/detail/{id}` | `org.devices.read` |
+| `POST peer/status` | `org.devices.update` |
+| `POST peer/assign` | `org.devices.assign` |
+| `POST peer/delete` | `org.devices.delete` |
+| `GET group/list`, `GET device_group/list`, `GET device_group/detail/{id}` | `org.groups.read` |
+| `POST device_group/create`, `POST device_group/update`, `POST device_group/delete` | `org.groups.manage` |
+| `GET login_log/list`, `GET audit_conn/list`, `GET audit_file/list`, `GET server_audit/list` | `org.audit.read` |
+
+**Guard model.** `OrgGuard` runs first on every `/api/admin/org/*` request: it
+resolves the persisted principal and organization context (global administrator
+with a validated enabled `org_id`, or a self-service account with a valid
+organization role and at least one permission for its own enabled
+organization). Missing/invalid/disabled selections, `org_member`, unknown
+roles, disabled accounts/organizations and anonymous requests return HTTP 200
+envelope `403 NoAccess`. `RequireOrgPermission` then checks the
+mapped permission (global administrators hold every permission implicitly) and
+returns the same `403 NoAccess`. After the permission check, expired-license and
+feature gates run in the documented order. Write paths revalidate the actor's persisted
+role and permission inside the existing locked transaction
+(`ErrOrgPermissionDenied` maps to `403 NoAccess`, with no mutation and no audit
+row): user mutations under the organization UPDATE lock, and device-group
+create/update/delete plus peer assignment under their existing organization
+locks. The shared controllers map this denial for both portal and legacy
+routes: `/api/admin/org/device_group/{create,update,delete}` and
+`/api/admin/device_group/{create,update,delete}`; `/api/admin/org/peer/assign`
+and `/api/admin/peer/assign`. Peer status/delete do not add a new lock: their
+permission is enforced from the persisted role at request start through
+`OrgGuard` + `RequireOrgPermission`, preserving the stage-4 HBBS lifecycle
+fencing.
+
+**Role assignment and target privilege.** A newly created organization user
+defaults to `org_member`; explicitly requesting any other role, or changing an
+existing user's `org_role`, requires `org.roles.assign` (held only by
+`org_admin`; global administrator implicit) and the new role must be in
+`AssignableOrgRoles(actor)` (the actor holds every permission of the target
+role). Updating, changing status of, deleting or resetting the password of
+another organization account also requires the actor's permission set to cover
+the target role's permissions; otherwise the request returns `403 NoAccess`
+with no mutation or audit row. Self role/status/delete changes and
+last-active-`org_admin` protections are unchanged; role changes revoke the
+target's tokens in the same transaction.
+
+### Route contract
 
 | Route | Access and behavior |
 | --- | --- |
@@ -238,6 +318,7 @@ guards:
 | `GET /api/admin/organization/detail/{id}` | Global administrator only; absent and invalid ids use the same not-found response |
 | `POST /api/admin/organization/update` | Global administrator only; optional `name`, `seat_limit` and `status` (`0` disabled with the same revocation as `/disable`, `1` enabled/re-enabled); audited |
 | `POST /api/admin/organization/disable` | Global administrator only; in one audited transaction disables the organization, deletes non-global member sessions/tokens and MFA challenges, revokes active device API tokens and deletes unconsumed device deployments (consumed deployments stay); re-enabling restores none of the revoked credentials or deployments |
+| `POST /api/admin/organization/delete` | Global administrator only; permanently deletes one disabled, unused, non-default organization (`{"id": <uint>}`); see [Organization deletion](#organization-deletion) for preconditions, cleanup, audit and history retention |
 | `GET /api/admin/org/current` | Read-only selected/own organization metadata |
 | `GET /api/admin/org/license` | Read-only license projection: state, expiry, complete known granted and denied license features, quotas and only this organization's usage/seats; device quotas count peers owned by the organization (`peers.organization_id`) with the same managed/assignment predicates as global usage; excludes artifact, hash, scope, license id, public keys and other organizations' usage |
 | `GET /api/admin/org/users` | Read-only paginated organization members; excludes global staff accounts and organization 0; not gated by the `multi_user` feature |
@@ -258,21 +339,50 @@ guards:
 | `GET /api/admin/org/audit_conn/list` | Read-only paginated organization connection audit history (`organization_id > 0` only) with `created_at_unix`; requires `audit` |
 | `GET /api/admin/org/audit_file/list` | Read-only paginated organization file audit history (`organization_id > 0` only); requires `audit` |
 | `GET /api/admin/org/server_audit/list` | Read-only paginated organization server-observed audit history (`organization_id > 0` only); not feature-gated; no delete or export under `/org/` |
-| `POST /api/admin/org/users/create` | `org_admin` own organization or global administrator validated `org_id`; creates a self-service member with org role `org_admin`/`org_member`, an organization-owned group or the organization default group, optional bcrypt password, optional status `1`/`2`; requires `multi_user` unless the activation profile is `off`, rejects enforced expired licenses, enforces seat and global user quotas, audited |
+| `POST /api/admin/org/users/create` | Portal actor with `org.users.create` for its own organization or global administrator validated `org_id`; creates a self-service member with a valid org role (default `org_member`; non-default role requires `org.roles.assign` and an assignable role), an organization-owned group or the organization default group, optional bcrypt password, optional status `1`/`2`; requires `multi_user` unless the activation profile is `off`, rejects enforced expired licenses, enforces seat and global user quotas, audited |
 | `POST /api/admin/org/users/update` | Optional `username`, `email`, `nickname`, `remark`, `group_id` and `org_role` pointers; status, global role and `organization_id` are not writable; self organization-role changes and last-active-`org_admin` demotion are refused; organization-role changes revoke target tokens in the same transaction; audited |
 | `POST /api/admin/org/users/status` | Sets status `1` enabled or `2` disabled/blocked; self status changes and disabling the last active `org_admin` are refused; disabling revokes all target sessions/tokens in the same transaction; audited |
 | `POST /api/admin/org/users/delete` | Default disables the member and revokes target sessions/tokens while keeping the row and owned data; `permanent: true` refuses verified device assignments, rechecks under locking, otherwise deletes tokens, MFA challenges, third-party bindings, address books, collections, collection rules, user grants and the account and clears non-verified peer owners preserving `assignment_state`; audited |
 | `POST /api/admin/org/users/changePwd` | Sets a 4–32 character bcrypt password hash and revokes all target sessions/tokens in the same transaction; audited |
 
+### Organization deletion
+
+`POST /api/admin/organization/delete` (`ClassGlobalAdmin`, flag-on only)
+accepts JSON `{"id": <uint>}`. Missing/zero id returns bounded `101`
+`organization id is required`; a missing organization returns `101` Item not
+found; non-global callers receive `403 NoAccess`; flag-off returns HTTP 404.
+Under the organization UPDATE lock it requires the organization to be disabled
+(`101 organization must be disabled before deletion`), rejects the lowest-id
+(default) organization (`101 default organization cannot be deleted`), and
+requires the organization to be empty (`101 organization is not empty`):
+no self-service users of any status, no peers of any match state, no device
+groups, no device API tokens (including revoked) and no device deployments, and
+its user groups must consist of exactly one provisioned default group and one
+share group (extra, missing or retyped groups reject). In the same transaction
+it deletes `user_group_rules` referencing those groups as source or target and
+group-grantee `device_group_grants`, deletes the two groups and the
+organization row, and writes one server-observed audit entry action
+`organization_delete` at organization `0`, `ObjectId` = deleted id, context
+`deleted_groups=<n> removed_rules=<n> removed_grants=<n>`. Rejected
+preconditions write no audit; an audit failure rolls back everything. No
+cascade delete is offered. Historical `login_logs`, `audit_conns`, `audit_files`
+and `server_audits` rows keep their original `organization_id` and remain
+visible to global staff under existing legacy log/audit permissions (global
+administrator; global operator for login logs; global auditor for
+login/audit/server audit), never through an organization portal because the
+organization is gone. See
+[organization portal operations](../docs/runbooks/organization-portal.md#disable-re-enable-or-delete).
+
 Organization scope is derived from the persisted principal on every request
 (`users.organization_id`, `users.org_role`, global `users.role`), never from
 JWTs, headers, bodies, query values or path values, and the actor is revalidated
-from the persisted database row inside the locked transaction. An `org_admin`
-addresses only its own organization and any injected `org_id` is ignored. A
-global administrator must select an existing enabled organization through the
-validated `org_id` query parameter; missing, malformed, unknown or disabled
-selections are denied and there is no all-organizations mode. Global
-operators/auditors, `org_member` accounts and anonymous requests are denied.
+from the persisted database row inside the locked transaction. A self-service
+portal principal addresses only its own organization and any injected `org_id`
+is ignored. A global administrator must select an existing enabled organization
+through the validated `org_id` query parameter; missing, malformed, unknown or
+disabled selections are denied and there is no all-organizations mode. Global
+operators/auditors, `org_member` accounts, accounts lacking the route permission
+and anonymous requests are denied with `403 NoAccess`.
 Disabled organizations reject their members and sessions until re-enabled by a
 global administrator through update status `1`; re-enabling does not restore
 revoked tokens. Global staff accounts (`admin`, `operator`, `auditor`) are
@@ -280,8 +390,8 @@ excluded from organization lists, seats and attribution and are unreachable
 through every organization user route with the same not-found response as a
 missing or foreign account. Hidden `role` injection is rejected, injected
 `organization_id`/`org_id` values are ignored, groups must belong to the
-organization, and an `org_admin` cannot change its own organization role,
-status or delete itself. At least one active `org_admin` per organization is
+organization, and members cannot change their own organization role, status or
+delete themselves. At least one active `org_admin` per organization is
 preserved under concurrent demotion, disable and deletion. These self- and
 last-admin protections, together with the seat rules below, apply to the
 organization administration routes (`/api/admin/org/users/*`) and
@@ -308,7 +418,7 @@ profile `off` every feature gate is a no-op. Audit reads are GET-only and
 organization-scoped: foreign-organization and organization-0 rows are excluded,
 and there are no delete, batchDelete or detail routes under `/api/admin/org/`
 for audit tables; existing `/api/admin/{login_log,audit_conn,audit_file,server_audit}/delete|batchDelete`
-routes remain global-administrator-only (`org_admin` receives `403`). Admin
+routes remain global-administrator-only (organization principals receive `403`). Admin
 address books/collections/rules, tags, share records, user-token administration,
 access control, global user administration, license mutations, backup and
 device-token UI are not opened by the organization portal; the legacy
@@ -317,70 +427,124 @@ mutation endpoint is added; the existing mixed-organization batch behavior on
 legacy peer/log routes is preserved.
 
 The login and current-user payloads add optional `organizations_enabled`,
-`organization_id` and `org_role` fields populated only while the flag is on;
-flag-off JSON stays byte-identical. With the flag on, `route_names` adds the
-organization portal routes (`OrgHome`, `OrgUsers`, `OrgUserAdd`, `OrgUserEdit`,
-`OrgLicense`, `OrgAudit`, `OrgDevices`, `OrgDeviceGroups`) to a persisted
-`org_admin`'s self-service projection, keeps `org_member` on the personal
-surface, keeps global `admin` at `["*"]`, and leaves operator/auditor unchanged.
-The console landing/deep-link contract uses this projection: a flag-on
-`org_admin` lands on `OrgHome`, `org_member` on the personal surface and global
-roles on the dashboard; unauthenticated redirects preserve the full intended
-path including query, and `org_admin` URLs never carry `org_id`.
+`organization_id`, `org_role`, `org_permissions` and `org_assignable_roles`
+fields only while the flag is on; flag-off JSON stays byte-identical and omits
+all of them. While the flag is on:
 
-For those organization routes and provisioning paths, seats count only enabled
-self-service members with `org_role` `org_admin` or `org_member`; disabled
-accounts and global staff do not occupy seats. A positive organization
-`seat_limit` is a hard ceiling (`0` means no organization-specific limit). The
-global license `users` quota counts every user row, including disabled accounts
-and global staff, and remains the authoritative ceiling even when `seat_limit`
-allows. New users through those routes or provisioning and enabled transitions
-are checked inside the locked transaction with a transaction-aware count;
-lowering `seat_limit` blocks only new seats/enables and never prevents
-disabling/deleting a member.
+- Every self-service account with a valid organization role receives
+  `organizations_enabled: true`, `organization_id` and `org_role`.
+- `org_permissions` lists the role's canonical permission strings when the set
+  is non-empty (`org_admin`, `org_operator`, `org_auditor`); it is omitted for
+  `org_member`, unknown roles, global staff and flag-off.
+- `org_assignable_roles` is present only when the actor may assign roles:
+  `org_admin` and global administrators receive all valid roles in canonical
+  order; `org_operator`, `org_auditor`, `org_member` and global
+  operator/auditor omit it. Global administrators receive no `org_permissions`
+  field; the Admin UI treats global administrators as holding every permission.
+- `route_names` adds the organization portal route names allowed by the
+  persisted role's permissions (`OrgHome` = `org.read`, `OrgUsers` =
+  `org.users.read`, `OrgUserAdd` = `org.users.create`, `OrgUserEdit` =
+  `org.users.update`, `OrgLicense` = `org.license.read`, `OrgAudit` =
+  `org.audit.read`, `OrgDevices` = `org.devices.read`, `OrgDeviceGroups` =
+  `org.groups.read`) to the self-service projection. `org_member` and roles
+  with no portal permission stay on the personal surface; global `admin` stays
+  `["*"]`; global operator/auditor projections are unchanged.
+
+The console landing/deep-link contract uses this projection: an organization
+principal lands on `OrgHome` when present (otherwise its first permitted org
+route, otherwise the personal surface), `org_member` on the personal surface
+and global roles on the dashboard. Unauthenticated redirects preserve the full
+intended path including query, and organization principal URLs never carry
+`org_id`; only global administrators send `org_id`.
+
+For those organization routes and provisioning paths, seats count every enabled
+self-service member whose `org_role` is valid (`org_admin`, `org_operator`,
+`org_auditor`, `org_member`; `OrgRoleOccupiesSeat` / `OrgSeatRoles` are kept
+separate from member-list filters); disabled accounts and global staff do not
+occupy seats. A positive organization `seat_limit` is a hard ceiling (`0` means
+no organization-specific limit). The global license `users` quota counts every
+user row, including disabled accounts and global staff, and remains the
+authoritative ceiling even when `seat_limit` allows. New users through those
+routes or provisioning and enabled transitions are checked inside the locked
+transaction with a transaction-aware count; lowering `seat_limit` blocks only
+new seats/enables and never prevents disabling/deleting a member.
 Mutation routes require the `multi_user` feature unless the activation profile
-is `off`; reads stay available. With commercial enforcement active, an
-`expired` license state after grace rejects all five organization user
-mutations before the feature check and new-user provisioning atomically with
-the bounded `license_expired` entitlement code (`402`) and message, without
-revoking existing sessions; a non-expired license missing `multi_user` remains
-the bounded `feature_not_included` `402` rejection, and the `grace` state
-remains allowed. With the profile `off`, a stored expired license does not
-restrict mutations or provisioning. Rejected organization user mutations write
-no mutation, user or token changes and no `organization_user_*` audit rows; a
+is `off`; reads stay available. Rejected organization user mutations write no
+mutation, user or token changes and no `organization_user_*` audit rows; a
 global administrator's validated organization selection is still recorded by
 the existing stage-2 `organization_select` audit before the mutation guards
 run. A failed `organization_user_*` audit write rolls back the mutation and
-token changes. Errors use the admin envelope: context/actor
-denial `403`, missing/foreign/global-staff target and bounded validation fixed
-messages `101`, seat/global quota `409` with bounded messages that disclose no
-usage counts or other-organization data, entitlement/expiry `402`, and database
-failures a generic `500` with server-side logging only. Server-observed audit
-actions are `organization_user_create`, `organization_user_update`,
+token changes. Errors use the admin envelope: context, permission,
+target-privilege and role-assignment denial `403 NoAccess`, missing/foreign/
+global-staff target and bounded validation fixed messages `101`, seat/global
+quota `409` with bounded messages that disclose no usage counts or
+other-organization data, entitlement/expiry `402`, and database failures a
+generic `500` with server-side logging only. Server-observed audit actions are
+`organization_user_create`, `organization_user_update`,
 `organization_user_status`, `organization_user_delete` and
 `organization_user_password_reset`; contexts carry only typed transitions,
 field-change markers, counts and modes, never usernames, email, passwords,
 tokens, IPs or request payloads.
 
+### License expiry matrix
+
+The Q10-A scope is preserved; the server evaluates the effective license state
+on every mutation and is authoritative. Reads, login, existing sessions/tokens
+and `/org/license` remain available under an expired license, and expiry never
+revokes sessions/tokens. `grace` is treated as within expiry; the profile `off`
+ignores a stored expired license (`enforced=false`); renewal restores
+mutations without revoking sessions. A disabled organization returns
+`403 NoAccess` before expiry and feature checks.
+
+| Condition | Behavior |
+| --- | --- |
+| `expired` after grace, enforced | `/api/admin/org/users/{create,update,status,delete,changePwd}`, `/api/admin/org/device_group/create` and `/api/admin/org/peer/assign` reject atomically with bounded `402 license_expired` (`license expired`) before feature checks; default-organization provisioning (OAuth/LDAP), peer/device creation, device API token creation and the shared expired-license mutation guard also reject without partial state or `organization_user_*` audit. A rejected device CLI assignment reports the `device: license expired` line, changes no device and records one bounded `device_cli` rejection audit with `cause=license_expired`. |
+| `expired` after grace, enforced, feature-gated routes | Because the expired state carries the Free-tier feature set, `GET /org/group/list`, `/org/device_group/{list,detail,update,delete}`, `/org/audit_conn/list` and `/org/audit_file/list` return bounded `402 feature_not_included` (`feature not included in the current license`), not `license_expired`. `/org/device_group/create` keeps the expiry check before the feature check. |
+| `expired` after grace, enforced, allowed remediation | `/org/peer/status`, `/org/peer/delete`, all reads, login/current, license projection and global `/api/admin/organization/*` create/update/disable/delete remain available. |
+| `valid` or `grace` | Normal feature and quota checks apply; a missing `multi_user`/`device_groups`/`audit` feature returns `402 feature_not_included`. |
+| `expired` with profile `off` | Stored expired license ignored; all routes behave as before with `enforced=false`. |
+
+Rejected mutations write no user/device rows or token changes and no
+`organization_user_*` audit (except the bounded device CLI rejection audit
+above). See
+[License expiry and organization operations](../docs/DEPLOYMENT.md#license-expiry-and-organization-operations)
+and the [runbook](../docs/runbooks/organization-portal.md#verify-and-remediate-license-expiry).
+
 With `App.OrganizationsEnabled=true`, public self-service registration
 (`POST /api/admin/user/register`) is closed with the existing `RegisterClosed`
-response and creates no account. New LDAP and OAuth users are provisioned into
-the lowest-id (default) organization as self-service `org_member` accounts with
-that organization's `DefaultGroupIdFor` group through one shared locked
-provisioning helper covering expiry, seats and the global user quota; the
-default organization must exist and be enabled (if it is disabled, or the
-organization or its default group is missing, provisioning fails without
-falling back to another enabled organization). OAuth creates its `UserThird`
-row in the same transaction, and LDAP admin-group
-membership never creates a global administrator or organization administrator
-while the flag is on. LDAP synchronization of an existing account refreshes
-only directory profile fields and preserves the stored role, status and
-organization membership; it cannot lift a local block or bypass organization
-seat limits.
+response (`Register closed.`) and creates no account. `UserService.RegistrationAvailable()`
+is the single helper used by both `POST /api/admin/user/register` and
+`GET /api/admin/login-options`: it returns `false` while organizations are
+enabled regardless of `app.register`, and returns `app.register` while the flag
+is off. Thus `/api/admin/login-options` reports `register: false` flag-on even
+when `app.register` is true; `app.register` remains relevant only flag-off.
+New LDAP and OAuth users are provisioned into the lowest-id (default)
+organization as self-service `org_member` accounts with that organization's
+`DefaultGroupIdFor` group through one shared locked provisioning helper covering
+expiry, seats and the global user quota; the default organization must exist
+and be enabled (if it is disabled, or the organization or its default group is
+missing, provisioning fails without falling back to another enabled
+organization). OAuth creates its `UserThird` row in the same transaction, and
+LDAP admin-group membership never creates a global administrator or
+organization administrator while the flag is on. LDAP synchronization of an
+existing account refreshes only directory profile fields and preserves the
+stored role, status and organization membership; it cannot lift a local block
+or bypass organization seat limits.
 With the flag off, registration, LDAP and OAuth provisioning keep their legacy
 single-tenant behavior.
 
-Stage 5 adds the additive organization portal reads, including
+### Disabled-organization login
+
+After a valid username/password for an enabled account in a disabled
+organization, `POST /api/admin/login` returns HTTP 200 envelope
+`{"code":101,"message":"organization is disabled","data":null}` with no
+organization or user detail. Wrong password keeps `UsernameOrPasswordError`
+(code `110` while CAPTCHA is required, otherwise `101`), a disabled user keeps
+`UserDisabled`, and flag-off ignores organization status. OIDC and 2FA flows
+are unchanged. The login UI recognizes only this bounded message and shows a
+localized inline alert that clears on edited resubmit.
+
+Stage 5/6 add the additive organization portal reads, including
 `GET /api/admin/org/users/detail/{id}`, the read-only own-organization group
 directory, devices/device groups and read-only audit history; no batch user
 mutation endpoint is added. The existing `AllByIDsInScope` mixed-organization
@@ -395,9 +559,14 @@ device groups, device API tokens, the device deploy/deploy-policy/CLI APIs, and
 device attribution on `peers.organization_id`) remains organization-isolated
 while the flag is on. Known residual gaps include OAuth existing-account email
 matching that can link a provider identity to an existing account in another
-organization, remaining `DefaultGroupIdFor`/group assignment paths, and the
-multi-organization public-registration policy boundary; the existing OAuth
-email-match semantics are intentionally unchanged.
+organization and remaining `DefaultGroupIdFor`/group assignment paths; the
+existing OAuth email-match semantics are intentionally unchanged, and public
+registration is closed while organizations are enabled. Organization
+administrator MFA policy (`app.require-org-admin-mfa`) is described under
+[Account 2FA](#account-2fa); operations are in
+[Organization portal operations](../docs/runbooks/organization-portal.md) and
+verification evidence in
+[Organization portal stage 6 evidence](../docs/evidence/org-portal-stage6/README.md).
 
 ## Peer organization and lifecycle (stage 4)
 
@@ -1149,7 +1318,7 @@ supported assignment fields in one transaction. With organizations enabled the
 transaction takes organization SHARE, re-checks the presenting token SHARE
 (active, same enabled organization O), resolves `user_name` by
 `username_key = CanonicalIdentityKey(name)` among self-service accounts of O
-with an organization role (`org_admin`/`org_member`; missing or ambiguous
+with any valid organization role (missing or ambiguous
 aborts the whole request) and `device_group_name` by exact name among device
 groups of O (missing or ambiguous aborts), then locks the peer row. An
 organization-0 peer is claimed into O only when its existing owner and device
@@ -1299,13 +1468,22 @@ Password and OIDC login enforce the same account factor for all clients.
 | Admin login | `mfa_required` and short-lived `challenge` instead of a token; complete via `POST /api/admin/login/2fa`. |
 | Native login | RustDesk `email_check` / `tfa_check`, then `email_code` with `tfaCode` and opaque `secret`. Challenge includes an empty `access_token` for the Rust decoder. |
 | Required admin enrollment | With `RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true`, independent password/OIDC login in the admin panel returns `mfa_required`, enrollment-only `challenge` and `enrollment` (QR, manual secret, encrypted proof). Submit `challenge`, `proof` and six-digit `code` to the same endpoint. Only recovery codes are returned; sign in again for a token. |
+| Required org-admin enrollment | While organizations are enabled and `RUSTDESK_API_APP_REQUIRE_ORG_ADMIN_MFA=true` (`app.require-org-admin-mfa`), the same enrollment challenge applies to persisted self-service `org_admin` accounts on web password and web OIDC login. Native password/OIDC login fails with the enrollment-required message until the account enrolls in the admin panel. `org_member`, `org_operator` and `org_auditor` remain voluntary. |
 
 Unenrolled administrators under mandatory policy cannot use password-only API
 sessions or delegated SSO; native login directs them to admin-panel enrollment.
-The policy covers the `admin` role only: operator and auditor accounts are not
-subject to it, and extending it is a separate product decision. Status returns
-`required`, disabling required MFA is rejected, and local reset requires fresh
-enrollment.
+There are two independent policies: `app.require-admin-mfa` covers the global
+`admin` role only (global operator/auditor are not subject), while
+`app.require-org-admin-mfa` covers persisted self-service `org_admin` only while
+organizations are enabled. Both use `SECRET_ENCRYPTION_KEY`; the org policy is
+a product setting exposed only flag-on, defaults to `false`, requires a recent
+full global-admin session and audit for mutation, and cannot be enabled without
+the key. `MandatoryMFARequired` is the single predicate; status
+(`GET /api/admin/user/2fa`) returns `required` from it, disabling required MFA
+is rejected (`ErrMFARequiredByPolicy`), pre-policy sessions/tokens are blocked
+by `InfoByAccessTokenChecked`, and local operator reset (`apimain reset-2fa`)
+remains the break-glass path. Config doctor reports the effective org policy
+source and warns when it is disabled or the key is missing.
 
 Authenticated setup endpoints: `/api/admin/user/2fa`; recovery-code regeneration:
 `POST /api/admin/user/2fa/recovery`.
@@ -1326,7 +1504,8 @@ Authenticated setup endpoints: `/api/admin/user/2fa`; recovery-code regeneration
   solely by policy may become usable until expiry. API session revocation does
   not revoke stateless HBBS JWTs or close active remote-control sessions.
 
-Operational steps: [Deployment](../docs/DEPLOYMENT.md#two-factor-authentication).
+Operational steps: [Deployment](../docs/DEPLOYMENT.md#two-factor-authentication)
+and [Enable organization administrator MFA](../docs/runbooks/organization-portal.md#enable-organization-administrator-mfa).
 
 ## Backup export and restore
 
@@ -1407,7 +1586,7 @@ them.
 | `build` | `version`, `commit`, `beta` and the uptime of the running process. |
 | `schema` | `expected` (the schema version this build migrates to) and `current` with `current_known` (the version the database records). |
 | `environment` | One entry per tracked operator setting: `name`, `purpose` and `set`. **A value is never reported**, not for a secret and not for any other setting. |
-| `features` | The optional features that are disabled and the settings that need an operator decision, including the artifact storage mode and its backup coverage (local roots are included; S3 is external). |
+| `features` | The optional features that are disabled and the settings that need an operator decision, including the artifact storage mode and its backup coverage (local roots are included; S3 is external), the administrator MFA policy, and while organizations are enabled the organization administrator MFA policy (including missing `SECRET_ENCRYPTION_KEY` and the effective setting source). |
 | `deployment` | The deployment checks that affect an upgrade: the deployment mount, listener ports (invalid settings and metrics ports that reuse one) and the schema state. |
 | `summary` | The finding counts by severity. |
 
@@ -1789,8 +1968,11 @@ their sources, fallback, lock and restart-pending state for the catalog.
 Infrastructure and secrets are excluded. Existing endpoints are unchanged.
 
 The catalog includes panel title, web client and API documentation availability, connection
-and builder endpoints, registration, administrator MFA policy, CAPTCHA/ban
-thresholds and API session lifetime. The catalog also supports the same-origin WebSocket gateway, trusted reverse proxy addresses, and outgoing OAuth HTTP proxy configuration without credentials. Standalone locks the gateway, direct WebSocket endpoint, reverse-proxy trust and deployment-managed API address. Legacy authenticated outbound proxy URLs are deployment-managed and redacted. Native policy, LDAP and OAuth provider editing remain in their separate mechanisms.
+and builder endpoints, registration, global administrator MFA policy, the
+organization administrator MFA policy (`app.require-org-admin-mfa`, catalogued
+and mutable only while organizations are enabled), CAPTCHA/ban thresholds and
+API session lifetime. Enabling either MFA policy requires `SECRET_ENCRYPTION_KEY`.
+The catalog also supports the same-origin WebSocket gateway, trusted reverse proxy addresses, and outgoing OAuth HTTP proxy configuration without credentials. Standalone locks the gateway, direct WebSocket endpoint, reverse-proxy trust and deployment-managed API address. Legacy authenticated outbound proxy URLs are deployment-managed and redacted. Native policy, LDAP and OAuth provider editing remain in their separate mechanisms.
 
 Administrators can stage a single override with
 `POST /api/admin/config/product_settings/save` (JSON `name`, `value`), or remove
@@ -1803,7 +1985,8 @@ rolls back the write. Neither endpoint mutates the running configuration.
 In the bundled s6 API service, a fresh admin login can request an API-only restart via `POST /api/admin/config/product_settings/apply`. It validates the complete staged configuration, audits the request and stops accepting new writes while HTTP responses drain. HBBS/HBBR are not restarted. Browser gateway sessions may disconnect. The product settings read response includes `settings`, API `generation`, `restart_available` and configured standalone `domain`; clients can confirm the new generation and active values after reconnecting. For manually supervised APIs, restart through the operator's process manager.
 
 For local recovery, remove an override with
-`/app/apimain reset-product-setting app.require-admin-mfa` (or explicitly
+`/app/apimain reset-product-setting app.require-admin-mfa` or
+`/app/apimain reset-product-setting app.require-org-admin-mfa` (or explicitly
 `reset-product-setting all`) in the API container working directory, then
 restart the API. Reset restores the current deployment fallback; it never
 writes or changes deployment secrets. Invalid stored settings prevent API

@@ -80,6 +80,83 @@ Admin API calls go through the shared generated client in
 - `isAdminApiError` identifies a rejection the client already surfaced, so a
   call site can distinguish it from an unexpected JS error before logging.
 
+## Organization portal and management
+
+When `organizations_enabled` is true, the UI projects two flag-gated areas;
+both are absent with the flag off, including for a wildcard global admin:
+
+- **Organization portal** at `/org/*`: `OrgHome`, `OrgUsers` (`/org/users`),
+  hidden `OrgUserAdd`/`OrgUserEdit` routes (`/org/users/add`,
+  `/org/users/edit/:id`), `OrgLicense`, `OrgAudit`, `OrgDevices` and
+  `OrgDeviceGroups`, under the Organization menu. Menu entries and routes come
+  from `route_names`; landing derives from the permitted org routes (`OrgHome`
+  first, otherwise the first permitted org route, otherwise the personal
+  surface). `org_member` makes no org-context API call and stays on the personal
+  surface; `utils/orgRoles.ts` holds the `org_admin`/`org_operator`/
+  `org_auditor`/`org_member` catalog (unknown roles show their raw value).
+- **Global organization management** at `/admin/organizations`
+  (`AdminOrganizations`/`OrganizationList`, menu **Organizations**):
+  global-admin-only list with pagination, create/edit (`name` 1–128 trimmed,
+  `seat_limit` ≥ 0), disable/re-enable confirmations (including the
+  lowest-id/default-organization provisioning warning), and delete for disabled
+  rows with typed-name confirmation and inline server-precondition mapping.
+  Non-global principals and flag-off return `/404` with no API calls. The
+  header organization switcher keeps its all-organizations loader; the
+  management list uses its own paginated loader and refreshes both the list and
+  switcher caches after mutations.
+
+Login/current responses populate `org_permissions` and `org_assignable_roles`
+(see [API contract](../api/README.md#role-and-permission-contract)). The user
+and org stores persist them with identity/role reset. `store/org.ts` exposes
+`can(permission) = isGlobalAdmin || org_permissions.includes(permission)` and
+`isOrgPrincipal` (flag-on self-service account with valid role/id and non-empty
+permissions, equivalently an org route in `route_names`). Org views use `can()`
+to hide or disable creation, edit, status, delete, password-reset, device,
+device-group and role controls while keeping read-only lists and detail views;
+role select options come from `org_assignable_roles` (read-only fallback when
+absent). The server remains the authority for every operation. Only a global
+administrator sends `org_id`; organization principals never send it.
+
+Additional stage-6 UI surfaces:
+
+- `AdminMfaWarning` and `MfaSettings` use the server `required` status and the
+  principal (`admin` via `app.require-admin-mfa`; flag-on `org_admin` via
+  `app.require-org-admin-mfa`); non-subjects see no warning. Login handles the
+  enrollment challenge/recovery flow and shows the localized inline
+  `LoginOrganizationDisabled` alert only for the bounded server `101` message
+  `organization is disabled`, clearing it when the user edits the form.
+- `ProductSettingsEditor` shows the `app.require-org-admin-mfa` Security row and
+  the registration org-closed help only while organizations are enabled;
+  flag-off settings are unchanged.
+- A shared `OrgLicenseExpiredBanner` renders once in the layout above org views
+  except `OrgHome`/`OrgLicense`, which keep their own license presentation;
+  links preserve the global admin's `org_id`. Cached license state never
+  pre-disables controls; 402 responses remain authoritative.
+- The disabled-organization gate distinguishes a known-disabled org from an
+  unknown one; a global administrator gets the management link to
+  `/admin/organizations`, while an org principal keeps the forbidden/disabled
+  gate.
+
+### Organization UI tests and evidence
+
+```bash
+(cd admin-ui && bun test --isolate --parallel --timeout 120000 tests/*.test.mjs)
+# Browser + visual (mock API; no running Go API/Docker needed)
+(cd admin-ui && bun run build)
+(cd api/swagger-ui && bun install --frozen-lockfile --ignore-scripts && bun run build)
+TZ=UTC bash tests/admin_ui_browser.sh
+# Base/head comparison using the stage-6 base 5360b955 dist:
+TZ=UTC DESKFORGE_VISUAL_BASE_DIST=/path/to/5360b955/admin-ui/dist \
+  DESKFORGE_VISUAL_OUTPUT=/tmp/opencode/stage6-visual bash tests/admin_ui_browser.sh
+```
+
+`TZ=UTC` is required for reproducible visual date assertions (the host timezone
+affects pre-existing access visual checks). The browser suite runs mocked-API
+Playwright scenarios (Admin UI, organization browser, Swagger, and server/list/
+access/table/organization visual matrices) in Chromium. The full stage 6
+organization matrix, selected screenshots, counts and limitations are recorded
+in [Stage 6 organization portal evidence](../docs/evidence/org-portal-stage6/README.md).
+
 ## Layout
 
 - `src/views/` — page modules
