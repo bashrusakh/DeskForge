@@ -243,8 +243,12 @@ export const captcha = () =>
 export const verifyMFA = (body: MfaVerifyBody) =>
   adminRequest(signal => adminApi.POST('/admin/login/2fa', { body, signal }))
 
+// The login page renders login failures itself (including the bounded
+// disabled-organization message), so the shared toast is suppressed here.
 export const userLogin = (body: LoginBody) =>
-  adminRequest(signal => adminApi.POST('/admin/login', { body, signal }))
+  adminRequest(signal => adminApi.POST('/admin/login', { body, signal }), {
+    skipErrorMessage: true,
+  })
 
 export const userLogout = () =>
   adminRequest(signal => adminApi.POST('/admin/logout', { signal }), {

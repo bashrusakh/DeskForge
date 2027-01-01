@@ -37,21 +37,30 @@
       </el-form>
 
       <template v-else>
+        <el-alert
+            v-if="organizationDisabled"
+            class="login-alert"
+            type="error"
+            role="alert"
+            :closable="false"
+            show-icon
+            :title="T('LoginOrganizationDisabled')"
+        />
         <div v-if="loginOptionsState !== 'ready'" class="login-options-status" role="status">
           <p>{{ T(loginOptionsState === 'error' ? 'LoginOptionsFailed' : 'LoginOptionsLoading') }}</p>
           <el-button v-if="loginOptionsState === 'error'" :disabled="loginBusy" @click="loadLoginOptions(false)">{{ T('Retry') }}</el-button>
         </div>
         <el-form v-if="loginOptionsState !== 'ready' || !disablePwd" label-position="top" class="login-form" @submit.prevent="login" :disabled="loginBusy">
           <el-form-item :label="T('Username')">
-            <el-input v-model="form.username" autocomplete="username" class="login-input"></el-input>
+            <el-input v-model="form.username" autocomplete="username" class="login-input" @input="clearOrganizationDisabled"></el-input>
           </el-form-item>
 
           <el-form-item :label="T('Password')">
             <el-input v-model="form.password" type="password" autocomplete="current-password" show-password
-                      class="login-input"></el-input>
+                      class="login-input" @input="clearOrganizationDisabled"></el-input>
           </el-form-item>
           <el-form-item :label="T('Captcha')" v-if="captchaRequired">
-            <el-input v-model="form.captcha" :disabled="captchaState !== 'ready'" class="login-input"/>
+            <el-input v-model="form.captcha" :disabled="captchaState !== 'ready'" class="login-input" @input="clearOrganizationDisabled"/>
             <div class="captcha-actions">
               <img v-if="captchaCode" :src="captchaCode.b64" class="captcha" :alt="T('Captcha')" @error="invalidateCaptcha"/>
               <span v-if="captchaState !== 'ready'" role="status">{{ T(captchaState === 'error' ? 'LoginCaptchaFailed' : 'DashboardLoading') }}</span>
@@ -91,6 +100,7 @@
   import { loginOptions, captcha } from '@/api/client'
   import { consumeOidcRedirect, getCode, removeCode } from '@/utils/auth'
   import { defaultLandingRoute, readAuthRedirect } from '@/utils/orgContext'
+  import { isOrganizationDisabledLoginError, loginFailureMessage } from './loginErrors'
 
   interface LoginForm {
     username: string
@@ -168,6 +178,10 @@
   const mfaRecovery = ref<string[]>([])
   const mfaBusy = ref(false)
   const loginBusy = ref(false)
+  const organizationDisabled = ref(false)
+  const clearOrganizationDisabled = () => {
+    organizationDisabled.value = false
+  }
 
   const acceptLogin = (res: LoginOutcome | undefined) => {
     if (res?.mfa_required && res.challenge) {
@@ -218,13 +232,21 @@
     if (loginBusy.value || mfaChallenge.value || (loginOptionsState.value === 'ready' && disablePwd.value) ||
         (captchaRequired.value && (captchaState.value !== 'ready' || !form.captcha.trim()))) return
     loginBusy.value = true
+    clearOrganizationDisabled()
     try {
       const res = await userStore.login({ ...form }).catch(e => e)
       if (res?.token || res?.mfa_required) {
         acceptLogin(res)
-      } else if (res?.code === 110 || captchaRequired.value) {
-        captchaRequired.value = true
-        await loadCaptcha()
+      } else if (isOrganizationDisabledLoginError(res)) {
+        organizationDisabled.value = true
+        if (captchaRequired.value) await loadCaptcha()
+      } else {
+        const message = loginFailureMessage(res)
+        if (message) ElMessage({ message, type: 'error', duration: 5 * 1000 })
+        if (res?.code === 110 || captchaRequired.value) {
+          captchaRequired.value = true
+          await loadCaptcha()
+        }
       }
     } finally {
       loginBusy.value = false
@@ -483,6 +505,11 @@ h2 {
 .login-form,
 .login-options-status {
   margin-bottom: 20px;
+}
+
+.login-alert {
+  margin-bottom: var(--space-4);
+  text-align: start;
 }
 
 .login-input { width: 100%; }

@@ -12,6 +12,8 @@ import {
   isOrgRouteName,
   isSafeInternalPath,
   matchesOrgId,
+  organizationGateStatus,
+  organizationsManagementLocation,
   orgLocation,
   orgScopeQueryFor,
   orgScoped,
@@ -158,6 +160,60 @@ test('route filtering removes the org subtree when the flag is off even for wild
 
   const partial = filterRouteRecords(routes, ['OrgUsers', 'OrgUserAdd'])
   assert.deepEqual(names(partial), ['OrgUsers', 'OrgUserAdd'])
+})
+
+test('organization gate status distinguishes enabled, known-disabled and unknown ids', () => {
+  const organizations = [
+    { id: 2, name: 'Enabled', status: 1 },
+    { id: 3, name: 'Disabled', status: 0 },
+    { id: 4, name: 'No status' },
+    { id: '5', name: 'String id', status: 1 },
+    { id: 6, name: 'Disabled duplicate', status: 0 },
+    { id: 6, name: 'Enabled duplicate', status: 1 },
+  ]
+  assert.equal(organizationGateStatus(organizations, 2), 'enabled')
+  assert.equal(organizationGateStatus(organizations, '2'), 'enabled')
+  assert.equal(organizationGateStatus(organizations, 3), 'disabled')
+  assert.equal(organizationGateStatus(organizations, 4), 'disabled')
+  assert.equal(organizationGateStatus(organizations, 5), 'enabled')
+  assert.equal(organizationGateStatus(organizations, 6), 'enabled')
+  for (const missing of [0, -1, 'abc', null, undefined, 7]) {
+    assert.equal(organizationGateStatus(organizations, missing), 'unknown', String(missing))
+  }
+  assert.equal(organizationGateStatus(null, 2), 'unknown')
+  assert.equal(organizationGateStatus([], 2), 'unknown')
+})
+
+test('organization management location stays closed until both routes and access exist', () => {
+  const location = organizationsManagementLocation(true, true, true)
+  assert.deepEqual(location, { name: 'OrganizationList' })
+  assert.equal('org_id' in location, false)
+  assert.equal(organizationsManagementLocation(false, true, true), null)
+  assert.equal(organizationsManagementLocation(true, false, true), null)
+  assert.equal(organizationsManagementLocation(true, true, false), null)
+})
+
+test('org context sync retains every organization and gate links known disabled orgs', () => {
+  const sync = src('views/org/composables/useOrgContextSync.ts')
+  assert.match(sync, /current\.setOrganizations\(all\)/)
+  assert.doesNotMatch(sync, /setOrganizations\(all\.filter/)
+  assert.match(sync, /organizationGateStatus\(orgStore\.organizations, parsedOrgId\)/)
+  assert.match(sync, /status === 'disabled' \? 'OrgContextDisabledHelp' : 'OrgContextInvalidHelp'/)
+  assert.match(sync, /OrgContextForbiddenHelp/)
+
+  const gate = src('views/org/components/OrgContextState.vue')
+  assert.match(gate, /organizationsManagementLocation\(/)
+  assert.match(gate, /router\.hasRoute\('AdminOrganizations'\)/)
+  assert.match(gate, /router\.hasRoute\('OrganizationList'\)/)
+  assert.match(gate, /canAccessRoute\(userStore\.route_names, 'AdminOrganizations'\)/)
+  assert.match(gate, /router\.hasRoute\('AdminOrganizations'\),\s*router\.hasRoute\('OrganizationList'\),\s*canAccessRoute/)
+  assert.match(gate, /orgStore\.contextError !== 'OrgContextDisabledHelp'/)
+  assert.match(gate, /T\('OrgContextManageOrganizations'\)/)
+  assert.match(gate, /v-if="managementLocation"/)
+  assert.doesNotMatch(gate, /org_id/)
+
+  const control = src('views/org/components/OrgContextControl.vue')
+  assert.match(control, /orgStore\.enabledOrganizations/)
 })
 
 test('route store applies the flag, includes hidden org routes and resets identity routes cleanly', () => {

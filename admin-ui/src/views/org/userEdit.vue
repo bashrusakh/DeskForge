@@ -34,19 +34,6 @@
 
     <page-section v-else-if="ready">
       <el-alert
-          v-if="licenseExpired"
-          class="org-user-form__alert"
-          type="error"
-          :closable="false"
-          show-icon
-          role="alert"
-          :title="T('OrgHomeLicenseExpiredAlert')"
-      >
-        <router-link :to="licenseLocation" class="org-user-form__inline-link">
-          {{ T('OrgHomeOpenLicense') }}
-        </router-link>
-      </el-alert>
-      <el-alert
           v-if="submitErrorKey"
           class="org-user-form__alert"
           type="error"
@@ -285,8 +272,6 @@
   const groupDirectory = reactive({ loading: false, error: false })
   const groupErrorKey = ref('')
 
-  const licenseExpired = computed(() => orgStore.mutationBlockedByLicense)
-  const licenseLocation = computed(() => orgLocation('OrgLicense', orgStore.isGlobalAdmin, orgStore.selectedOrgId))
   const groupErrorDisplay = computed(() =>
     T(groupErrorKey.value || 'OrgUsersGroupDirectoryUnavailable'))
 
@@ -670,17 +655,6 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-}
-
-.org-user-form__inline-link {
-  color: var(--color-primary);
-  font-weight: 500;
-  text-decoration: none;
-  overflow-wrap: anywhere;
-}
-
-.org-user-form__inline-link:hover {
-  text-decoration: underline;
 }
 
 @media (max-width: 560px) {

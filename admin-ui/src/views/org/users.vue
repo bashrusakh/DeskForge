@@ -18,20 +18,6 @@
       </info-hint>
     </div>
 
-    <el-alert
-        v-if="licenseExpired"
-        class="org-users__alert"
-        type="error"
-        :closable="false"
-        show-icon
-        :title="T('OrgHomeLicenseExpiredAlert')"
-        role="alert"
-    >
-      <router-link :to="licenseLocation" class="org-users__inline-link">
-        {{ T('OrgHomeOpenLicense') }}
-      </router-link>
-    </el-alert>
-
     <page-section>
       <filter-bar :fields="filterFields" :filters="listQuery" @filter="handlerQuery" />
 
@@ -273,9 +259,7 @@
 
   const addLocation = computed(() =>
     orgLocation('OrgUserAdd', orgStore.isGlobalAdmin, orgStore.selectedOrgId, listRouteQuery()))
-  const licenseLocation = computed(() => orgLocation('OrgLicense', orgStore.isGlobalAdmin, orgStore.selectedOrgId))
 
-  const licenseExpired = computed(() => orgStore.mutationBlockedByLicense)
   const defaultSort = computed<{ prop?: string; order?: 'ascending' | 'descending' }>(() => ({
     prop: listQuery.sort_by,
     order: listQuery.sort_order === 'desc' ? 'descending' : 'ascending',
@@ -608,17 +592,6 @@
   margin-bottom: var(--space-3);
   color: var(--color-danger);
   overflow-wrap: anywhere;
-}
-
-.org-users__inline-link {
-  color: var(--color-primary);
-  font-weight: 500;
-  text-decoration: none;
-  overflow-wrap: anywhere;
-}
-
-.org-users__inline-link:hover {
-  text-decoration: underline;
 }
 
 .org-users__dialog-form {

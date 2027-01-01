@@ -2376,6 +2376,9 @@
   "LoginNoMethods": {
     "One": "Нет доступных способов входа."
   },
+  "LoginOrganizationDisabled": {
+    "One": "Ваша организация отключена. Обратитесь к администратору для её повторного включения."
+  },
   "ABSelectedDevices": {
     "One": "Выбрано устройств: {count}"
   },
@@ -4620,6 +4623,9 @@
   "OrgContextInvalidHelp": {
     "One": "Выбранная организация недействительна, отключена или больше недоступна. Выберите включённую организацию."
   },
+  "OrgContextDisabledHelp": {
+    "One": "Эта организация отключена. Включите её снова в разделе «Организации»."
+  },
   "OrgContextForbiddenTitle": {
     "One": "Доступ к организации запрещён"
   },
@@ -4631,6 +4637,9 @@
   },
   "OrgContextErrorHelp": {
     "One": "Не удалось загрузить контекст организации. Повторите попытку или выйдите из системы."
+  },
+  "OrgContextManageOrganizations": {
+    "One": "Управление организациями"
   },
   "OrgHomeAddMember": {
     "One": "Добавить участника"
@@ -5177,6 +5186,9 @@
   },
   "OrgAuditActionOrganizationDisable": {
     "One": "Организация отключена"
+  },
+  "OrgAuditActionOrganizationDelete": {
+    "One": "Организация удалена"
   },
   "OrgAuditActionOrganizationSelect": {
     "One": "Организация выбрана"

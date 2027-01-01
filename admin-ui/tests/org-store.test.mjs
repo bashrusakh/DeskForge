@@ -207,6 +207,25 @@ test('license expiry derivation stays informational', () => {
   assert.equal(org.mutationBlockedByLicense, false)
 })
 
+test('organization list retains disabled entries while the switcher getter filters enabled ones', () => {
+  const { org } = fresh()
+  const organizations = [
+    { id: 2, name: 'Enabled', status: 1 },
+    { id: 3, name: 'Disabled', status: 0 },
+    { id: 4, name: 'Second enabled', status: 1 },
+    { id: 'malformed', name: 'Malformed id', status: 1 },
+    { id: 5, name: 'Missing status' },
+  ]
+  org.setOrganizations(organizations)
+  assert.equal(org.organizationsLoaded, true)
+  assert.deepEqual(org.organizations.map(entry => entry.id), [2, 3, 4, 'malformed', 5])
+  assert.deepEqual(org.enabledOrganizations.map(entry => entry.id), [2, 4])
+  assert.equal(org.organizations.find(entry => entry.id === 3)?.status, 0)
+  org.clearOrganizations()
+  assert.deepEqual(org.organizations, [])
+  assert.deepEqual(org.enabledOrganizations, [])
+})
+
 test('identity change and logout reset org state, caches, organizations and tags', () => {
   const { org, tags } = fresh()
   org.applyPrincipal({

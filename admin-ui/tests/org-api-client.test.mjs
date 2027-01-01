@@ -117,6 +117,36 @@ test('organizationList is global-admin only and forwards page pagination', async
   }
 })
 
+test('userLogin suppresses the shared toast so the login page can capture the rejection', async () => {
+  reset()
+  responseBody = { code: 0, message: 'success', data: { token: 'session-token' } }
+  const ok = await client.userLogin({ username: 'alice', password: 'secret', platform: 'linux' })
+  assert.equal(ok.code, 0)
+  assert.equal(ok.data.token, 'session-token')
+  assert.deepEqual(toasts, [])
+  const request = requests.at(-1)
+  assert.equal(request.method, 'POST')
+  assert.equal(new URL(request.url).pathname, '/api/admin/login')
+  assert.deepEqual(JSON.parse(await request.text()), {
+    username: 'alice', password: 'secret', platform: 'linux',
+  })
+
+  for (const [code, message] of [
+    [101, 'organization is disabled'],
+    [101, 'UsernameOrPasswordError'],
+    [110, 'UsernameOrPasswordError'],
+  ]) {
+    reset()
+    responseBody = { code, message, data: null }
+    const error = await client.userLogin({ username: 'alice', password: 'secret' }).catch(error => error)
+    assert.equal(error.code, code, message)
+    assert.equal(error.message, message)
+    assert.equal(error.response.data.message, message)
+    assert.deepEqual(toasts, [], message)
+    assert.deepEqual(redirects, [], message)
+  }
+})
+
 test('org wrapper 403 stays local and does not remove the token, reload or toast', async () => {
   reset()
   orgScope.isGlobalAdmin = true

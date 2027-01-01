@@ -4,7 +4,7 @@ import { useUserStore } from '@/store/user'
 import { useOrgStore } from '@/store/org'
 import { orgCurrent, organizationList } from '@/api/client'
 import { getToken } from '@/utils/auth'
-import { isOrgRoute, matchesOrgId, parseOrgId, stripOrgQuery } from '@/utils/orgContext'
+import { isOrgRoute, matchesOrgId, organizationGateStatus, parseOrgId, stripOrgQuery } from '@/utils/orgContext'
 import type { Organization } from '@/types/api'
 import { loadOrgLicense } from './orgLicenseCache'
 
@@ -44,7 +44,9 @@ export async function loadOrganizations (force = false): Promise<boolean> {
       }
       const current = useOrgStore()
       if (!current.isGlobalAdmin || identityKey(current) !== identity) return false
-      current.setOrganizations(all.filter(org => org.status === 1))
+      // Retain enabled and disabled organizations so the gate can distinguish a
+      // known-disabled organization from an unknown id; the switcher filters.
+      current.setOrganizations(all)
       current.setOrganizationsStale(false)
       current.setOrganizationsError('')
       return true
@@ -250,13 +252,12 @@ export function useOrgContextSync () {
       }
     }
 
-    const selected = orgStore.organizations.some(org =>
-      org.status === 1 && parseOrgId(org.id) === parsedOrgId)
-    if (!selected) {
+    const status = organizationGateStatus(orgStore.organizations, parsedOrgId)
+    if (status !== 'enabled') {
       orgStore.setSelection(null)
       orgStore.setCurrentOrg(null)
       orgStore.setContextState('invalid')
-      orgStore.setContextError('OrgContextInvalidHelp')
+      orgStore.setContextError(status === 'disabled' ? 'OrgContextDisabledHelp' : 'OrgContextInvalidHelp')
       return
     }
 

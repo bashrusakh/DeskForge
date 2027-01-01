@@ -37,6 +37,39 @@ export function isOrgRouteName (name: unknown): boolean {
   return typeof name === 'string' && ORG_ROUTE_NAME_SET.has(name)
 }
 
+export interface OrganizationLike {
+  id?: unknown
+  status?: unknown
+}
+
+export type OrganizationGateStatus = 'enabled' | 'disabled' | 'unknown'
+
+export function organizationGateStatus (
+  organizations: readonly OrganizationLike[] | null | undefined,
+  orgId: unknown,
+): OrganizationGateStatus {
+  const id = parseOrgId(orgId)
+  if (id === null || !Array.isArray(organizations)) return 'unknown'
+  let known = false
+  for (const organization of organizations) {
+    if (!organization || typeof organization !== 'object' || parseOrgId(organization.id) !== id) continue
+    if (organization.status === 1) return 'enabled'
+    known = true
+  }
+  return known ? 'disabled' : 'unknown'
+}
+
+// Global organization management routes are added by a later UI package; the
+// link is enabled only once both routes are registered and authorized.
+export function organizationsManagementLocation (
+  hasAdminRoute: boolean,
+  hasListRoute: boolean,
+  canAccessAdminRoute: boolean,
+): { name: string } | null {
+  if (!hasAdminRoute || !hasListRoute || !canAccessAdminRoute) return null
+  return { name: 'OrganizationList' }
+}
+
 export function isOrgRoute (input: unknown): boolean {
   if (typeof input === 'string') {
     if (isOrgRouteName(input)) return true

@@ -2345,6 +2345,9 @@
   "LoginNoMethods": {
     "One": "没有可用的登录方式。"
   },
+  "LoginOrganizationDisabled": {
+    "One": "您的组织已被禁用。请联系管理员重新启用。"
+  },
   "ABSelectedDevices": {
     "One": "已选设备：{count}"
   },
@@ -4580,6 +4583,9 @@
   "OrgContextInvalidHelp": {
     "One": "所选组织无效、已禁用或不再可用。请选择一个已启用的组织。"
   },
+  "OrgContextDisabledHelp": {
+    "One": "此组织已禁用。请在“组织”中重新启用。"
+  },
   "OrgContextForbiddenTitle": {
     "One": "组织访问被拒绝"
   },
@@ -4591,6 +4597,9 @@
   },
   "OrgContextErrorHelp": {
     "One": "无法加载组织上下文。请重试或退出登录。"
+  },
+  "OrgContextManageOrganizations": {
+    "One": "管理组织"
   },
   "OrgHomeAddMember": {
     "One": "添加成员"
@@ -5134,6 +5143,9 @@
   },
   "OrgAuditActionOrganizationDisable": {
     "One": "组织已禁用"
+  },
+  "OrgAuditActionOrganizationDelete": {
+    "One": "组织已删除"
   },
   "OrgAuditActionOrganizationSelect": {
     "One": "已选择组织"

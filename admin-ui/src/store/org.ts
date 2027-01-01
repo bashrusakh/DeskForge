@@ -97,6 +97,8 @@ export const useOrgStore = defineStore('org', {
     // 402; cached state must not pre-disable controls as authoritative policy.
     mutationBlockedByLicense: (state): boolean =>
       state.license?.enforced === true && state.license?.state === 'expired',
+    enabledOrganizations: (state): Organization[] =>
+      state.organizations.filter(org => org.status === 1 && parseOrgId(org.id) !== null),
   },
 
   actions: {

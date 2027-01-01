@@ -1,10 +1,23 @@
 import type { OrgLicenseStatus } from '@/types/api'
+import { isOrgRoute } from '@/utils/orgContext'
 import {
   licenseQuotaLabel,
   type LicenseTranslate,
 } from '@/views/license/licenseLabels'
 
 export type OrgTranslate = LicenseTranslate
+
+export function showsOrgLicenseExpiredBanner (
+  route: { name?: unknown; path?: unknown; meta?: unknown } | null | undefined,
+  mutationBlockedByLicense: boolean,
+): boolean {
+  if (!mutationBlockedByLicense || !isOrgRoute(route)) return false
+  const name = route?.name
+  const path = typeof route?.path === 'string' ? route.path.split(/[?#]/, 1)[0] : ''
+  const isHome = name === 'OrgHome' || path === '/org' || path === '/org/'
+  const isLicense = name === 'OrgLicense' || path === '/org/license' || path === '/org/license/'
+  return !isHome && !isLicense
+}
 
 export const ORG_QUOTA_NAMES = ['users', 'managed_devices', 'assignments', 'address_book_entries'] as const
 export type OrgQuotaName = typeof ORG_QUOTA_NAMES[number]

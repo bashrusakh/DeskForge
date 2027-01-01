@@ -2461,6 +2461,9 @@
   "LoginNoMethods": {
     "One": "No sign-in methods are available."
   },
+  "LoginOrganizationDisabled": {
+    "One": "Your organization is disabled. Contact your administrator to re-enable it."
+  },
   "ABSelectedDevices": {
     "One": "Selected devices: {count}"
   },
@@ -4594,6 +4597,9 @@
   "OrgContextInvalidHelp": {
     "One": "The selected organization is invalid, disabled or no longer available. Choose an enabled organization."
   },
+  "OrgContextDisabledHelp": {
+    "One": "This organization is disabled. Re-enable it in Organizations."
+  },
   "OrgContextForbiddenTitle": {
     "One": "Organization access denied"
   },
@@ -4605,6 +4611,9 @@
   },
   "OrgContextErrorHelp": {
     "One": "The organization context could not be loaded. Retry or sign out."
+  },
+  "OrgContextManageOrganizations": {
+    "One": "Manage organizations"
   },
   "OrgHomeAddMember": {
     "One": "Add member"
@@ -5148,6 +5157,9 @@
   },
   "OrgAuditActionOrganizationDisable": {
     "One": "Organization disabled"
+  },
+  "OrgAuditActionOrganizationDelete": {
+    "One": "Organization deleted"
   },
   "OrgAuditActionOrganizationSelect": {
     "One": "Organization selected"

@@ -34,6 +34,7 @@ import {
   orgSeatUsageText,
   orgSeatUsedText,
   projectOrgLicense,
+  showsOrgLicenseExpiredBanner,
 } from '../src/views/org/orgView.ts'
 import { ORG_ERROR_FALLBACK, orgErrorKey } from '../src/views/org/orgErrors.ts'
 
@@ -339,6 +340,7 @@ test('license and organization view keys exist in every locale with Russian plur
     'OrgLicenseUsedColumn', 'OrgLicenseRemainingColumn', 'OrgLicenseStatusColumn',
     'OrgRequestFailed', 'OrgErrorLicenseExpired', 'OrgErrorFeatureNotIncluded', 'OrgErrorSeatLimit',
     'OrgErrorUsersQuota', 'OrgErrorQuotaExceeded',
+    'OrgContextDisabledHelp', 'OrgContextManageOrganizations', 'LoginOrganizationDisabled',
   ])
   for (const [lang, catalog] of Object.entries(catalogs)) {
     for (const key of keys) {
@@ -430,6 +432,76 @@ test('org license has no mutation controls or excluded projection fields', () =>
   for (const word of ['source', 'artifact', 'imported', 'issued', 'not_before']) {
     assert.equal(new RegExp(`\\b${word}\\b`).test(license), false, word)
   }
+})
+
+test('central expired-license banner covers org portal routes except home and license', () => {
+  for (const route of [
+    { name: 'OrgUsers', path: '/org/users' },
+    { name: 'OrgUserAdd', path: '/org/users/add' },
+    { name: 'OrgUserEdit', path: '/org/users/edit/1' },
+    { name: 'OrgDevices', path: '/org/devices' },
+    { name: 'OrgDeviceGroups', path: '/org/device-groups' },
+    { name: 'OrgAudit', path: '/org/audit' },
+    { name: 'OrgCustom', path: '/org/custom', meta: { orgScoped: true } },
+    { path: '/org/users' },
+  ]) {
+    assert.equal(showsOrgLicenseExpiredBanner(route, true), true, route.name || route.path)
+  }
+  for (const route of [
+    { name: 'OrgHome', path: '/org' },
+    { name: 'OrgLicense', path: '/org/license' },
+    { path: '/org' },
+    { path: '/org/license?x=1' },
+    { name: 'DashboardHome', path: '/dashboard' },
+    { name: 'UserList', path: '/admin/users' },
+    null,
+    undefined,
+  ]) {
+    assert.equal(showsOrgLicenseExpiredBanner(route, true), false, String(route?.name ?? route?.path ?? route))
+  }
+  for (const route of [{ name: 'OrgUsers' }, { name: 'OrgDevices' }, { name: 'OrgHome' }]) {
+    assert.equal(showsOrgLicenseExpiredBanner(route, false), false, route.name)
+  }
+})
+
+test('expired-license banner is owned by the layout and local duplicates are removed', () => {
+  const banner = src('views/org/components/OrgLicenseExpiredBanner.vue')
+  const layout = src('layout/index.vue')
+  const users = src('views/org/users.vue')
+  const form = src('views/org/userEdit.vue')
+  for (const token of [
+    '<el-alert', 'type="error"', 'role="alert"', ':closable="false"',
+    "T('OrgHomeLicenseExpiredAlert')", "T('OrgHomeOpenLicense')",
+    "orgLocation('OrgLicense', orgStore.isGlobalAdmin, orgStore.selectedOrgId)",
+    'showsOrgLicenseExpiredBanner(route, orgStore.mutationBlockedByLicense)',
+  ]) {
+    assert.ok(banner.includes(token), token)
+  }
+  const bannerStyle = banner.slice(banner.indexOf('<style'))
+  assert.doesNotMatch(bannerStyle, /max-width/)
+  assert.match(bannerStyle, /var\(--color-primary\)/)
+
+  const mfaIndex = layout.indexOf('<admin-mfa-warning')
+  const bannerIndex = layout.indexOf('<org-license-expired-banner')
+  const routerIndex = layout.indexOf('<router-view')
+  assert.ok(mfaIndex >= 0 && bannerIndex > mfaIndex && routerIndex > bannerIndex)
+  assert.equal((layout.match(/<org-license-expired-banner\b/g) || []).length, 1)
+  assert.match(layout, /import OrgLicenseExpiredBanner from '@\/views\/org\/components\/OrgLicenseExpiredBanner\.vue'/)
+
+  for (const [label, text] of [['users', users], ['userEdit', form]]) {
+    assert.doesNotMatch(text, /OrgHomeLicenseExpiredAlert|OrgHomeOpenLicense/, label)
+    assert.doesNotMatch(text, /mutationBlockedByLicense/, label)
+    assert.doesNotMatch(text, /orgLocation\('OrgLicense'/, label)
+  }
+  for (const path of ['views/org/devices.vue', 'views/org/deviceGroups.vue', 'views/org/audit.vue']) {
+    const text = src(path)
+    assert.doesNotMatch(text, /OrgHomeLicenseExpiredAlert/, path)
+    assert.doesNotMatch(text, /mutationBlockedByLicense/, path)
+  }
+  assert.match(src('views/org/users.vue'), /table-id="org\.users"/)
+  assert.match(src('views/org/devices.vue'), /table-id="org\.devices"/)
+  assert.match(src('views/org/deviceGroups.vue'), /table-id="org\.device-groups"/)
+  assert.match(src('views/org/audit.vue'), /OrgAuditReadOnlyNotice/)
 })
 
 test('organization views avoid per-view width caps and use shared helpers', () => {

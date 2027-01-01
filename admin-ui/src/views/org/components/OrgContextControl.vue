@@ -79,8 +79,8 @@
   const isOrgAdmin = computed(() => orgStore.isOrgAdmin)
   const visible = computed(() => isGlobalAdmin.value || (isOrgAdmin.value && Boolean(orgStore.currentOrg)))
   const enabledOrganizations = computed<EnabledOrganization[]>(() =>
-    orgStore.organizations.filter((org): org is EnabledOrganization =>
-      org.status === 1 && parseOrgId(org.id) !== null))
+    orgStore.enabledOrganizations.filter((org): org is EnabledOrganization =>
+      parseOrgId(org.id) !== null))
   const selectedValue = computed<number | undefined>(() => {
     const selected = orgStore.selectedOrgId
     if (selected === null) return undefined

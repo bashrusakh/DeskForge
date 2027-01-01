@@ -17,6 +17,7 @@
 
         <el-main class="app-main" :class="{ 'app-main--dashboard': route.name === 'DashboardHome', 'app-main--no-scroll': route.name === 'CustomClientBuilds' }">
           <admin-mfa-warning />
+          <org-license-expired-banner />
           <router-view v-slot="{ Component }">
             <transition mode="out-in" name="el-fade-in-linear">
               <keep-alive :include="cachedTags">
@@ -43,6 +44,7 @@
   import Tags from '@/layout/components/tags/index.vue'
   import AdminMfaWarning from '@/components/AdminMfaWarning.vue'
   import OrgContextState from '@/views/org/components/OrgContextState.vue'
+  import OrgLicenseExpiredBanner from '@/views/org/components/OrgLicenseExpiredBanner.vue'
   import { useOrgContextSync } from '@/views/org/composables/useOrgContextSync'
   import { isOrgRoute } from '@/utils/orgContext'
 
