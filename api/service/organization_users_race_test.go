@@ -455,8 +455,8 @@ func TestOrgUserQueuedActorRevalidation(t *testing.T) {
 	time.Sleep(150 * time.Millisecond)
 	close(release)
 	<-released
-	if err := <-result; !errors.Is(err, ErrOrgContextDenied) {
-		t.Fatalf("queued actor revalidation error = %v, want ErrOrgContextDenied", err)
+	if err := <-result; !errors.Is(err, ErrOrgPermissionDenied) {
+		t.Fatalf("queued actor revalidation error = %v, want ErrOrgPermissionDenied", err)
 	}
 	var stored model.User
 	if err := env.db.First(&stored, target.Id).Error; err != nil || stored.Email != "" {

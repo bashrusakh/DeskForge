@@ -130,12 +130,13 @@ func TestStage5LoginCurrentPrincipalContext(t *testing.T) {
 		expect stage5ActorExpect
 		user   *model.User
 		token  string
+		oidc   bool
 	}{
-		{stage5ActorExpect{"org_admin", orgAdminRoutes, orgA.Id, model.OrgRoleAdmin}, orgAdmin, "stage5-token-org-admin"},
-		{stage5ActorExpect{"org_member", selfService, orgA.Id, model.OrgRoleMember}, orgMember, "stage5-token-org-member"},
-		{stage5ActorExpect{"global_admin", []string{"*"}, 0, ""}, globalAdmin, "stage5-token-global-admin"},
-		{stage5ActorExpect{"operator", model.RouteNamesForRole(model.RoleOperator), 0, ""}, operator, "stage5-token-operator"},
-		{stage5ActorExpect{"auditor", model.RouteNamesForRole(model.RoleAuditor), 0, ""}, auditor, "stage5-token-auditor"},
+		{stage5ActorExpect{"org_admin", orgAdminRoutes, orgA.Id, model.OrgRoleAdmin}, orgAdmin, "stage5-token-org-admin", true},
+		{stage5ActorExpect{"org_member", selfService, orgA.Id, model.OrgRoleMember}, orgMember, "stage5-token-org-member", true},
+		{stage5ActorExpect{"global_admin", []string{"*"}, 0, ""}, globalAdmin, "stage5-token-global-admin", false},
+		{stage5ActorExpect{"operator", model.RouteNamesForRole(model.RoleOperator), 0, ""}, operator, "stage5-token-operator", false},
+		{stage5ActorExpect{"auditor", model.RouteNamesForRole(model.RoleAuditor), 0, ""}, auditor, "stage5-token-auditor", false},
 	}
 	for i := range actors {
 		stage5SetPassword(t, h, actors[i].user, passwordHash)
@@ -158,7 +159,17 @@ func TestStage5LoginCurrentPrincipalContext(t *testing.T) {
 		service.AllService.OauthService.SetOauthCache(state, &service.OauthCacheItem{
 			UserId: actor.user.Id, Action: service.OauthActionTypeLogin,
 		}, 0)
-		stage5CheckPrincipal(t, h, actor.expect, "", "oidc", http.MethodGet, "/api/admin/oidc/auth-query?code="+state, "", nil)
+		if actor.oidc {
+			stage5CheckPrincipal(t, h, actor.expect, "", "oidc", http.MethodGet, "/api/admin/oidc/auth-query?code="+state, "", nil)
+		} else {
+			status, _, raw := h.request("", http.MethodGet, "/api/admin/oidc/auth-query?code="+state, "", nil)
+			var failed struct {
+				Error string `json:"error"`
+			}
+			if status != http.StatusBadRequest || json.Unmarshal([]byte(raw), &failed) != nil || failed.Error != "LoginFailed" {
+				t.Fatalf("%s ineligible oidc status=%d raw=%s", name, status, raw)
+			}
+		}
 
 		recovery := strings.Repeat(string(rune('a'+i)), 32)
 		stage5EnableMFA(t, h, actor.user, recovery)
@@ -175,7 +186,10 @@ func TestStage5LoginCurrentPrincipalContext(t *testing.T) {
 
 func stage5AssertLegacyKeysAbsent(t *testing.T, label, raw string) {
 	t.Helper()
-	for _, key := range []string{`"organization_id"`, `"org_role"`, `"organizations_enabled"`, `"organization_name"`} {
+	for _, key := range []string{
+		`"organization_id"`, `"org_role"`, `"organizations_enabled"`, `"organization_name"`,
+		`"org_permissions"`, `"org_assignable_roles"`,
+	} {
 		if strings.Contains(raw, key) {
 			t.Fatalf("%s leaked new key %s: %s", label, key, raw)
 		}
@@ -192,6 +206,9 @@ func TestStage5FlagOffPrincipalPayloadSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	orgAdmin := h.createUser("stage5-off-org-admin", model.RoleSelfService, org.Id, model.OrgRoleAdmin, model.COMMON_STATUS_ENABLE)
+	orgOperator := h.createUser("stage5-off-org-operator", model.RoleSelfService, org.Id, model.OrgRoleOperator, model.COMMON_STATUS_ENABLE)
+	orgAuditor := h.createUser("stage5-off-org-auditor", model.RoleSelfService, org.Id, model.OrgRoleAuditor, model.COMMON_STATUS_ENABLE)
+	orgMember := h.createUser("stage5-off-org-member", model.RoleSelfService, org.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
 	globalAdmin := h.createUser("stage5-off-global-admin", model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
 	actors := []struct {
 		name  string
@@ -200,6 +217,9 @@ func TestStage5FlagOffPrincipalPayloadSnapshot(t *testing.T) {
 		role  model.Role
 	}{
 		{"org_admin", orgAdmin, "stage5-off-org-admin-token", model.RoleSelfService},
+		{"org_operator", orgOperator, "stage5-off-org-operator-token", model.RoleSelfService},
+		{"org_auditor", orgAuditor, "stage5-off-org-auditor-token", model.RoleSelfService},
+		{"org_member", orgMember, "stage5-off-org-member-token", model.RoleSelfService},
 		{"global_admin", globalAdmin, "stage5-off-global-admin-token", model.RoleAdmin},
 	}
 	for _, actor := range actors {

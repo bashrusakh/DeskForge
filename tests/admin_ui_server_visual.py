@@ -30,6 +30,10 @@ GROUPS = (
     "ProductGeneral", "ProductConnection", "ProductSecurity",
     "ProductIntegrations", "ProductLDAP", "ProductBuilder",
 )
+# The organization-admin MFA setting is present in the flag-on server catalog
+# only; flag-off API/UI stays unchanged and hides the field when its row is
+# absent. The flag-on row/help is covered by admin_ui_org_visual.py.
+FLAG_ON_ONLY_SETTINGS = {"app.require-org-admin-mfa"}
 VIEWPORTS = [(1280, 800), (1920, 1080), (3440, 1440)]
 # Narrow layouts and a 640 CSS-pixel effective width (1280 at 200% zoom).
 NARROW = [(390, 844, "ru", "light"), (768, 900, "zh-CN", "dark"),
@@ -50,6 +54,11 @@ def setting_names():
         ["bun", "-e", script, SETTINGS_MODULE.as_uri()],
         capture_output=True, text=True, check=True)
     return tuple(json.loads(result.stdout))
+
+
+@functools.lru_cache
+def flag_off_setting_names():
+    return tuple(name for name in setting_names() if name not in FLAG_ON_ONLY_SETTINGS)
 
 
 def visual_settings():
@@ -362,7 +371,7 @@ def check_context(browser, width, height, lang, theme, revision, output, report)
         }""").json_value()
         page.wait_for_load_state("networkidle")
         if surface == "editor":
-            expect(editor.locator(".setting-row")).to_have_count(len(setting_names()))
+            expect(editor.locator(".setting-row")).to_have_count(len(flag_off_setting_names()))
             if revision == "head":
                 require(page.evaluate("document.documentElement.lang") == lang,
                         f"{label}: html lang {page.evaluate('document.documentElement.lang')!r} != {lang!r}")
@@ -439,10 +448,11 @@ def check_context(browser, width, height, lang, theme, revision, output, report)
 
 
 def main():
-    definitions = set(setting_names())
+    definitions = set(flag_off_setting_names())
     fixture = {row["name"] for row in visual_settings()["settings"]}
     require(fixture == definitions,
-            f"visual settings fixture drifted from the Admin UI definitions: {sorted(fixture ^ definitions)}")
+            f"visual settings fixture drifted from the Admin UI flag-off definitions: "
+            f"{sorted(fixture ^ definitions)}")
     output = Path(os.environ["DESKFORGE_VISUAL_OUTPUT"]) if os.environ.get("DESKFORGE_VISUAL_OUTPUT") else None
     if output:
         output.mkdir(parents=True, exist_ok=True)

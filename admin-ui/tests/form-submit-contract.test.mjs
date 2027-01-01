@@ -23,6 +23,8 @@ test('dialog body prevents unhandled native navigation and audited edit forms ex
   }
   assert.match(src('views/org/users.vue'), /@submit\.prevent="submitResetPassword"/)
   assert.match(src('views/org/devices.vue'), /@submit\.prevent="submitAssign"/)
+  assert.match(src('views/organizations/index.vue'), /@submit\.prevent="submitForm"/)
+  assert.match(src('views/organizations/index.vue'), /@submit\.prevent="submitDelete"/)
   assert.match(src('views/rustdesk/relay_servers.vue'), /@submit\.prevent="save"/)
   assert.match(src('views/address_book/collection.ts'), /if \(submitting\.value\) return/)
 })

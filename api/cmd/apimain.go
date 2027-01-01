@@ -461,6 +461,15 @@ func logMFAPolicy() {
 		global.Logger.Warn("Administrator accounts without an enrolled factor may sign in without 2FA.")
 		global.Logger.Warn("ACTION REQUIRED: configure SECRET_ENCRYPTION_KEY and HTTPS, then enable administrator 2FA in the effective product configuration.")
 	}
+	if global.Config.App.OrganizationsEnabled {
+		if global.Config.App.RequireOrgAdminMFA {
+			global.Logger.Info("Organization administrator 2FA enforcement enabled")
+		} else {
+			global.Logger.Warn("SECURITY WARNING: ORGANIZATION ADMINISTRATOR 2FA ENFORCEMENT IS DISABLED")
+			global.Logger.Warn("Organization administrator accounts without an enrolled factor may sign in without 2FA.")
+			global.Logger.Warn("ACTION REQUIRED: configure SECRET_ENCRYPTION_KEY and HTTPS, then enable organization administrator 2FA in the effective product configuration.")
+		}
+	}
 	if !utils.HasSecretEncryptionKey() {
 		global.Logger.Warn("SECRET_ENCRYPTION_KEY is not configured; 2FA enrollment and encrypted factor verification are unavailable")
 	}

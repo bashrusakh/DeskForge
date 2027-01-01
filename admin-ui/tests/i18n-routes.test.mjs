@@ -49,6 +49,18 @@ test('en, ru and zh_CN catalogs have identical keys and non-empty One entries', 
   }
 })
 
+test('organization MFA and registration policy keys exist in all locales', () => {
+  const keys = [
+    'MFAEnrollmentRequired', 'MFAOrgAdminRequired', 'MFAOrgAdminEnrollmentUnavailable',
+    'MFAOrgAdminPolicyOff', 'ProductOrgAdminMFA', 'ProductOrgAdminMFAHelp', 'ProductRegistrationOrgClosed',
+  ]
+  for (const [lang, catalog] of Object.entries(locales)) {
+    for (const key of keys) {
+      assert.ok(typeof catalog[key]?.One === 'string' && catalog[key].One.trim(), `${lang} missing policy key ${key}`)
+    }
+  }
+})
+
 test('dynamic column settings label keys exist in all locales', () => {
   const keys = new Set(
     [...src('views/peer/columnSettings.ts').matchAll(/\blabel:\s*(['"])([^'"]+)\1/g)].map(match => match[2])

@@ -88,13 +88,15 @@ func bindDeviceGroupCreateForm(c *gin.Context) (*admin.DeviceGroupForm, bool) {
 }
 
 // deviceGroupCreateInScope creates one device group inside scope's organization.
-func deviceGroupCreateInScope(c *gin.Context, scope service.Scope, orgID uint, u *model.DeviceGroup) {
-	err := service.AllService.GroupService.DeviceGroupCreateInScope(scope, orgID, u)
+func deviceGroupCreateInScope(c *gin.Context, scope service.Scope, orgID uint, u *model.DeviceGroup, actor *model.User) {
+	err := service.AllService.GroupService.DeviceGroupCreateInScope(scope, orgID, u, actor)
 	if err != nil {
 		if response.FailEntitlement(c, err) {
 			return
 		}
 		switch {
+		case errors.Is(err, service.ErrOrgPermissionDenied):
+			response.Fail(c, 403, response.TranslateMsg(c, "NoAccess"))
 		case errors.Is(err, service.ErrOrganizationDisabled),
 			errors.Is(err, service.ErrOrgContextDenied),
 			errors.Is(err, service.ErrOrgSelectionRequired),
@@ -123,7 +125,7 @@ func (ct *DeviceGroup) Create(c *gin.Context) {
 		if !ok {
 			return
 		}
-		deviceGroupCreateInScope(c, scope, orgID, f.ToDeviceGroup())
+		deviceGroupCreateInScope(c, scope, orgID, f.ToDeviceGroup(), service.AllService.UserService.CurUser(c))
 		return
 	}
 	u := f.ToDeviceGroup()
@@ -238,14 +240,15 @@ func bindDeviceGroupUpdateForm(c *gin.Context) (*admin.DeviceGroupForm, bool) {
 }
 
 // deviceGroupUpdateInScope renames one device group inside scope.
-func deviceGroupUpdateInScope(c *gin.Context, scope service.Scope, u *model.DeviceGroup) {
-	err := service.AllService.GroupService.DeviceGroupUpdateInScope(scope, u)
+func deviceGroupUpdateInScope(c *gin.Context, scope service.Scope, u *model.DeviceGroup, actor *model.User) {
+	err := service.AllService.GroupService.DeviceGroupUpdateInScope(scope, u, actor)
 	if err != nil {
 		switch {
 		case errors.Is(err, gorm.ErrRecordNotFound):
 			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		case errors.Is(err, service.ErrOrganizationDisabled),
 			errors.Is(err, service.ErrOrgContextDenied),
+			errors.Is(err, service.ErrOrgPermissionDenied),
 			errors.Is(err, service.ErrScopeInvalid):
 			response.Fail(c, 403, response.TranslateMsg(c, "NoAccess"))
 		default:
@@ -266,7 +269,7 @@ func (ct *DeviceGroup) Update(c *gin.Context) {
 		if !ok {
 			return
 		}
-		deviceGroupUpdateInScope(c, scope, f.ToDeviceGroup())
+		deviceGroupUpdateInScope(c, scope, f.ToDeviceGroup(), service.AllService.UserService.CurUser(c))
 		return
 	}
 	u := f.ToDeviceGroup()
@@ -313,6 +316,7 @@ func deviceGroupDeleteInScope(c *gin.Context, scope service.Scope, id uint, oper
 			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		case errors.Is(err, service.ErrOrganizationDisabled),
 			errors.Is(err, service.ErrOrgContextDenied),
+			errors.Is(err, service.ErrOrgPermissionDenied),
 			errors.Is(err, service.ErrScopeInvalid):
 			response.Fail(c, 403, response.TranslateMsg(c, "NoAccess"))
 		default:

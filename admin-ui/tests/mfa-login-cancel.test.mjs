@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
+import { defaultLandingRoute } from '../src/utils/orgContext.ts'
 
 const source = readFileSync(new URL('../src/views/login/login.vue', import.meta.url), 'utf8')
 // The view is TypeScript; strip types before evaluating its slices as plain JS.
@@ -99,6 +100,48 @@ test('enrollment completion returns recovery codes without persisting an access 
   await assert.rejects(ctx.store.verifyMFA('enroll:challenge', '123456', 'proof'), /Invalid enrollment response/)
   assert.match(source, /v-if="mfaRecovery.length"/)
   assert.match(source, /mfaEnrollment.value\?\.proof/)
+})
+
+test('organization administrators reuse role-neutral enrollment wording and landing', () => {
+  assert.match(source, /T\('MFAEnrollmentRequired'\)/)
+  assert.doesNotMatch(source, /T\('MFAAdminRequired'\)/)
+  assert.match(source, /@click="cancelMFA"/)
+  assert.match(source, /T\('MFAManualSecret'\)/)
+  assert.match(source, /T\('MFARecovery'\)/)
+
+  const pushed = []
+  const context = {
+    T: value => value,
+    form: { password: 'secret' },
+    route: { query: {} },
+    userStore: {
+      role: 'self-service', org_role: 'org_admin', organizations_enabled: true,
+      route_names: ['OrgHome', 'MyInfo'],
+    },
+    consumeOidcRedirect: () => null,
+    readAuthRedirect: () => null,
+    defaultLandingRoute,
+    ElMessage: { success: () => {} },
+    router: { push: target => pushed.push(target) },
+    mfaChallenge: { value: '' },
+    mfaEnrollment: { value: null },
+    mfaCode: { value: '' },
+    mfaRecovery: { value: [] },
+  }
+  const accept = source.slice(source.indexOf('  const acceptLogin = '), source.indexOf('  const completeMFA = '))
+  vm.createContext(context)
+  vm.runInContext(ts(accept + '\nglobalThis.acceptLogin = acceptLogin;'), context)
+  context.acceptLogin({
+    mfa_required: true, challenge: 'enroll:challenge',
+    enrollment: { proof: 'proof', secret: 'secret', qr: 'qr' },
+  })
+  assert.equal(context.mfaChallenge.value, 'enroll:challenge')
+  assert.equal(context.mfaEnrollment.value.proof, 'proof')
+  assert.equal(context.mfaCode.value, '')
+  assert.equal(context.form.password, '')
+  assert.deepEqual(pushed, [])
+  context.acceptLogin({ token: 'org-admin-session' })
+  assert.deepEqual(pushed, ['/org'])
 })
 
 test('both navigation guards protect pending enrollment and unacknowledged recovery codes', async () => {

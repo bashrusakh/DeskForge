@@ -85,7 +85,7 @@ func (ct *OrgPortal) DeviceGroupCreate(c *gin.Context) {
 	if !ok {
 		return
 	}
-	deviceGroupCreateInScope(c, ctx.Scope, ctx.Organization.Id, f.ToDeviceGroup())
+	deviceGroupCreateInScope(c, ctx.Scope, ctx.Organization.Id, f.ToDeviceGroup(), ctx.User)
 }
 
 // DeviceGroupUpdate
@@ -112,7 +112,7 @@ func (ct *OrgPortal) DeviceGroupUpdate(c *gin.Context) {
 	if !ok {
 		return
 	}
-	deviceGroupUpdateInScope(c, ctx.Scope, f.ToDeviceGroup())
+	deviceGroupUpdateInScope(c, ctx.Scope, f.ToDeviceGroup(), ctx.User)
 }
 
 // DeviceGroupDelete

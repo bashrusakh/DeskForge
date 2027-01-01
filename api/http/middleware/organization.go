@@ -15,11 +15,12 @@ import (
 const orgContextKey = "orgContext"
 
 // OrgGuard resolves and enforces the organization context of an org portal
-// route. Organization admins address only their own organization from the
+// route. Organization principals address only their own organization from the
 // persisted account; global administrators must select an existing enabled
 // organization through the validated org_id query parameter. Missing, invalid
-// or disabled selections and all other roles are denied with the same 403
-// envelope.
+// or disabled selections, org_member/unknown roles and all other principals
+// are denied with the same 403 envelope. Per-route permissions are checked by
+// RequireOrgPermission after this guard.
 func OrgGuard() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		cur := service.AllService.UserService.CurUser(c)
@@ -46,13 +47,30 @@ func OrgGuard() gin.HandlerFunc {
 			c.Abort()
 			return
 		}
-		if !ctx.GlobalAdmin && ctx.OrgRole != model.OrgRoleAdmin {
+		if !ctx.GlobalAdmin && len(model.OrgPermissions(ctx.OrgRole)) == 0 {
 			response.Fail(c, 403, response.TranslateMsg(c, "NoAccess"))
 			c.Abort()
 			return
 		}
 		service.AuditOrganizationSelection(ctx)
 		c.Set(orgContextKey, ctx)
+		c.Next()
+	}
+}
+
+// RequireOrgPermission enforces one organization portal permission against the
+// organization context resolved by OrgGuard. Global administrators hold every
+// permission implicitly; other principals must hold the permission through
+// their persisted organization role. A missing context or permission fails
+// closed with the standard 403 NoAccess envelope.
+func RequireOrgPermission(permission model.OrgPermission) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx := OrgContext(c)
+		if ctx == nil || (!ctx.GlobalAdmin && !model.HasOrgPermission(ctx.OrgRole, permission)) {
+			response.Fail(c, 403, response.TranslateMsg(c, "NoAccess"))
+			c.Abort()
+			return
+		}
 		c.Next()
 	}
 }

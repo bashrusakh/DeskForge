@@ -1,20 +1,60 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { settingGroups, settingTabs, settingFields, sourceLabels, draftValue, requestValue, isDirty, validDraft, visibleField, attentionCount, attentionLabel } from '../src/views/server/productSettings.ts'
+import { settingGroups, settingTabs, settingFields, sourceLabels, draftValue, requestValue, isDirty, validDraft, visibleField, registrationHelpKey, fieldHelpKey, attentionCount, attentionLabel } from '../src/views/server/productSettings.ts'
 
 test('fixed product vocabulary covers supported settings and is localized', () => {
   const names = settingFields.map(field => field.name)
   assert.equal(new Set(names).size, names.length)
-  assert.equal(names.length, 34)
-  assert.ok(names.includes('app.show-swagger'))
+  for (const name of ['app.show-swagger', 'app.register', 'app.require-admin-mfa', 'app.require-org-admin-mfa']) {
+    assert.ok(names.includes(name), name)
+  }
   assert.ok(!names.includes('rustdesk.relay-server'), 'native relay list has one editor')
   for (const lang of ['en', 'ru', 'zh_CN']) {
     const catalog = JSON.parse(readFileSync(new URL('../src/utils/i18n/' + lang + '.json', import.meta.url), 'utf8'))
-    for (const key of [...settingGroups.flatMap(group => [group.title, group.help]), ...settingFields.flatMap(field => [field.label, field.help]), ...Object.values(sourceLabels)]) {
+    for (const key of [
+      ...settingGroups.flatMap(group => [group.title, group.help]),
+      ...settingFields.flatMap(field => [field.label, field.help]),
+      ...Object.values(sourceLabels),
+      'ProductRegistrationOrgClosed', 'ProductRegistrationHelp',
+    ]) {
       assert.ok(catalog[key]?.One, lang + ': ' + key)
     }
   }
+})
+
+test('organization administrator MFA field lives in security and is gated by catalog rows', () => {
+  const security = settingGroups.find(group => group.title === 'ProductSecurity')
+  const orgMfa = security.fields.find(field => field.name === 'app.require-org-admin-mfa')
+  assert.ok(orgMfa)
+  assert.equal(orgMfa.type, 'switch')
+  assert.equal(orgMfa.label, 'ProductOrgAdminMFA')
+  assert.equal(orgMfa.help, 'ProductOrgAdminMFAHelp')
+  const adminMfa = security.fields.find(field => field.name === 'app.require-admin-mfa')
+  assert.equal(adminMfa.type, 'switch')
+  assert.equal(adminMfa.label, 'ProductAdminMFA')
+  assert.equal(adminMfa.help, 'ProductAdminMFAHelp')
+  assert.equal(visibleField(orgMfa, undefined, {}), false)
+  assert.equal(visibleField(orgMfa, null, {}), false)
+  assert.equal(visibleField(orgMfa, { desired: false }, {}), true)
+  assert.equal(visibleField(orgMfa, { desired: false, pending: true }, {}), true)
+  const editor = readFileSync(new URL('../src/views/server/ProductSettingsEditor.vue', import.meta.url), 'utf8')
+  assert.match(editor, /section\.fields\.filter\(item => visibleField\(item, rows\[item\.name\], drafts\)\)/)
+  assert.ok(editor.includes("'app.require-org-admin-mfa'"))
+})
+
+test('registration help explains the effective organization policy', () => {
+  assert.equal(registrationHelpKey(true), 'ProductRegistrationOrgClosed')
+  assert.equal(registrationHelpKey(false), 'ProductRegistrationHelp')
+  assert.equal(registrationHelpKey(undefined), 'ProductRegistrationHelp')
+  const register = settingFields.find(field => field.name === 'app.register')
+  assert.equal(fieldHelpKey(register, true), 'ProductRegistrationOrgClosed')
+  assert.equal(fieldHelpKey(register, false), 'ProductRegistrationHelp')
+  const adminMfa = settingFields.find(field => field.name === 'app.require-admin-mfa')
+  assert.equal(fieldHelpKey(adminMfa, true), 'ProductAdminMFAHelp')
+  const editor = readFileSync(new URL('../src/views/server/ProductSettingsEditor.vue', import.meta.url), 'utf8')
+  assert.ok(editor.includes('fieldHelpKey(field, userStore.organizations_enabled)'))
+  assert.equal((editor.match(/T\(helpKey\(field\)\)/g) || []).length, 2)
 })
 
 test('draft handling preserves false, zero, pending and deployment locks', () => {

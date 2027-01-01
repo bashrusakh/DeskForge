@@ -15,6 +15,8 @@ type LoginPayload struct {
 	OrganizationId       uint       `json:"organization_id,omitempty"`
 	OrgRole              string     `json:"org_role,omitempty"`
 	OrganizationsEnabled bool       `json:"organizations_enabled,omitempty"`
+	OrgPermissions       []string   `json:"org_permissions,omitempty"`
+	OrgAssignableRoles   []string   `json:"org_assignable_roles,omitempty"`
 }
 
 func (lp *LoginPayload) FromUser(user *model.User) {

@@ -2577,7 +2577,7 @@ export interface paths {
         };
         /**
          * Current organization metadata
-         * @description Read-only metadata of the selected organization. Organization admins always address their own persisted organization; a global administrator must supply a valid enabled org_id query parameter.
+         * @description Read-only metadata of the selected organization. Organization principals address their own persisted organization; a global administrator must supply a valid enabled org_id query parameter.
          */
         get: operations["AdminOrgCurrent"];
         put?: never;
@@ -2939,7 +2939,7 @@ export interface paths {
         put?: never;
         /**
          * Create an organization user
-         * @description Organization administrator own organization or global administrator validated org_id selection. Creates a self-service member with optional hashed password, org role org_admin/org_member and organization-owned group; subject to feature, expiry, seat and users quota checks.
+         * @description Organization principal own organization or global administrator validated org_id selection. Creates a self-service member with optional hashed password, valid organization role and organization-owned group; non-default role assignment requires org.roles.assign and an assignable role; subject to feature, expiry, seat and users quota checks.
          */
         post: operations["AdminOrgUsersCreate"];
         delete?: never;
@@ -3019,7 +3019,7 @@ export interface paths {
         put?: never;
         /**
          * Update an organization user
-         * @description Updates allowed profile, group and organization-role fields without changing status, global role or organization ownership. Self organization-role changes and last active organization administrator demotion are refused; organization-role changes revoke target sessions transactionally.
+         * @description Updates allowed profile, group and organization-role fields without changing status, global role or organization ownership. Self organization-role changes, unauthorized role assignments and last active organization administrator demotion are refused; organization-role changes revoke target sessions transactionally.
          */
         post: operations["AdminOrgUsersUpdate"];
         delete?: never;
@@ -3042,6 +3042,26 @@ export interface paths {
          * @description Global administrator only. Validates trimmed name (1-128 characters) and non-negative seat_limit; provisions default/share groups transactionally.
          */
         post: operations["AdminOrganizationCreate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/organization/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete a disabled unused organization
+         * @description Global administrator only. Permanently deletes a disabled organization that has no self-service users, peers, device groups, device API tokens or device deployments and only its provisioned default/share user groups. The lowest-id default organization cannot be deleted. Rules and grants referencing the organization's groups are removed in the same transaction and one organization_delete audit entry with organization 0 is recorded; historical login and audit rows are retained.
+         */
+        post: operations["AdminOrganizationDelete"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4106,6 +4126,8 @@ export interface components {
             has_local_password?: boolean;
             id?: number;
             nickname?: string;
+            org_assignable_roles?: string[];
+            org_permissions?: string[];
             org_role?: string;
             organization_id?: number;
             organizations_enabled?: boolean;
@@ -4123,6 +4145,8 @@ export interface components {
             id?: number;
             mfa_required?: boolean;
             nickname?: string;
+            org_assignable_roles?: string[];
+            org_permissions?: string[];
             org_role?: string;
             organization_id?: number;
             organizations_enabled?: boolean;
@@ -4159,6 +4183,8 @@ export interface components {
             has_local_password?: boolean;
             id?: number;
             nickname?: string;
+            org_assignable_roles?: string[];
+            org_permissions?: string[];
             org_role?: string;
             organization_id?: number;
             organizations_enabled?: boolean;
@@ -4228,6 +4254,9 @@ export interface components {
         "admin.OrganizationCreateForm": {
             name?: string;
             seat_limit?: number;
+        };
+        "admin.OrganizationDeleteForm": {
+            id?: number;
         };
         "admin.OrganizationDisableForm": {
             id?: number;
@@ -12441,6 +12470,58 @@ export interface operations {
                     "application/json": components["schemas"]["response.Response"] & {
                         data?: components["schemas"]["model.Organization"];
                     };
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminOrganizationDelete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Organization delete payload */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["admin.OrganizationDeleteForm"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
                 };
             };
             /** @description Bad Request */

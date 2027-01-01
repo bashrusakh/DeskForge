@@ -132,7 +132,8 @@ test('organization validation and entitlement errors map to localized keys for d
     [{ code: 402, message: 'license expired' }, 'OrgErrorLicenseExpired'],
     [{ code: 402, message: 'feature not included in the current license' }, 'OrgErrorFeatureNotIncluded'],
     [{ code: 409, message: 'quota exceeded: managed_devices (3/2)' }, 'OrgErrorQuotaExceeded'],
-    [{ code: 403, message: 'NoAccess' }, ORG_ERROR_FALLBACK],
+    [{ code: 403, message: 'NoAccess' }, 'OrgErrorPermissionDenied'],
+    [{ code: 403, message: 'target privilege denied' }, 'OrgErrorTargetForbidden'],
   ]
   for (const [error, expected] of cases) {
     assert.equal(orgErrorKey(error), expected, JSON.stringify(error))
@@ -357,6 +358,18 @@ test('device owner directory keeps username order and U4 views wire only org end
   assert.doesNotMatch(devices, /orgDeviceGroupOptions\(deviceGroups\.value, assignDialog\.row\?\.group_id\)/)
   assert.match(devices, /role="alert"/)
   assert.match(devices, /role="status"/)
+  assert.match(devices, /orgStore\.can\(ORG_PERMISSION\.devicesUpdate\)/)
+  assert.match(devices, /orgStore\.can\(ORG_PERMISSION\.devicesAssign\)/)
+  assert.match(devices, /orgStore\.can\(ORG_PERMISSION\.devicesDelete\)/)
+  assert.match(devices, /visible: state\.matched && canUpdateDevices\.value/)
+  assert.match(devices, /visible: state\.matched && canAssignDevices\.value/)
+  assert.match(devices, /visible: state\.matched && canDeleteDevices\.value/)
+  assert.match(devices, /v-if="canAssignDevices"/)
+  assert.match(devices, /v-if="canDeleteDevices"/)
+  assert.match(devices, /if \(!canUpdateDevices\.value\) return/)
+  assert.match(devices, /if \(!canAssignDevices\.value \|\|/)
+  assert.match(devices, /if \(!canDeleteDevices\.value \|\|/)
+  assert.doesNotMatch(devices, /org_admin|org_operator|org_auditor|org_member/)
 
   assert.match(drawer, /<app-drawer/)
   assert.match(drawer, /:show-confirm="false"/)
@@ -393,6 +406,13 @@ test('device owner directory keeps username order and U4 views wire only org end
   assert.match(groups, /orgErrorKey\(error, orgStore\.license\)/)
   assert.match(groups, /role="alert"/)
   assert.match(groups, /role="status"/)
+  assert.match(groups, /orgStore\.can\(ORG_PERMISSION\.groupsManage\)/)
+  assert.match(groups, /v-if="canManageGroups" type="primary" @click="openCreate"/)
+  assert.match(groups, /if \(canManageGroups\.value\)[\s\S]*?list\.push\(\{ label: T\('Actions'\)/)
+  assert.match(groups, /if \(!canManageGroups\.value\) return \[\]/)
+  assert.match(groups, /if \(!canManageGroups\.value\) return/)
+  assert.match(groups, /v-if="canManageGroups"[\s\S]*?:title="formDialogTitle"/)
+  assert.doesNotMatch(groups, /org_admin|org_operator|org_auditor|org_member/)
 })
 
 test('new device and device-group locale keys exist in every catalog', () => {

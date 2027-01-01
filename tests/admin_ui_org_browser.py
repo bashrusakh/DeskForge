@@ -23,6 +23,8 @@ from admin_ui_fixtures import (
     ORG_SECONDARY_ID,
     ORG_TEST_TOKEN,
     OrgMockAPI,
+    org_management_organizations_fixture,
+    product_fixture,
 )
 
 
@@ -134,13 +136,16 @@ def current_query(page):
 
 def form_item(scope, label):
     items = scope.locator(".el-form-item")
-    for index in range(items.count()):
-        item = items.nth(index)
-        label_locator = item.locator(".el-form-item__label").first
-        if label_locator.count() == 0:
-            continue
-        if " ".join(label_locator.inner_text().split()) == label:
-            return item
+    # Dialogs and edit pages render a loading state before their form exists.
+    for _ in range(DEFAULT_TIMEOUT // 20):
+        for index in range(items.count()):
+            item = items.nth(index)
+            label_locator = item.locator(".el-form-item__label").first
+            if label_locator.count() == 0:
+                continue
+            if " ".join(label_locator.inner_text().split()) == label:
+                return item
+        scope.page.wait_for_timeout(20)
     raise AssertionError(f"form item {label!r} not found")
 
 
@@ -306,6 +311,57 @@ def wait_org_home(page, name=None):
     return home
 
 
+def menu_top_entries(page):
+    return page.evaluate("""() => Array.from(document.querySelectorAll('.app-left .menus > li')).map(el => ({
+        group: el.dataset.menuGroup || '',
+        route: el.dataset.menuRoute || '',
+        text: (el.innerText || '').replace(/\\s+/g, ' ').trim(),
+    }))""")
+
+
+def all_row_action_labels(page, row):
+    labels = []
+    direct = row.locator(".row-actions > .el-button")
+    for index in range(direct.count()):
+        labels.append(" ".join(direct.nth(index).inner_text().split()))
+    trigger = row.locator(".row-actions__trigger")
+    if trigger.count() and trigger.is_visible():
+        expect(page.locator(".row-actions-menu:visible")).to_have_count(0)
+        trigger.click()
+        menu = page.locator(".row-actions-menu:visible")
+        expect(menu).to_be_visible()
+        items = menu.locator(".el-dropdown-menu__item:not(.el-dropdown-menu__item--divided)")
+        for index in range(items.count()):
+            labels.append(" ".join(items.nth(index).inner_text().split()))
+        trigger.click()
+        expect(menu).to_have_count(0)
+    return labels
+
+
+def select_option_labels(page, wrapper_locator):
+    expect(page.locator(".el-select-dropdown:visible")).to_have_count(0)
+    options = page.locator(".el-select-dropdown__item:visible")
+    for _ in range(60):
+        wrapper_locator.click()
+        for _ in range(30):
+            if options.count() > 0:
+                labels = [" ".join(options.nth(i).inner_text().split())
+                          for i in range(options.count())]
+                page.keyboard.press("Escape")
+                expect(page.locator(".el-select-dropdown:visible")).to_have_count(0)
+                return labels
+            page.wait_for_timeout(20)
+    raise AssertionError("select dropdown options did not open")
+
+
+def assert_org_principal_requests(state, label):
+    org_requests = [req for req in state.requests if req["path"].startswith("org/")]
+    require(all("org_id" not in req["query"] for req in org_requests),
+            f"{label} sent org_id on an organization request")
+    management = [req for req in state.requests if req["path"].startswith("organization/")]
+    require(not management, f"{label} called global organization management APIs: {management[:2]}")
+
+
 # --- actor matrix ----------------------------------------------------------
 
 
@@ -387,23 +443,23 @@ def verify_org_admin_actor(browser):
         state.assert_query_policy()
         require(not errors, f"org_admin pageerror: {errors}")
 
-    # When OrgUserAdd is not in the route projection, Add member falls back to OrgUsers.
+    # U-B1: the permission-driven Add member action requires both
+    # org.users.create and the OrgUserAdd route projection; without the route
+    # it is omitted while the granted OrgUsers quick link stays reachable.
     state = OrgMockAPI("org_admin")
     state.principal["route_names"] = [
         name for name in state.principal["route_names"] if name != "OrgUserAdd"]
     with org_page(browser, state) as (page, errors):
         goto(page, "/org")
         home = wait_org_home(page, "Acme Health")
-        fallback_link = home.locator(".page-header").get_by_role(
-            "link", name=t("en", "OrgHomeAddMember"), exact=True)
-        expect(fallback_link).to_be_visible()
-        fallback_href = fallback_link.get_attribute("href") or ""
-        require("/org/users" in fallback_href and "/org/users/add" not in fallback_href,
-                f"Add member fallback target changed: {fallback_href}")
-        fallback_link.click()
+        expect(home.locator(".page-header").get_by_role(
+            "link", name=t("en", "OrgHomeAddMember"), exact=True)).to_have_count(0)
+        users_link = home.locator(".org-quick-link").filter(has_text=t("en", "OrgHomeLinkUsers"))
+        expect(users_link).to_be_visible()
+        users_link.click()
         wait_path(page, "/org/users")
         expect(table_rows(page.locator(".org-users"))).to_have_count(5)
-        require(not errors, f"org_admin add-member fallback pageerror: {errors}")
+        require(not errors, f"org_admin add-member projection pageerror: {errors}")
     print("PASS org_admin actor: OrgHome landing, org menu, badge, no switcher/global, no org_id, deep links, cache invalidation", flush=True)
 
 
@@ -420,6 +476,8 @@ def verify_org_member_actor(browser):
         expect(page.locator(".not-found-page")).to_be_visible()
         require(not [req for req in state.requests if req["path"].startswith("org/")],
                 "org_member called organization endpoints")
+        require(not state.requests_for("org/current"),
+                "org_member called /admin/org/current")
         require(not state.requests_for("organization/list"),
                 "org_member called organization list")
         state.assert_query_policy()
@@ -814,7 +872,8 @@ def verify_auth_landing(browser):
 
     # Default landing matrix per actor.
     for actor, expected in [
-        ("org_admin", "/org"), ("org_member", "/my/info"),
+        ("org_admin", "/org"), ("org_operator", "/org"), ("org_auditor", "/org"),
+        ("org_member", "/my/info"),
         ("global_admin", "/dashboard"), ("operator", "/dashboard"),
         ("auditor", "/dashboard"), ("flag_off_admin", "/dashboard"),
     ]:
@@ -1517,13 +1576,17 @@ def verify_org_license_states(browser):
             direct_count += 1
             page.goto(f"{BASE}/admin/?direct={direct_count}#{route}", wait_until="domcontentloaded")
 
-        # Direct load of /org/users hydrates the license cache and shows the banner.
+        # Direct load of /org/users hydrates the license cache and shows the
+        # layout-owned expired banner (no duplicate local alert in the view).
         goto(page, "/org/users")
         users = page.locator(".org-users")
         expect(users).to_be_visible()
         expect(table_rows(users)).to_have_count(5)
-        expect(users.locator(".el-alert--error")).to_contain_text(
-            t("en", "OrgHomeLicenseExpiredAlert"))
+        banner = page.locator(".org-license-banner")
+        expect(banner).to_be_visible()
+        expect(banner).to_have_attribute("role", "alert")
+        expect(banner).to_contain_text(t("en", "OrgHomeLicenseExpiredAlert"))
+        expect(users.locator(".el-alert--error")).to_have_count(0)
         license_req = state.requests_for("org/license", "GET")[-1]
         require("org_id" not in license_req["query"], "org_admin license request sent org_id")
 
@@ -1532,29 +1595,33 @@ def verify_org_license_states(browser):
         users = page.locator(".org-users")
         expect(users).to_be_visible()
         expect(table_rows(users)).to_have_count(5)
-        expect(users.locator(".el-alert--error")).to_contain_text(
+        expect(page.locator(".org-license-banner")).to_contain_text(
             t("en", "OrgHomeLicenseExpiredAlert"))
 
-        # Direct add/edit loads show the expired banner without visiting home/license first.
+        # Direct add/edit loads show the layout expired banner without visiting home/license first.
         direct("/org/users/add")
         expect(user_form(page)).to_be_visible()
-        expect(page.locator(".org-user-form-page .el-alert--error")).to_contain_text(
+        expect(page.locator(".org-license-banner")).to_contain_text(
             t("en", "OrgHomeLicenseExpiredAlert"))
+        expect(page.locator(".org-user-form-page .el-alert--error")).to_have_count(0)
         direct("/org/users/edit/102")
         form = user_form(page)
         expect(form_item(form, t("en", "Group"))).to_contain_text("Clinical Ops")
-        expect(page.locator(".org-user-form-page .el-alert--error")).to_contain_text(
+        expect(page.locator(".org-license-banner")).to_contain_text(
             t("en", "OrgHomeLicenseExpiredAlert"))
+        expect(page.locator(".org-user-form-page .el-alert--error")).to_have_count(0)
 
         direct("/org")
         home = wait_org_home(page, "Acme Health")
         expect(home.locator(".el-alert--error")).to_contain_text(t("en", "OrgHomeLicenseExpiredAlert"))
         expect(home).to_contain_text("4 / 5")
+        expect(page.locator(".org-license-banner")).to_have_count(0)
         direct("/org/license")
         view = assert_read_only(page)
         expect(view).to_contain_text(t("en", "LicenseStateExpired"))
         expect(view).to_contain_text(t("en", "LicenseWarningExpired"))
         expect(view).to_contain_text(t("en", "LicenseFeatureSSO"))
+        expect(page.locator(".org-license-banner")).to_have_count(0)
         state.assert_query_policy()
         save_shot(page, "org-license-expired-1280x900-en-light")
         require(not errors, f"license expired pageerror: {errors}")
@@ -1569,6 +1636,7 @@ def verify_org_license_states(browser):
         expect(table_rows(users)).to_have_count(5)
         expect(page.locator(".org-context-state")).to_have_count(0)
         expect(users.locator(".el-alert--error")).to_have_count(0)
+        expect(page.locator(".org-license-banner")).to_have_count(0)
         require(state.requests_for("org/license", "GET"), "license hydration was not attempted")
         state.assert_query_policy()
         require(not errors, f"license failure pageerror: {errors}")
@@ -1581,21 +1649,24 @@ def verify_org_license_states(browser):
         users = page.locator(".org-users")
         expect(users).to_be_visible()
         expect(table_rows(users)).to_have_count(5)
-        expect(users.locator(".el-alert--error")).to_contain_text(
+        expect(page.locator(".org-license-banner")).to_contain_text(
             t("en", "OrgHomeLicenseExpiredAlert"))
         choose_org(page, "Beta Operations")
         wait_path(page, "/org", {"org_id": "3"})
         home3 = wait_org_home(page, "Beta Operations")
         expect(home3.locator(".el-alert--error")).to_have_count(0)
         expect(home3).to_contain_text(t("en", "LicenseStateValid"))
+        expect(page.locator(".org-license-banner")).to_have_count(0)
         spa(page, "/org/users?org_id=3")
         expect(table_rows(page.locator(".org-users"))).to_have_count(2)
         expect(page.locator(".org-users .el-alert--error")).to_have_count(0)
+        expect(page.locator(".org-license-banner")).to_have_count(0)
         choose_org(page, "Acme Health #2")
         wait_path(page, "/org", {"org_id": "2"})
         home2 = wait_org_home(page, "Acme Health")
         expect(home2.locator(".el-alert--error")).to_contain_text(
             t("en", "OrgHomeLicenseExpiredAlert"))
+        expect(page.locator(".org-license-banner")).to_have_count(0)
         state.assert_query_policy()
         require(not errors, f"license switch pageerror: {errors}")
     print("PASS OrgLicense: valid/grace/expired/over-quota, direct-load/reload expired banners, read-only controls, forbidden fields, failed hydration, org-switch cache reset", flush=True)
@@ -2572,6 +2643,1315 @@ def verify_responsive_keyboard_localization(browser):
     print("PASS responsive/keyboard/localization: 390/768/640 views, dialog/drawer focus, keyboard dialog, ru/zh-CN labels", flush=True)
 
 
+def verify_organizations_management_lifecycle(browser):
+    state = OrgMockAPI("global_admin")
+    with org_page(browser, state) as (page, errors):
+        goto(page, "/admin/organizations")
+        view = page.locator(".organizations")
+        expect(view).to_be_visible()
+        expect(view.locator(".page-header h1")).to_have_text(t("en", "OrganizationManagement"))
+        expect(view.locator(".page-header")).to_contain_text(t("en", "OrganizationsHelp"))
+
+        # Global Organizations section sits between Users and groups and Address Book.
+        entries = menu_top_entries(page)
+        org_index = next(index for index, entry in enumerate(entries)
+                         if entry["route"] == "OrganizationList" or entry["group"] == "AdminOrganizations")
+        users_index = next(index for index, entry in enumerate(entries)
+                           if entry["group"] == "MenuUsersAndGroups")
+        address_index = next(index for index, entry in enumerate(entries)
+                             if entry["group"] == "MenuAddressBook")
+        require(users_index < org_index < address_index,
+                f"Organizations menu placement changed: {entries}")
+        require(entries[org_index]["text"] == t("en", "Organizations"),
+                f"Organizations menu label changed: {entries[org_index]}")
+
+        # Management menu navigation and deep link keep /admin/organization/* org_id-free.
+        page.locator(".app-left [data-menu-route='OrganizationList']").click()
+        wait_path(page, "/admin/organizations")
+        spa(page, "/admin/organizations?org_id=2")
+        wait_until(page, lambda: "org_id" not in current_query(page),
+                   "management route kept org_id in the URL")
+        wait_path(page, "/admin/organizations")
+
+        rows = view.locator(".el-table__body-wrapper tbody tr")
+        expect(rows).to_have_count(5)
+        expect(view.locator(".list-footer__count")).to_contain_text("5")
+        row2 = row_with(view, "#2")
+        expect(row2).to_contain_text("Acme Health")
+        expect(row2).to_contain_text(t("en", "OrganizationsStatusEnabled"))
+        expect(row2).to_contain_text("5")
+        row2_actions = all_row_action_labels(page, row2)
+        require(row2_actions == [
+            t("en", "Edit"), t("en", "OrganizationsDisableAction")],
+            f"enabled organization actions changed: {row2_actions}")
+        require("Delete" not in row2_actions, "enabled organization exposed Delete")
+        row3 = row_with(view, "#3")
+        expect(row3).to_contain_text("Beta Operations")
+        expect(row3).to_contain_text(t("en", "OrganizationsUnlimited"))
+        row5 = row_with(view, "#5")
+        expect(row5).to_contain_text("Disabled Clinic")
+        expect(row5).to_contain_text(t("en", "OrganizationsStatusDisabled"))
+        row5_actions = all_row_action_labels(page, row5)
+        require(row5_actions == [
+            t("en", "Edit"), t("en", "OrganizationsEnableAction"), t("en", "Delete")],
+            f"disabled organization actions changed: {row5_actions}")
+
+        # Create validation, duplicate-submit guard and success refresh.
+        view.locator(".page-header").get_by_role(
+            "button", name=t("en", "OrganizationsCreate"), exact=True).click()
+        dialog = dialog_locator(page, t("en", "OrganizationsCreateTitle"))
+        dialog.locator(".app-dialog__footer .el-button").last.click()
+        expect(form_item(dialog, t("en", "OrganizationsName")).locator(
+            ".el-form-item__error")).to_contain_text(t("en", "OrganizationsNameRequired"))
+        fill_field(dialog, t("en", "OrganizationsName"), "   ")
+        dialog.locator(".app-dialog__footer .el-button").last.click()
+        expect(form_item(dialog, t("en", "OrganizationsName")).locator(
+            ".el-form-item__error")).to_contain_text(t("en", "OrganizationsNameRequired"))
+        fill_field(dialog, t("en", "OrganizationsName"), "North Clinic")
+        fill_field(dialog, t("en", "OrganizationsSeatLimit"), "-1")
+        dialog.locator(".app-dialog__footer .el-button").last.click()
+        expect(form_item(dialog, t("en", "OrganizationsSeatLimit")).locator(
+            ".el-form-item__error")).to_contain_text(t("en", "OrganizationsSeatLimitInvalid"))
+        fill_field(dialog, t("en", "OrganizationsSeatLimit"), "1.5")
+        dialog.locator(".app-dialog__footer .el-button").last.click()
+        expect(form_item(dialog, t("en", "OrganizationsSeatLimit")).locator(
+            ".el-form-item__error")).to_contain_text(t("en", "OrganizationsSeatLimitInvalid"))
+        fill_field(dialog, t("en", "OrganizationsSeatLimit"), "12")
+        create_pattern = re.compile(r"/api/admin/organization/create(?:\?.*)?$")
+        held = []
+        page.route(create_pattern, lambda route: held.append(route))
+        create_button = dialog.locator(".app-dialog__footer .el-button").last
+        create_button.click()
+        wait_until(page, lambda: bool(held), "organization create request was not issued")
+        expect(create_button).to_be_disabled()
+        dialog.locator("form").evaluate("el => el.requestSubmit()")
+        page.wait_for_timeout(100)
+        require(len(held) == 1, f"duplicate submit issued extra create requests: {len(held)}")
+        route = held[0]
+        state(route)
+        page.unroute(create_pattern)
+        expect(page.locator(".el-dialog.app-dialog:visible")).to_have_count(0)
+        toast(page, "success", t("en", "OrganizationsCreateSuccess"))
+        create_req = state.requests_for("organization/create", "POST")[-1]["body"]
+        require(create_req == {"name": "North Clinic", "seat_limit": 12},
+                f"organization create payload changed: {create_req}")
+        expect(view.locator(".el-table__body-wrapper tbody tr")).to_have_count(6)
+        row7 = row_with(view, "#7")
+        expect(row7).to_contain_text("North Clinic")
+        expect(row7).to_contain_text(t("en", "OrganizationsStatusEnabled"))
+        require(any(event["action"] == "organization_create" and event["object_id"] == "7"
+                    for event in state.audit_events), "organization create audit missing")
+
+        # Edit loads fresh detail, omits unchanged values, saves, and maps errors inline.
+        org3 = next(org for org in state.organizations if int(org["id"]) == 3)
+        org3["name"] = "Beta Operations Fresh"
+        org3["seat_limit"] = 9
+        click_row_action(page, row_with(view, "#3"), t("en", "Edit"))
+        dialog = dialog_locator(page, t("en", "OrganizationsEditTitle"))
+        expect(dialog.locator(".organizations__form")).to_be_visible()
+        name_input = form_item(dialog, t("en", "OrganizationsName")).locator("input")
+        seat_input = form_item(dialog, t("en", "OrganizationsSeatLimit")).locator("input")
+        expect(name_input).to_have_value("Beta Operations Fresh")
+        expect(seat_input).to_have_value("9")
+        require(state.requests_for("organization/detail/3", "GET"),
+                "edit dialog did not load fresh detail")
+        dialog.locator(".app-dialog__footer .el-button").last.click()
+        toast(page, "info", t("en", "OrganizationsNoChanges"))
+        expect(dialog).to_be_visible()
+        fill_field(dialog, t("en", "OrganizationsName"), "Beta Ops Renamed")
+        fill_field(dialog, t("en", "OrganizationsSeatLimit"), "12")
+        dialog.locator(".app-dialog__footer .el-button").last.click()
+        expect(page.locator(".el-dialog.app-dialog:visible")).to_have_count(0)
+        toast(page, "success", t("en", "OrganizationsSaveSuccess"))
+        update_req = state.requests_for("organization/update", "POST")[-1]["body"]
+        require(update_req == {"id": 3, "name": "Beta Ops Renamed", "seat_limit": 12},
+                f"organization update payload changed: {update_req}")
+        expect(row_with(view, "#3")).to_contain_text("Beta Ops Renamed")
+        expect(row_with(view, "#3")).to_contain_text("12")
+        require(any(event["action"] == "organization_update" and event["object_id"] == "3"
+                    for event in state.audit_events), "organization update audit missing")
+
+        state.fail["organization/detail/2"] = (500, "detail failed")
+        click_row_action(page, row_with(view, "#2"), t("en", "Edit"))
+        dialog = dialog_locator(page, t("en", "OrganizationsEditTitle"))
+        expect(dialog.locator(".el-alert--error")).to_contain_text(
+            t("en", "OrganizationsDetailLoadFailed"))
+        state.clear_fail("organization/detail/2")
+        dialog.get_by_role("button", name=t("en", "Retry"), exact=True).click()
+        expect(dialog.locator(".organizations__form")).to_be_visible()
+        expect(form_item(dialog, t("en", "OrganizationsName")).locator("input")).to_have_value(
+            "Acme Health")
+        fill_field(dialog, t("en", "OrganizationsName"), "Acme Health Updated")
+        state.fail["organization/update"] = (101, "organization name must be at most 128 characters")
+        dialog.locator(".app-dialog__footer .el-button").last.click()
+        expect(dialog.locator(".el-alert--error")).to_contain_text(t("en", "OrganizationsNameTooLong"))
+        expect(form_item(dialog, t("en", "OrganizationsName")).locator("input")).to_have_value(
+            "Acme Health Updated")
+        state.clear_fail("organization/update")
+        dialog.locator(".app-dialog__footer .el-button").first.click()
+        expect(page.locator(".el-dialog.app-dialog:visible")).to_have_count(0)
+
+        state.fail["organization/detail/6"] = (101, "Item not found.")
+        click_row_action(page, row_with(view, "#6"), t("en", "Edit"))
+        dialog = dialog_locator(page, t("en", "OrganizationsEditTitle"))
+        expect(dialog.locator(".el-alert--error")).to_contain_text(t("en", "OrganizationsNotFound"))
+        dialog.locator(".app-dialog__footer .el-button").first.click()
+        expect(page.locator(".el-dialog.app-dialog:visible")).to_have_count(0)
+        state.clear_fail("organization/detail/6")
+
+        # Disable keeps the target confirmation content, clears selection and
+        # refreshes the switcher; then enable re-adds it.
+        spa(page, "/org/users?org_id=2")
+        expect(page.locator(".org-users")).to_be_visible()
+        expect(table_rows(page.locator(".org-users"))).to_have_count(5)
+        spa(page, "/admin/organizations")
+        expect(view).to_be_visible()
+        expect(page.locator(".app-header .org-switcher")).to_contain_text("Acme Health #2")
+        click_row_action(page, row_with(view, "#2"), t("en", "OrganizationsDisableAction"))
+        dialog = dialog_locator(page, t("en", "OrganizationsDisableTitle"))
+        expect(dialog).to_contain_text(
+            t("en", "OrganizationsDisableConfirm", {"name": "Acme Health", "id": 2}))
+        expect(dialog).to_contain_text(t("en", "OrganizationsDefaultOrgWarning"))
+        expect(dialog.locator(".app-dialog__footer .el-button").last).to_have_text(
+            t("en", "OrganizationsDisableAction"))
+        expect(dialog.locator(".app-dialog__footer .el-button").first).to_have_text(t("en", "Cancel"))
+        dialog.locator(".app-dialog__footer .el-button").last.click()
+        expect(page.locator(".el-dialog.app-dialog:visible")).to_have_count(0)
+        toast(page, "success", t("en", "OrganizationsDisableSuccess"))
+        toast(page, "info", t("en", "OrganizationsSelectionCleared"))
+        require(state.requests_for("organization/disable", "POST")[-1]["body"] == {"id": 2},
+                "organization disable payload changed")
+        row2 = row_with(view, "#2")
+        expect(row2).to_contain_text(t("en", "OrganizationsStatusDisabled"))
+        require(any(event["action"] == "organization_disable" and event["object_id"] == "2"
+                    for event in state.audit_events), "organization disable audit missing")
+        page.locator(".app-header .org-switcher .el-select__wrapper").click()
+        expect(page.locator(".el-select-dropdown:visible")).to_be_visible()
+        option_texts = page.locator(".el-select-dropdown__item:visible").evaluate_all(
+            "els => els.map(el => (el.innerText || '').replace(/\\s+/g, ' ').trim())")
+        require(not any("Acme Health" in text and "#2" in text for text in option_texts),
+                f"disabled organization stayed in switcher: {option_texts}")
+        page.keyboard.press("Escape")
+        require(any(req["query"].get("page_size") == "10000"
+                    for req in state.requests_for("organization/list", "GET")),
+                "management mutation did not refresh the all-pages switcher cache")
+
+        # Lowest-id disabled organization maps the default-org delete rejection.
+        click_row_action(page, row_with(view, "#2"), t("en", "Delete"))
+        dialog = dialog_locator(page, t("en", "OrganizationsDeleteTitle"))
+        expect(dialog).to_contain_text(
+            t("en", "OrganizationsDeleteConfirm", {"name": "Acme Health", "id": 2}))
+        delete_input = form_item(
+            dialog, t("en", "OrganizationsDeleteTypeName", {"name": "Acme Health"})).locator("input")
+        delete_button = dialog.locator(".app-dialog__footer .el-button").last
+        expect(delete_button).to_be_disabled()
+        delete_input.fill("Acme")
+        expect(delete_button).to_be_disabled()
+        delete_input.fill("Acme Health")
+        expect(delete_button).to_be_enabled()
+        delete_button.click()
+        expect(dialog.locator(".el-alert--error")).to_contain_text(t("en", "OrgErrorOrganizationDefault"))
+        dialog.locator(".app-dialog__footer .el-button").first.click()
+        expect(page.locator(".el-dialog.app-dialog:visible")).to_have_count(0)
+
+        click_row_action(page, row_with(view, "#2"), t("en", "OrganizationsEnableAction"))
+        dialog = dialog_locator(page, t("en", "OrganizationsEnableTitle"))
+        expect(dialog).to_contain_text(
+            t("en", "OrganizationsEnableConfirm", {"name": "Acme Health", "id": 2}))
+        dialog.locator(".app-dialog__footer .el-button").last.click()
+        expect(page.locator(".el-dialog.app-dialog:visible")).to_have_count(0)
+        toast(page, "success", t("en", "OrganizationsEnableSuccess"))
+        require(state.requests_for("organization/update", "POST")[-1]["body"] == {
+            "id": 2, "status": 1}, "organization enable payload changed")
+        expect(row_with(view, "#2")).to_contain_text(t("en", "OrganizationsStatusEnabled"))
+        page.locator(".app-header .org-switcher .el-select__wrapper").click()
+        expect(page.locator(".el-select-dropdown:visible")).to_be_visible()
+        enabled_texts = page.locator(".el-select-dropdown__item:visible").evaluate_all(
+            "els => els.map(el => (el.innerText || '').replace(/\\s+/g, ' ').trim())")
+        require(any("Acme Health" in text and "#2" in text for text in enabled_texts),
+                f"re-enabled organization missing from switcher: {enabled_texts}")
+        page.keyboard.press("Escape")
+
+        # Delete preconditions on a disabled org: not empty, enabled rejection, then success.
+        state.device_groups[ORG_DISABLED_ID] = [{
+            "id": 501, "organization_id": ORG_DISABLED_ID, "name": "Blocking Group",
+            "created_at": "2026-01-03T09:00:00Z", "updated_at": "2026-01-10T09:00:00Z",
+        }]
+        click_row_action(page, row_with(view, "#5"), t("en", "Delete"))
+        dialog = dialog_locator(page, t("en", "OrganizationsDeleteTitle"))
+        expect(dialog).to_contain_text(
+            t("en", "OrganizationsDeleteConfirm", {"name": "Disabled Clinic", "id": 5}))
+        delete_input = form_item(
+            dialog, t("en", "OrganizationsDeleteTypeName", {"name": "Disabled Clinic"})).locator("input")
+        delete_button = dialog.locator(".app-dialog__footer .el-button").last
+        delete_input.fill("Disabled Clinic")
+        expect(delete_button).to_be_enabled()
+        delete_button.click()
+        expect(dialog.locator(".el-alert--error")).to_contain_text(
+            t("en", "OrgErrorOrganizationNotEmpty"))
+        state.device_groups[ORG_DISABLED_ID] = []
+        state.fail["organization/delete"] = (101, "organization must be disabled before deletion")
+        delete_button.click()
+        expect(dialog.locator(".el-alert--error")).to_contain_text(
+            t("en", "OrgErrorOrganizationDisabledFirst"))
+        state.clear_fail("organization/delete")
+        delete_button.click()
+        expect(page.locator(".el-dialog.app-dialog:visible")).to_have_count(0)
+        toast(page, "success", t("en", "OrganizationsDeleteSuccess"))
+        require(state.requests_for("organization/delete", "POST")[-1]["body"] == {"id": 5},
+                "organization delete payload changed")
+        expect(view.locator(".el-table__body-wrapper tbody tr").filter(has_text="#5")).to_have_count(0)
+        require(any(row["action"] == "organization_delete" and row["organization_id"] == 0
+                    and row["object_id"] == "5" for row in state.server_audits),
+                "organization delete audit output missing")
+
+        # Deleting a selected disabled org clears the selection with a notice.
+        spa(page, "/org/users?org_id=7")
+        expect(page.locator(".org-users")).to_be_visible()
+        spa(page, "/admin/organizations")
+        expect(view).to_be_visible()
+        for org in state.organizations:
+            if int(org["id"]) == 7:
+                org["status"] = 0
+        view.locator(".page-header").get_by_role("button", name=t("en", "Refresh"), exact=True).click()
+        row7 = view.locator(".el-table__body-wrapper tbody tr").filter(has_text="#7")
+        expect(row7).to_contain_text(t("en", "OrganizationsStatusDisabled"))
+        click_row_action(page, row7, t("en", "Delete"))
+        dialog = dialog_locator(page, t("en", "OrganizationsDeleteTitle"))
+        form_item(
+            dialog, t("en", "OrganizationsDeleteTypeName", {"name": "North Clinic"})).locator(
+            "input").fill("North Clinic")
+        dialog.locator(".app-dialog__footer .el-button").last.click()
+        expect(page.locator(".el-dialog.app-dialog:visible")).to_have_count(0)
+        toast(page, "success", t("en", "OrganizationsDeleteSuccess"))
+        toast(page, "info", t("en", "OrganizationsSelectionCleared"))
+        expect(view.locator(".el-table__body-wrapper tbody tr").filter(has_text="#7")).to_have_count(0)
+
+        require(not errors, f"organizations management lifecycle pageerror: {errors}")
+        state.assert_query_policy()
+    print("PASS organizations management lifecycle: menu/list/create/edit/disable/enable/delete, guards, audit output", flush=True)
+
+
+def verify_organizations_management_pagination_states(browser):
+    state = OrgMockAPI("global_admin", organizations=org_management_organizations_fixture())
+    with org_page(browser, state) as (page, errors):
+        goto(page, "/admin/organizations")
+        view = page.locator(".organizations")
+        expect(view).to_be_visible()
+        rows = view.locator(".el-table__body-wrapper tbody tr")
+        expect(rows).to_have_count(10)
+        expect(view.locator(".list-footer__count")).to_contain_text("12")
+        expect(row_with(view, "#5")).to_contain_text(t("en", "OrganizationsStatusDisabled"))
+        expect(row_with(view, "#3")).to_contain_text(t("en", "OrganizationsUnlimited"))
+        first_query = state.requests_for("organization/list", "GET")[-1]["query"]
+        require(first_query.get("page") == "1" and first_query.get("page_size") == "10",
+                f"management list default query changed: {first_query}")
+        view.locator(".el-pagination .btn-next").click()
+        wait_until(page, lambda: state.requests_for("organization/list", "GET")[-1]["query"].get(
+            "page") == "2", "management pagination did not request page 2")
+        wait_path(page, "/admin/organizations", {"page": "2", "page_size": "10"})
+        expect(rows).to_have_count(2)
+        expect(row_with(view, "#12")).to_be_visible()
+        expect(row_with(view, "#13")).to_be_visible()
+        expect(row_with(view, "#13")).to_contain_text(t("en", "OrganizationsStatusDisabled"))
+        state.assert_query_policy()
+        require(not errors, f"organizations pagination pageerror: {errors}")
+
+    # Initial error + retry, stale refresh warning, and empty state.
+    state = OrgMockAPI("global_admin")
+    state.fail["organization/list"] = (500, "list failed")
+    with org_page(browser, state) as (page, errors):
+        goto(page, "/admin/organizations")
+        view = page.locator(".organizations")
+        alert = view.locator(".organizations__error .el-alert")
+        expect(alert).to_be_visible()
+        expect(alert).to_have_attribute("role", "alert")
+        expect(alert).to_contain_text(t("en", "OrganizationsLoadFailed"))
+        expect(alert).to_contain_text(t("en", "OrganizationsRequestFailed"))
+        state.clear_fail("organization/list")
+        view.locator(".organizations__error").get_by_role(
+            "button", name=t("en", "Retry"), exact=True).click()
+        expect(view.locator(".el-table__body-wrapper tbody tr")).to_have_count(5)
+        state.fail["organization/list"] = (500, "refresh failed")
+        view.locator(".page-header").get_by_role("button", name=t("en", "Refresh"), exact=True).click()
+        stale = view.locator(".organizations__error .el-alert--warning")
+        expect(stale).to_be_visible()
+        expect(stale).to_contain_text(t("en", "OrganizationsRefreshFailed"))
+        expect(view.locator(".el-table__body-wrapper tbody tr")).to_have_count(5)
+        state.clear_fail("organization/list")
+        state.assert_query_policy()
+        require(not errors, f"organizations error states pageerror: {errors}")
+
+    state = OrgMockAPI("global_admin", organizations=[])
+    with org_page(browser, state) as (page, errors):
+        goto(page, "/admin/organizations")
+        view = page.locator(".organizations")
+        empty = view.locator(".empty-state")
+        expect(empty).to_be_visible()
+        expect(empty).to_contain_text(t("en", "OrganizationsEmptyTitle"))
+        expect(empty).to_contain_text(t("en", "OrganizationsEmptyHelp"))
+        empty.get_by_role("button", name=t("en", "OrganizationsCreate"), exact=True).click()
+        dialog = dialog_locator(page, t("en", "OrganizationsCreateTitle"))
+        dialog.locator(".app-dialog__footer .el-button").first.click()
+        expect(page.locator(".el-dialog.app-dialog:visible")).to_have_count(0)
+        state.assert_query_policy()
+        require(not errors, f"organizations empty state pageerror: {errors}")
+    print("PASS organizations management pagination/states: 12-org pagination, disabled/unlimited, error/retry/stale, empty", flush=True)
+
+
+def verify_organizations_management_access(browser):
+    actors = [
+        ("org_admin", "/org"), ("org_operator", "/org"), ("org_auditor", "/org"),
+        ("org_member", "/my/info"), ("operator", "/dashboard"), ("auditor", "/dashboard"),
+        ("flag_off_admin", "/dashboard"),
+    ]
+    for actor, landing in actors:
+        state = OrgMockAPI(actor)
+        with org_page(browser, state) as (page, errors):
+            goto(page, "/" if landing == "/org" else "/dashboard")
+            wait_path(page, landing)
+            if landing == "/org":
+                wait_org_home(page, "Acme Health")
+            elif landing == "/my/info":
+                expect(page.locator(".profile-page")).to_be_visible()
+            else:
+                expect(page.locator(".dashboard")).to_be_visible()
+            entries = menu_top_entries(page)
+            require(not any(entry["route"] == "OrganizationList" or
+                            entry["group"] == "AdminOrganizations" or
+                            entry["text"] == t("en", "Organizations") for entry in entries),
+                    f"{actor} received global Organizations menu: {entries}")
+            expect(page.locator(".app-left [data-menu-route='OrganizationList']")).to_have_count(0)
+            goto(page, "/admin/organizations")
+            expect(page.locator(".not-found-page")).to_be_visible()
+            expect(page.locator(".organizations")).to_have_count(0)
+            require(not [req for req in state.requests
+                         if req["path"].startswith("organization/")],
+                    f"{actor} called organization management APIs")
+            if landing == "/org":
+                assert_org_principal_requests(state, actor)
+            state.assert_query_policy()
+            require(not errors, f"{actor} management access pageerror: {errors}")
+    print("PASS organizations management access: non-global roles and flag-off have no menu/route/API", flush=True)
+
+
+def verify_org_roles_permissions(browser):
+    # org_operator: OrgHome landing, limited menu, read-only users, device and device-group actions.
+    state = OrgMockAPI("org_operator")
+    with org_page(browser, state) as (page, errors):
+        goto(page, "/")
+        wait_path(page, "/org")
+        home = wait_org_home(page, "Acme Health")
+        menu_routes = page.locator(".app-left [data-menu-route]").evaluate_all(
+            "els => els.map(el => el.dataset.menuRoute)")
+        require([name for name in menu_routes if name.startswith("Org")] == [
+            "OrgHome", "OrgUsers", "OrgDevices", "OrgDeviceGroups", "OrgLicense"],
+            f"org_operator org menu changed: {menu_routes}")
+        require(not page.locator(".app-header .org-switcher").count(),
+                "org_operator rendered global switcher")
+        expect(page.locator(".org-badge")).to_contain_text("Acme Health")
+        expect(home.locator(".page-header").get_by_role(
+            "link", name=t("en", "OrgHomeAddMember"), exact=True)).to_have_count(0)
+        expect(home.locator(".org-quick-link")).to_have_count(2)
+        expect(home.locator(".org-quick-links")).to_contain_text(t("en", "OrgHomeLinkUsers"))
+        expect(home.locator(".org-quick-links")).to_contain_text(t("en", "OrgHomeLinkDevices"))
+        require(t("en", "OrgHomeLinkAudit") not in home.locator(".org-quick-links").inner_text(),
+                "org_operator home exposed audit quick link")
+
+        page.locator(".app-left [data-menu-route='OrgUsers']").click()
+        wait_path(page, "/org/users")
+        users = page.locator(".org-users")
+        expect(users).to_be_visible()
+        expect(table_rows(users)).to_have_count(5)
+        notice = users.locator(".el-alert--info")
+        expect(notice).to_be_visible()
+        expect(notice).to_have_attribute("role", "status")
+        expect(notice).to_contain_text(t("en", "OrgUsersReadOnlyNotice"))
+        expect(users.locator(".page-header").get_by_role(
+            "link", name=t("en", "OrgUsersAddMember"), exact=True)).to_have_count(0)
+        require(users.locator(".row-actions").count() == 0 and
+                users.locator(".row-actions__trigger").count() == 0,
+                "org_operator users list rendered row actions")
+        require(users.locator(".el-table__header-wrapper th").filter(
+            has_text=t("en", "Actions")).count() == 0,
+            "org_operator users list rendered Actions column")
+        spa(page, "/org/users/add")
+        expect(page.locator(".not-found-page")).to_be_visible()
+        spa(page, "/org/users/edit/102")
+        expect(page.locator(".not-found-page")).to_be_visible()
+        spa(page, "/org/audit")
+        expect(page.locator(".not-found-page")).to_be_visible()
+
+        spa(page, "/org/devices")
+        devices = page.locator(".org-devices")
+        expect(devices).to_be_visible()
+        expect(table_rows(devices)).to_have_count(3)
+        row1 = row_with(devices, "clinic-laptop-01")
+        device_actions = all_row_action_labels(page, row1)
+        for label in (t("en", "OrgDeviceDetails"), t("en", "DisableDevice"),
+                      t("en", "Assign"), t("en", "Delete")):
+            require(label in device_actions,
+                    f"org_operator device action {label!r} missing: {device_actions}")
+        click_row_action(page, row1, t("en", "Assign"))
+        dialog = dialog_locator(page, t("en", "PeerAssignTitle"))
+        dialog.locator(".app-dialog__footer .el-button").first.click()
+        expect(page.locator(".el-dialog.app-dialog:visible")).to_have_count(0)
+        click_row_action(page, row_with(devices, "clinic-laptop-01"), t("en", "DisableDevice"))
+        box = confirm_message_box(page, confirm=t("en", "Confirm"))
+        box.locator(".el-message-box__btns .el-button").first.click()
+        expect(page.locator(".el-message-box:visible")).to_have_count(0)
+        click_row_action(page, row_with(devices, "clinic-laptop-01"), t("en", "Delete"))
+        dialog = dialog_locator(page, t("en", "OrgDeviceDeleteTitle"))
+        dialog.locator(".app-dialog__footer .el-button").first.click()
+        expect(page.locator(".el-dialog.app-dialog:visible")).to_have_count(0)
+
+        spa(page, "/org/device-groups")
+        groups = page.locator(".org-device-groups")
+        expect(groups).to_be_visible()
+        expect(table_rows(groups)).to_have_count(3)
+        groups.locator(".page-header").get_by_role(
+            "button", name=t("en", "Create"), exact=True).click()
+        dialog = dialog_locator(page, t("en", "OrgDeviceGroupCreateTitle"))
+        fill_field(dialog, t("en", "Name"), "Operator Lab")
+        dialog.locator(".app-dialog__footer .el-button").last.click()
+        expect(page.locator(".el-dialog.app-dialog:visible")).to_have_count(0)
+        created = row_with(groups, "Operator Lab")
+        click_row_action(page, created, t("en", "Edit"))
+        dialog = dialog_locator(page, t("en", "OrgDeviceGroupEditTitle"))
+        expect(dialog.locator(".org-device-groups__form")).to_be_visible()
+        expect(form_item(dialog, t("en", "Name")).locator("input")).to_have_value("Operator Lab")
+        fill_field(dialog, t("en", "Name"), "Operator Lab 2")
+        dialog.locator(".app-dialog__footer .el-button").last.click()
+        expect(page.locator(".el-dialog.app-dialog:visible")).to_have_count(0)
+        expect(row_with(groups, "Operator Lab 2")).to_be_visible()
+        click_row_action(page, row_with(groups, "Operator Lab 2"), t("en", "Delete"))
+        dialog = dialog_locator(page, t("en", "OrgDeviceGroupDeleteTitle"))
+        dialog.locator(".app-dialog__footer .el-button").last.click()
+        expect(page.locator(".el-dialog.app-dialog:visible")).to_have_count(0)
+        expect(table_rows(groups)).to_have_count(3)
+        spa(page, "/org/license")
+        expect(page.locator(".org-license")).to_be_visible()
+        assert_org_principal_requests(state, "org_operator")
+        state.assert_query_policy()
+        require(not errors, f"org_operator pageerror: {errors}")
+
+    # org_auditor: read-only across users, devices, device groups; audit tabs work.
+    state = OrgMockAPI("org_auditor")
+    with org_page(browser, state) as (page, errors):
+        goto(page, "/")
+        wait_path(page, "/org")
+        home = wait_org_home(page, "Acme Health")
+        menu_routes = page.locator(".app-left [data-menu-route]").evaluate_all(
+            "els => els.map(el => el.dataset.menuRoute)")
+        require([name for name in menu_routes if name.startswith("Org")] == [
+            "OrgHome", "OrgUsers", "OrgDevices", "OrgDeviceGroups", "OrgAudit", "OrgLicense"],
+            f"org_auditor org menu changed: {menu_routes}")
+        expect(home.locator(".org-quick-link")).to_have_count(3)
+        expect(home.locator(".page-header").get_by_role(
+            "link", name=t("en", "OrgHomeAddMember"), exact=True)).to_have_count(0)
+
+        spa(page, "/org/users")
+        users = page.locator(".org-users")
+        expect(table_rows(users)).to_have_count(5)
+        expect(users.locator(".el-alert--info")).to_contain_text(t("en", "OrgUsersReadOnlyNotice"))
+        require(users.locator(".row-actions").count() == 0 and
+                users.locator(".row-actions__trigger").count() == 0,
+                "org_auditor users list rendered row actions")
+        spa(page, "/org/users/edit/102")
+        expect(page.locator(".not-found-page")).to_be_visible()
+
+        spa(page, "/org/devices")
+        devices = page.locator(".org-devices")
+        expect(table_rows(devices)).to_have_count(3)
+        row_actions = all_row_action_labels(page, row_with(devices, "clinic-laptop-01"))
+        require(row_actions == [t("en", "OrgDeviceDetails")],
+                f"org_auditor device actions changed: {row_actions}")
+        require(devices.locator(".page-header button").evaluate_all(
+            "els => els.map(el => (el.innerText || '').trim())") == [t("en", "Refresh")],
+            "org_auditor device view exposed header actions")
+
+        spa(page, "/org/device-groups")
+        groups = page.locator(".org-device-groups")
+        expect(table_rows(groups)).to_have_count(3)
+        require(groups.locator(".page-header button").evaluate_all(
+            "els => els.map(el => (el.innerText || '').trim())") == [t("en", "Refresh")],
+            "org_auditor device groups exposed Create action")
+        require(groups.locator(".row-actions > .el-button").count() == 0 and
+                groups.locator(".row-actions__trigger").count() == 0,
+                "org_auditor device groups rendered mutation actions")
+
+        spa(page, "/org/audit")
+        audit = page.locator(".org-audit")
+        expect(audit).to_be_visible()
+        expect(table_rows(audit)).to_have_count(2)
+        for tab_key, expected_text in (
+            ("OrgAuditTabConnections", "peer-a"),
+            ("OrgAuditTabFiles", "report.pdf"),
+            ("OrgAuditTabServer", t("en", "OrgAuditActionPeerDelete")),
+        ):
+            audit.get_by_role("tab", name=t("en", tab_key), exact=True).click()
+            pane = audit.locator(".el-tab-pane:visible")
+            expect(pane).to_contain_text(expected_text)
+        require(audit.locator("input[type='checkbox']").count() == 0,
+                "org_auditor audit view rendered selection controls")
+        spa(page, "/org/license")
+        expect(page.locator(".org-license")).to_be_visible()
+        assert_org_principal_requests(state, "org_auditor")
+        state.assert_query_policy()
+        require(not errors, f"org_auditor pageerror: {errors}")
+
+    # Global-admin selected org keeps every user/device/device-group action.
+    state = OrgMockAPI("global_admin")
+    with org_page(browser, state) as (page, errors):
+        goto(page, "/org/users?org_id=2")
+        users = page.locator(".org-users")
+        expect(table_rows(users)).to_have_count(5)
+        add_link = users.locator(".page-header").get_by_role(
+            "link", name=t("en", "OrgUsersAddMember"), exact=True)
+        expect(add_link).to_be_visible()
+        require("org_id=2" in (add_link.get_attribute("href") or ""),
+                "global admin Add member lost selected org_id")
+        user_actions = all_row_action_labels(page, row_with(users, "carol"))
+        for label in (t("en", "Edit"), t("en", "ResetPassword"),
+                      t("en", "OrgUserDisable"), t("en", "Delete")):
+            require(label in user_actions,
+                    f"global admin user action {label!r} missing: {user_actions}")
+        spa(page, "/org/devices?org_id=2")
+        devices = page.locator(".org-devices")
+        expect(table_rows(devices)).to_have_count(3)
+        admin_device_actions = all_row_action_labels(page, row_with(devices, "clinic-laptop-01"))
+        for label in (t("en", "OrgDeviceDetails"), t("en", "Assign"), t("en", "Delete")):
+            require(label in admin_device_actions,
+                    f"global admin device action {label!r} missing: {admin_device_actions}")
+        spa(page, "/org/device-groups?org_id=2")
+        groups = page.locator(".org-device-groups")
+        expect(table_rows(groups)).to_have_count(3)
+        expect(groups.locator(".page-header").get_by_role(
+            "button", name=t("en", "Create"), exact=True)).to_be_visible()
+        admin_group_actions = all_row_action_labels(page, row_with(groups, "Field Laptops"))
+        require(t("en", "Edit") in admin_group_actions and t("en", "Delete") in admin_group_actions,
+                f"global admin device group actions missing: {admin_group_actions}")
+        spa(page, "/org/users/add?org_id=2")
+        form = user_form(page)
+        role_item = form_item(form, t("en", "OrgUserRoleColumn"))
+        labels = select_option_labels(page, role_item.locator(".el-select__wrapper"))
+        require(labels == [
+            t("en", "OrgRoleAdmin"), t("en", "OrgRoleOperator"),
+            t("en", "OrgRoleAuditor"), t("en", "OrgRoleMember"),
+        ], f"global admin assignable role options changed: {labels}")
+        state.assert_query_policy()
+        require(not errors, f"global admin selected org pageerror: {errors}")
+
+    # Assignable role select options for org_admin add/edit; hidden without org.roles.assign.
+    state = OrgMockAPI("org_admin")
+    with org_page(browser, state) as (page, errors):
+        goto(page, "/org/users/add")
+        form = user_form(page)
+        role_item = form_item(form, t("en", "OrgUserRoleColumn"))
+        add_labels = select_option_labels(page, role_item.locator(".el-select__wrapper"))
+        expected_roles = [
+            t("en", "OrgRoleAdmin"), t("en", "OrgRoleOperator"),
+            t("en", "OrgRoleAuditor"), t("en", "OrgRoleMember"),
+        ]
+        require(add_labels == expected_roles,
+                f"org_admin add role options changed: {add_labels}")
+        spa(page, "/org/users/edit/102")
+        wait_path(page, "/org/users/edit/102")
+        expect(page.locator(".org-user-form-page .page-header h1")).to_have_text(t("en", "OrgUserEdit"))
+        form = user_form(page)
+        role_item = form_item(form, t("en", "OrgUserRoleColumn"))
+        edit_labels = select_option_labels(page, role_item.locator(".el-select__wrapper"))
+        require(edit_labels == expected_roles,
+                f"org_admin edit role options changed: {edit_labels}")
+        state.assert_query_policy()
+        require(not errors, f"org_admin role select pageerror: {errors}")
+
+    state = OrgMockAPI("org_admin")
+    state.principal["org_permissions"] = [
+        name for name in state.principal["org_permissions"] if name != "org.roles.assign"]
+    state.principal.pop("org_assignable_roles", None)
+    with org_page(browser, state) as (page, errors):
+        goto(page, "/org/users/edit/102")
+        form = user_form(page)
+        role_item = form_item(form, t("en", "OrgUserRoleColumn"))
+        expect(role_item.locator(".org-user-form__role-value")).to_have_text(
+            t("en", "OrgRoleMember"))
+        expect(role_item.locator(".el-select__wrapper")).to_have_count(0)
+        fill_field(form, t("en", "Nickname"), "Alice Roleless")
+        form.locator(".org-user-form__footer").get_by_role(
+            "button", name=t("en", "Save"), exact=True).click()
+        wait_path(page, "/org/users")
+        update_req = state.requests_for("org/users/update", "POST")[-1]["body"]
+        require(update_req == {"id": 102, "nickname": "Alice Roleless"},
+                f"roleless update sent role fields: {update_req}")
+        assert_org_principal_requests(state, "org_admin without roles.assign")
+        state.assert_query_policy()
+        require(not errors, f"roleless edit pageerror: {errors}")
+    print("PASS org roles/permissions: operator/auditor menus+read-only+actions, global admin selected org actions, assignable role select", flush=True)
+
+
+def verify_stage6_mfa(browser):
+    # org_admin policy-off warning uses org-admin wording once on portal pages.
+    state = OrgMockAPI("org_admin")
+    state.set_mfa_status({"required": False, "enabled": True, "configured": True})
+    with org_page(browser, state) as (page, errors):
+        goto(page, "/org")
+        wait_org_home(page, "Acme Health")
+        warning = page.locator(".mfa-warning")
+        expect(warning).to_be_visible()
+        expect(warning).to_contain_text(t("en", "MFASecurityWarning"))
+        expect(warning).to_contain_text(t("en", "MFAOrgAdminPolicyOff"))
+        require(t("en", "MFAAdminPolicyOff") not in warning.inner_text(),
+                "org_admin warning used administrator policy wording")
+        require(state.requests_for("user/2fa", "GET"),
+                "org_admin warning did not fetch two-factor status")
+        spa(page, "/org/users")
+        expect(table_rows(page.locator(".org-users"))).to_have_count(5)
+        expect(page.locator(".mfa-warning")).to_have_count(1)
+        expect(page.locator(".mfa-warning")).to_contain_text(t("en", "MFAOrgAdminPolicyOff"))
+        assert_org_principal_requests(state, "org_admin MFA warning")
+        state.assert_query_policy()
+        require(not errors, f"org_admin policy-off warning pageerror: {errors}")
+
+    # Not-enrolled org_admin is warned and linked to MyInfo.
+    state = OrgMockAPI("org_admin")
+    state.set_mfa_status({"required": True, "enabled": False, "configured": True})
+    with org_page(browser, state) as (page, errors):
+        goto(page, "/org")
+        wait_org_home(page, "Acme Health")
+        warning = page.locator(".mfa-warning")
+        expect(warning).to_be_visible()
+        expect(warning).to_contain_text(t("en", "MFAAccountNotEnabled"))
+        account_link = warning.get_by_role("link", name=t("en", "AccountInfo"), exact=True)
+        expect(account_link).to_be_visible()
+        require("#/my/info" in (account_link.get_attribute("href") or ""),
+                f"warning AccountInfo link target changed: {account_link.get_attribute('href')}")
+        state.assert_query_policy()
+        require(not errors, f"org_admin not-enrolled warning pageerror: {errors}")
+
+    # MyInfo MfaSettings shows the org-admin required alert and hides disable.
+    state = OrgMockAPI("org_admin")
+    with org_page(browser, state) as (page, errors):
+        goto(page, "/my/info")
+        expect(page.locator(".profile-page")).to_be_visible()
+        settings = page.locator(".mfa-settings")
+        expect(settings).to_be_visible()
+        expect(settings).to_contain_text(t("en", "MFAEnabled"))
+        expect(settings.locator(".el-alert--info")).to_contain_text(t("en", "MFAOrgAdminRequired"))
+        require(settings.get_by_role("button", name=t("en", "MFADisable"), exact=True).count() == 0,
+                "required org_admin MFA settings exposed disable control")
+        expect(page.locator(".mfa-warning")).to_have_count(0)
+        state.assert_query_policy()
+        require(not errors, f"org_admin MFA settings pageerror: {errors}")
+
+    # Non-subject roles never show the administrative warning.
+    for actor in ("org_operator", "org_auditor"):
+        state = OrgMockAPI(actor)
+        with org_page(browser, state) as (page, errors):
+            goto(page, "/org")
+            wait_org_home(page, "Acme Health")
+            expect(page.locator(".mfa-warning")).to_have_count(0)
+            require(not state.requests_for("user/2fa"),
+                    f"{actor} fetched MFA status for warning")
+            assert_org_principal_requests(state, actor)
+            state.assert_query_policy()
+            require(not errors, f"{actor} MFA warning pageerror: {errors}")
+    state = OrgMockAPI("org_member")
+    with org_page(browser, state) as (page, errors):
+        goto(page, "/dashboard")
+        wait_path(page, "/my/info")
+        expect(page.locator(".profile-page")).to_be_visible()
+        expect(page.locator(".mfa-warning")).to_have_count(0)
+        expect(page.locator(".mfa-settings")).to_be_visible()
+        require(page.get_by_text(t("en", "MFASecurityWarning"), exact=True).count() == 0,
+                "org_member displayed administrative MFA warning")
+        state.assert_query_policy()
+        require(not errors, f"org_member MFA warning pageerror: {errors}")
+
+    # Global admin warning wording remains unchanged flag-on and flag-off.
+    for actor in ("global_admin", "flag_off_admin"):
+        state = OrgMockAPI(actor)
+        state.set_mfa_status({"required": False, "enabled": True, "configured": True},
+                             subject="admin")
+        with org_page(browser, state) as (page, errors):
+            goto(page, "/dashboard")
+            expect(page.locator(".dashboard")).to_be_visible()
+            warning = page.locator(".mfa-warning")
+            expect(warning).to_be_visible()
+            expect(warning).to_contain_text(t("en", "MFASecurityWarning"))
+            expect(warning).to_contain_text(t("en", "MFAAdminPolicyOff"))
+            require(t("en", "MFAOrgAdminPolicyOff") not in warning.inner_text(),
+                    f"{actor} warning used org-admin wording")
+            state.assert_query_policy()
+            require(not errors, f"{actor} admin warning pageerror: {errors}")
+
+    # Required enrollment login flow: enrollment -> recovery codes -> re-login -> OrgHome.
+    state = OrgMockAPI("org_admin", login_enrollment_required=True)
+    with org_page(browser, state, token=None) as (page, errors):
+        goto(page, "/login")
+        card = login_card(page)
+        submit_password_login(page, "org.admin")
+        card = login_card(page)
+        expect(card).to_contain_text(t("en", "MFATitle"))
+        enroll_alert = card.locator(".el-alert")
+        expect(enroll_alert).to_be_visible()
+        expect(enroll_alert).to_contain_text(t("en", "MFAEnrollmentRequired"))
+        require("administrator" not in enroll_alert.inner_text().lower(),
+                f"enrollment alert is not role-neutral: {enroll_alert.inner_text()}")
+        expect(card.locator("img[alt='TOTP QR']")).to_be_visible()
+        secret_input = form_item(card, t("en", "MFAManualSecret")).locator("input")
+        expect(secret_input).to_have_value("JBSWY3DPEHPK3PXP")
+        code_input = card.locator('input[autocomplete="one-time-code"]')
+        expect(code_input).to_be_visible()
+        require(page.evaluate("localStorage.getItem('access_token')") is None,
+                "enrollment challenge created a session token")
+        code_input.fill("123456")
+        card.get_by_role("button", name=t("en", "Confirm"), exact=True).click()
+        expect(card).to_contain_text(t("en", "MFARecoveryNotice"))
+        textarea = card.locator("textarea")
+        expect(textarea).to_be_visible()
+        codes = [line for line in textarea.input_value().splitlines() if line.strip()]
+        require(len(codes) == 10, f"recovery code count changed: {len(codes)}")
+        enroll_req = state.requests_for("login/2fa", "POST")[-1]["body"]
+        require(enroll_req == {
+            "challenge": "org-mfa-enrollment", "code": "123456", "proof": "org-enrollment-proof",
+        }, f"enrollment payload changed: {enroll_req}")
+        require(page.evaluate("localStorage.getItem('access_token')") is None,
+                "enrollment recovery screen created a session token")
+        card.get_by_role("button", name=t("en", "MFASaved"), exact=True).click()
+        card = login_card(page)
+        expect(card.locator('input[autocomplete="username"]')).to_be_visible()
+        submit_password_login(page, "org.admin")
+        card = login_card(page)
+        expect(card).to_contain_text(t("en", "MFATitle"))
+        require(card.locator("img[alt='TOTP QR']").count() == 0,
+                "second login repeated enrollment after completion")
+        card.locator('input[autocomplete="one-time-code"]').fill("123456")
+        card.get_by_role("button", name=t("en", "Confirm"), exact=True).click()
+        wait_path(page, "/org")
+        wait_org_home(page, "Acme Health")
+        normal_req = state.requests_for("login/2fa", "POST")[-1]["body"]
+        require(normal_req == {"challenge": "org-mfa-challenge", "code": "123456"},
+                f"second-factor login payload changed: {normal_req}")
+        require("proof" not in normal_req, "normal second-factor login sent enrollment proof")
+        require(page.evaluate("localStorage.getItem('access_token')") == ORG_TEST_TOKEN,
+                "login did not persist the session token")
+        assert_org_principal_requests(state, "org_admin enrollment login")
+        state.assert_query_policy()
+        require(not errors, f"org_admin enrollment login pageerror: {errors}")
+    print("PASS stage6 MFA: org_admin warnings/MyInfo, non-subjects, admin wording, enrollment recovery+relogin landing", flush=True)
+
+
+def verify_stage6_login_disabled_org(browser):
+    # Valid credentials on a disabled organization show the inline localized alert.
+    state = OrgMockAPI("org_admin")
+    state.organizations[0]["status"] = 0
+    with org_page(browser, state, token=None) as (page, errors):
+        goto(page, "/login")
+        card = login_card(page)
+        submit_password_login(page, "org.admin")
+        alert = card.locator(".login-alert")
+        expect(alert).to_be_visible()
+        expect(alert).to_have_attribute("role", "alert")
+        expect(alert).to_contain_text(t("en", "LoginOrganizationDisabled"))
+        require(page.evaluate("localStorage.getItem('access_token')") is None,
+                "disabled organization login created a token")
+        card.locator('input[autocomplete="current-password"]').fill("changed")
+        expect(card.locator(".login-alert")).to_have_count(0)
+        state.assert_query_policy()
+        require(not errors, f"disabled organization login pageerror: {errors}")
+
+    # Invalid credentials, disabled user and CAPTCHA paths keep existing behavior and no alert.
+    for name, configure in (
+        ("invalid credentials", lambda s: None),
+        ("disabled user", lambda s: s.disabled_login_users.add("org.admin")),
+        ("captcha path", lambda s: s.fail.__setitem__("login", (110, "UsernameOrPasswordError"))),
+    ):
+        state = OrgMockAPI("org_admin")
+        configure(state)
+        with org_page(browser, state, token=None) as (page, errors):
+            goto(page, "/login")
+            card = login_card(page)
+            password = "wrong-password" if name == "invalid credentials" else "fixture-password"
+            submit_password_login(page, "org.admin", password)
+            if name == "captcha path":
+                captcha_item = form_item(card, t("en", "Captcha"))
+                expect(captcha_item.locator("input")).to_be_visible()
+            else:
+                expect(page.locator(".el-message--error:visible")).to_be_visible()
+            expect(card.locator(".login-alert")).to_have_count(0)
+            require(page.evaluate("localStorage.getItem('access_token')") is None,
+                    f"{name} created a token")
+            state.assert_query_policy()
+            require(not errors, f"{name} pageerror: {errors}")
+
+    # Login options report registration closed while organizations are enabled.
+    state = OrgMockAPI("org_admin", allow_register=True)
+    with org_page(browser, state, token=None) as (page, errors):
+        goto(page, "/login")
+        card = login_card(page)
+        expect(card.locator('input[autocomplete="username"]')).to_be_visible()
+        expect(card.get_by_role("button", name=t("en", "Register"), exact=True)).to_have_count(0)
+        state.assert_query_policy()
+        require(not errors, f"flag-on login options pageerror: {errors}")
+    state = OrgMockAPI("flag_off_admin", allow_register=True)
+    with org_page(browser, state, token=None) as (page, errors):
+        goto(page, "/login")
+        card = login_card(page)
+        expect(card.get_by_role("button", name=t("en", "Register"), exact=True)).to_be_visible()
+        state.assert_query_policy()
+        require(not errors, f"flag-off login options pageerror: {errors}")
+    print("PASS stage6 login: disabled-org inline alert clears on edit; invalid/user-disabled/captcha unchanged; flag-on register hidden", flush=True)
+
+
+def verify_stage6_product_settings(browser):
+    # Org-enabled catalog exposes the org-admin MFA row and org-closed registration help.
+    state = OrgMockAPI("global_admin")
+    with org_page(browser, state) as (page, errors):
+        goto(page, "/admin/server/config")
+        editor = page.locator(".product-settings")
+        expect(editor).to_be_visible()
+        editor.get_by_role("tab", name=t("en", "ProductSecurity"), exact=False).click()
+        panel = editor.get_by_role("tabpanel")
+        mfa_row = panel.locator(".setting-row").filter(
+            has=page.locator("label.setting-label", has_text=t("en", "ProductOrgAdminMFA")))
+        expect(mfa_row).to_be_visible()
+        expect(mfa_row).to_contain_text(t("en", "ProductOrgAdminMFAHelp"))
+        expect(mfa_row.get_by_role("switch", name=t("en", "ProductOrgAdminMFA"))).to_have_count(1)
+        registration_row = panel.locator(".setting-row").filter(
+            has=page.locator("label.setting-label", has_text=t("en", "ProductRegistration")))
+        expect(registration_row).to_be_visible()
+        expect(registration_row).to_contain_text(t("en", "ProductRegistrationOrgClosed"))
+        require(t("en", "ProductRegistrationHelp") not in registration_row.inner_text(),
+                "org-enabled registration row still showed flag-off help")
+        state.assert_query_policy()
+        require(not errors, f"org-enabled product settings pageerror: {errors}")
+
+    # Flag-off catalog omits app.require-org-admin-mfa and keeps normal registration help.
+    base = product_fixture(organizations_enabled=True)
+    flag_off_settings = copy.deepcopy(base)
+    flag_off_settings["settings"] = [
+        row for row in flag_off_settings["settings"] if row["name"] != "app.require-org-admin-mfa"
+    ]
+    state = OrgMockAPI("flag_off_admin", override={"config/product_settings": flag_off_settings})
+    with org_page(browser, state) as (page, errors):
+        goto(page, "/admin/server/config")
+        editor = page.locator(".product-settings")
+        expect(editor).to_be_visible()
+        editor.get_by_role("tab", name=t("en", "ProductSecurity"), exact=False).click()
+        panel = editor.get_by_role("tabpanel")
+        expect(panel.get_by_role("switch", name=t("en", "ProductOrgAdminMFA"))).to_have_count(0)
+        expect(panel.get_by_text(t("en", "ProductOrgAdminMFA"), exact=True)).to_have_count(0)
+        registration_row = panel.locator(".setting-row").filter(
+            has=page.locator("label.setting-label", has_text=t("en", "ProductRegistration")))
+        expect(registration_row).to_be_visible()
+        expect(registration_row).to_contain_text(t("en", "ProductRegistrationHelp"))
+        require(t("en", "ProductRegistrationOrgClosed") not in registration_row.inner_text(),
+                "flag-off registration row showed org-closed help")
+        state.assert_query_policy()
+        require(not errors, f"flag-off product settings pageerror: {errors}")
+
+    # Shared flag-off fixture remains byte-unchanged (13 historical rows).
+    require(len(product_fixture()["settings"]) == 13,
+            "flag-off product fixture gained rows")
+    print("PASS stage6 product settings: org-enabled MFA row+org-closed help, flag-off row absent/unchanged", flush=True)
+
+
+def verify_stage6_disabled_org_gate(browser):
+    state = OrgMockAPI("global_admin")
+    with org_page(browser, state) as (page, errors):
+        goto(page, f"/org/users?org_id={ORG_DISABLED_ID}")
+        gate = page.locator(".org-context-state")
+        expect(gate).to_have_attribute("data-state", "invalid")
+        expect(gate).to_contain_text(t("en", "OrgContextDisabledHelp"))
+        manage = gate.get_by_role("button", name=t("en", "OrgContextManageOrganizations"), exact=True)
+        expect(manage).to_be_visible()
+        require(not state.requests_for("org/current"),
+                "known-disabled organization gate called org/current")
+        manage.click()
+        wait_path(page, "/admin/organizations")
+        require("org_id" not in current_query(page),
+                f"management link kept org_id: {current_query(page)}")
+        view = page.locator(".organizations")
+        expect(view).to_be_visible()
+        expect(view.locator(".el-table__body-wrapper tbody tr")).to_have_count(5)
+        require(not state.requests_for("org/current"),
+                "management link triggered org context data")
+        state.assert_query_policy()
+
+        spa(page, "/org/users?org_id=99")
+        gate = page.locator(".org-context-state")
+        expect(gate).to_have_attribute("data-state", "invalid")
+        expect(gate).to_contain_text(t("en", "OrgContextInvalidHelp"))
+        expect(gate.get_by_role(
+            "button", name=t("en", "OrgContextManageOrganizations"), exact=True)).to_have_count(0)
+        spa(page, "/org/users?org_id=abc")
+        expect(gate).to_have_attribute("data-state", "invalid")
+        expect(gate).to_contain_text(t("en", "OrgContextInvalidHelp"))
+        expect(gate.get_by_role(
+            "button", name=t("en", "OrgContextManageOrganizations"), exact=True)).to_have_count(0)
+        require(not errors, f"disabled org gate pageerror: {errors}")
+
+    state = OrgMockAPI("org_admin")
+    state.organizations[0]["status"] = 0
+    with org_page(browser, state) as (page, errors):
+        goto(page, "/org")
+        gate = page.locator(".org-context-state")
+        expect(gate).to_have_attribute("data-state", "forbidden")
+        expect(gate).to_contain_text(t("en", "OrgContextForbiddenHelp"))
+        expect(gate.get_by_role(
+            "button", name=t("en", "OrgContextManageOrganizations"), exact=True)).to_have_count(0)
+        assert_org_principal_requests(state, "disabled org_admin")
+        state.assert_query_policy()
+        require(not errors, f"disabled org_admin gate pageerror: {errors}")
+    print("PASS stage6 disabled-org gate: global admin help+management link, unknown/malformed invalid, org_admin no link", flush=True)
+
+
+def verify_stage6_expired_license(browser):
+    state = OrgMockAPI("global_admin", license_state="expired")
+    with org_page(browser, state) as (page, errors):
+        # Devices: layout banner, link keeps org_id, reads visible, assign 402 localized.
+        goto(page, "/org/devices?org_id=2")
+        devices = page.locator(".org-devices")
+        expect(devices).to_be_visible()
+        expect(table_rows(devices)).to_have_count(3)
+        banner = page.locator(".org-license-banner")
+        expect(banner).to_be_visible()
+        expect(banner).to_have_attribute("role", "alert")
+        expect(banner).to_contain_text(t("en", "OrgHomeLicenseExpiredAlert"))
+        link = banner.locator(".org-license-banner__link")
+        href = link.get_attribute("href") or ""
+        require("/org/license" in href and "org_id=2" in href,
+                f"expired banner link lost org_id: {href}")
+        click_row_action(page, row_with(devices, "clinic-laptop-01"), t("en", "Assign"))
+        dialog = dialog_locator(page, t("en", "PeerAssignTitle"))
+        choose_select(page, dialog, t("en", "PeerAssignUser"), "carol")
+        dialog.locator(".app-dialog__footer .el-button").last.click()
+        expect(dialog.locator(".el-alert--error")).to_contain_text(t("en", "OrgErrorLicenseExpired"))
+        expect(table_rows(devices)).to_have_count(3)
+        dialog.locator(".app-dialog__footer .el-button").first.click()
+        expect(page.locator(".el-dialog.app-dialog:visible")).to_have_count(0)
+
+        # Device groups: reads visible, create 402 localized, banner + org_id.
+        spa(page, "/org/device-groups?org_id=2")
+        groups = page.locator(".org-device-groups")
+        expect(table_rows(groups)).to_have_count(3)
+        banner = page.locator(".org-license-banner")
+        expect(banner).to_be_visible()
+        href = banner.locator(".org-license-banner__link").get_attribute("href") or ""
+        require("org_id=2" in href, f"device groups banner link lost org_id: {href}")
+        groups.locator(".page-header").get_by_role(
+            "button", name=t("en", "Create"), exact=True).click()
+        dialog = dialog_locator(page, t("en", "OrgDeviceGroupCreateTitle"))
+        fill_field(dialog, t("en", "Name"), "Expired Lab")
+        dialog.locator(".app-dialog__footer .el-button").last.click()
+        expect(dialog.locator(".el-alert--error")).to_contain_text(t("en", "OrgErrorLicenseExpired"))
+        expect(table_rows(groups)).to_have_count(3)
+        dialog.locator(".app-dialog__footer .el-button").first.click()
+        expect(page.locator(".el-dialog.app-dialog:visible")).to_have_count(0)
+
+        # Audit: reads stay visible with the banner.
+        spa(page, "/org/audit?org_id=2&tab=server")
+        audit = page.locator(".org-audit")
+        expect(audit).to_be_visible()
+        expect(table_rows(audit.locator(".el-tab-pane:visible"))).to_have_count(5)
+        expect(page.locator(".org-license-banner")).to_be_visible()
+
+        # Users: reads visible, status mutation 402 localized, banner visible.
+        spa(page, "/org/users?org_id=2")
+        users = page.locator(".org-users")
+        expect(table_rows(users)).to_have_count(5)
+        expect(page.locator(".org-license-banner")).to_be_visible()
+        click_row_action(page, row_with(users, "carol"), t("en", "OrgUserDisable"))
+        box = confirm_message_box(page, confirm=t("en", "OrgUserDisable"))
+        box.locator(".el-message-box__btns .el-button").last.click()
+        toast(page, "error", t("en", "OrgErrorLicenseExpired"))
+        expect(table_rows(users).filter(has_text="carol")).to_contain_text(t("en", "AccountActive"))
+
+        # User edit: banner visible outside the form; save 402 localized inline.
+        spa(page, "/org/users/edit/102?org_id=2")
+        form = user_form(page)
+        expect(page.locator(".org-license-banner")).to_be_visible()
+        expect(page.locator(".org-user-form-page .el-alert--error")).to_have_count(0)
+        fill_field(form, t("en", "Nickname"), "Expired Alice")
+        form.locator(".org-user-form__footer").get_by_role(
+            "button", name=t("en", "Save"), exact=True).click()
+        expect(page.locator(".org-user-form-page .el-alert--error")).to_contain_text(
+            t("en", "OrgErrorLicenseExpired"))
+        form.locator(".org-user-form__footer").get_by_role(
+            "button", name=t("en", "Cancel"), exact=True).click()
+        box = confirm_message_box(page, message=t("en", "UnsavedChanges"))
+        box.locator(".el-message-box__btns .el-button").last.click()
+        expect(page.locator(".org-users")).to_be_visible()
+
+        # Home and license keep their own presentation; layout banner is hidden there.
+        spa(page, "/org?org_id=2")
+        home = wait_org_home(page, "Acme Health")
+        expect(home.locator(".el-alert--error")).to_contain_text(
+            t("en", "OrgHomeLicenseExpiredAlert"))
+        expect(page.locator(".org-license-banner")).to_have_count(0)
+        spa(page, "/org/license?org_id=2")
+        expect(page.locator(".org-license")).to_contain_text(t("en", "LicenseStateExpired"))
+        expect(page.locator(".org-license-banner")).to_have_count(0)
+
+        # Banner link navigates to license while preserving the selected org.
+        spa(page, "/org/devices?org_id=2")
+        expect(page.locator(".org-license-banner")).to_be_visible()
+        page.locator(".org-license-banner__link").click()
+        wait_path(page, "/org/license", {"org_id": "2"})
+        expect(page.locator(".org-license")).to_contain_text(t("en", "LicenseStateExpired"))
+        state.assert_query_policy()
+        require(not errors, f"expired license views pageerror: {errors}")
+
+    # org_admin banner link omits org_id and a mutation still maps 402.
+    state = OrgMockAPI("org_admin", license_state="expired")
+    with org_page(browser, state) as (page, errors):
+        goto(page, "/org/devices")
+        expect(table_rows(page.locator(".org-devices"))).to_have_count(3)
+        banner = page.locator(".org-license-banner")
+        expect(banner).to_be_visible()
+        href = banner.locator(".org-license-banner__link").get_attribute("href") or ""
+        require("/org/license" in href and "org_id" not in href,
+                f"org_admin expired banner link carried org_id: {href}")
+        banner.locator(".org-license-banner__link").click()
+        wait_path(page, "/org/license")
+        expect(page.locator(".org-license")).to_contain_text(t("en", "LicenseStateExpired"))
+        spa(page, "/org/users")
+        users = page.locator(".org-users")
+        expect(table_rows(users)).to_have_count(5)
+        click_row_action(page, row_with(users, "carol"), t("en", "OrgUserDisable"))
+        box = confirm_message_box(page, confirm=t("en", "OrgUserDisable"))
+        box.locator(".el-message-box__btns .el-button").last.click()
+        toast(page, "error", t("en", "OrgErrorLicenseExpired"))
+        assert_org_principal_requests(state, "expired org_admin")
+        state.assert_query_policy()
+        require(not errors, f"expired org_admin pageerror: {errors}")
+    print("PASS stage6 expired license: layout banner on devices/groups/audit/users/edit, hidden home/license, org_id link, localized 402", flush=True)
+
+
+def verify_stage6_responsive_keyboard_localization(browser):
+    # Organizations management at 390/768: no overflow and dialogs stay in viewport.
+    for viewport in ((390, 844), (768, 900)):
+        state = OrgMockAPI("global_admin", organizations=org_management_organizations_fixture())
+        with org_page(browser, state, viewport=viewport) as (page, errors):
+            goto(page, "/admin/organizations")
+            view = page.locator(".organizations")
+            expect(view).to_be_visible()
+            expect(view.locator(".el-table__body-wrapper tbody tr")).to_have_count(10)
+            overflow = check_no_overflow(page)
+            require(overflow["page"] <= 1 and overflow["main"] <= 1,
+                    f"{viewport}: organizations horizontal overflow {overflow}")
+            header = view.locator(".page-header h1")
+            expect(header).to_be_visible()
+            header_box = header.bounding_box()
+            require(header_box is not None and header_box["x"] >= 0 and
+                    header_box["x"] + header_box["width"] <= viewport[0] + 1,
+                    f"{viewport}: organizations header clipped {header_box}")
+            view.locator(".page-header").get_by_role(
+                "button", name=t("en", "OrganizationsCreate"), exact=True).click()
+            dialog = dialog_locator(page, t("en", "OrganizationsCreateTitle"))
+            box = dialog.bounding_box()
+            require(box is not None and box["x"] >= 0 and box["y"] >= 0 and
+                    box["x"] + box["width"] <= viewport[0] + 1 and
+                    box["y"] + box["height"] <= viewport[1] + 1,
+                    f"{viewport}: create dialog outside viewport {box}")
+            if viewport == (390, 844):
+                dialog.locator(".app-dialog__footer .el-button").last.click()
+                expect(form_item(dialog, t("en", "OrganizationsName")).locator(
+                    ".el-form-item__error")).to_contain_text(t("en", "OrganizationsNameRequired"))
+                dialog.locator(".app-dialog__footer .el-button").first.click()
+                expect(page.locator(".el-dialog.app-dialog:visible")).to_have_count(0)
+                click_row_action(page, row_with(view, "#2"), t("en", "OrganizationsDisableAction"))
+                dialog = dialog_locator(page, t("en", "OrganizationsDisableTitle"))
+                box = dialog.bounding_box()
+                require(box is not None and box["x"] >= 0 and box["y"] >= 0 and
+                        box["x"] + box["width"] <= viewport[0] + 1 and
+                        box["y"] + box["height"] <= viewport[1] + 1,
+                        f"{viewport}: disable dialog outside viewport {box}")
+                dialog.locator(".app-dialog__footer .el-button").first.click()
+                expect(page.locator(".el-dialog.app-dialog:visible")).to_have_count(0)
+                save_shot(page, "organizations-management-390x844-en-light")
+            else:
+                dialog.locator(".app-dialog__footer .el-button").first.click()
+                expect(page.locator(".el-dialog.app-dialog:visible")).to_have_count(0)
+            state.assert_query_policy()
+            require(not errors, f"{viewport} organizations management pageerror: {errors}")
+
+    # Keyboard open, dialog focus containment and focus restoration.
+    state = OrgMockAPI("global_admin")
+    with org_page(browser, state) as (page, errors):
+        goto(page, "/admin/organizations")
+        view = page.locator(".organizations")
+        expect(view.locator(".el-table__body-wrapper tbody tr")).to_have_count(5)
+        create = view.locator(".page-header").get_by_role(
+            "button", name=t("en", "OrganizationsCreate"), exact=True)
+        create.focus()
+        expect(create).to_be_focused()
+        page.keyboard.press("Enter")
+        dialog = dialog_locator(page, t("en", "OrganizationsCreateTitle"))
+        require(dialog.evaluate("el => el.contains(document.activeElement)"),
+                "management dialog did not receive keyboard focus")
+        close = dialog.locator(".el-dialog__headerbtn")
+        footer_buttons = dialog.locator(".app-dialog__footer .el-button")
+        expect(footer_buttons).to_have_count(2)
+        close.focus()
+        expect(close).to_be_focused()
+        page.keyboard.press("Shift+Tab")
+        expect(footer_buttons.last).to_be_focused()
+        page.keyboard.press("Tab")
+        expect(close).to_be_focused()
+        page.keyboard.press("Escape")
+        expect(page.locator(".el-dialog.app-dialog:visible")).to_have_count(0)
+        expect(create).to_be_focused()
+        state.assert_query_policy()
+        require(not errors, f"organizations keyboard pageerror: {errors}")
+
+    # Key delegated-role views at narrow widths.
+    state = OrgMockAPI("org_operator")
+    with org_page(browser, state, viewport=(390, 844)) as (page, errors):
+        goto(page, "/org")
+        expect(page.locator(".org-home .org-stat-value").first).to_be_visible()
+        checks = [
+            ("/org", lambda: expect(page.locator(".org-home .org-stat-value").first).to_be_visible()),
+            ("/org/users", lambda: expect(table_rows(page.locator(".org-users"))).to_have_count(5)),
+            ("/org/devices", lambda: expect(table_rows(page.locator(".org-devices"))).to_have_count(3)),
+            ("/org/device-groups", lambda: expect(table_rows(page.locator(".org-device-groups"))).to_have_count(3)),
+            ("/org/license", lambda: expect(page.locator(".org-license .org-quota-table")).to_be_visible()),
+        ]
+        for index, (route, ready) in enumerate(checks):
+            if index > 0:
+                spa(page, route)
+            ready()
+            overflow = check_no_overflow(page)
+            require(overflow["page"] <= 1 and overflow["main"] <= 1,
+                    f"390 org_operator {route} horizontal overflow {overflow}")
+            header = page.locator(".page-header h1").first
+            expect(header).to_be_visible()
+            header_box = header.bounding_box()
+            require(header_box is not None and header_box["x"] >= 0 and
+                    header_box["x"] + header_box["width"] <= 391,
+                    f"390 org_operator {route} header clipped {header_box}")
+        assert_org_principal_requests(state, "390 org_operator")
+        state.assert_query_policy()
+        require(not errors, f"390 org_operator pageerror: {errors}")
+
+    state = OrgMockAPI("org_auditor")
+    with org_page(browser, state, viewport=(768, 900)) as (page, errors):
+        goto(page, "/org")
+        expect(page.locator(".org-home .org-stat-value").first).to_be_visible()
+        checks = [
+            ("/org/users", lambda: expect(table_rows(page.locator(".org-users"))).to_have_count(5)),
+            ("/org/devices", lambda: expect(table_rows(page.locator(".org-devices"))).to_have_count(3)),
+            ("/org/device-groups", lambda: expect(table_rows(page.locator(".org-device-groups"))).to_have_count(3)),
+            ("/org/audit", lambda: expect(page.locator(".org-audit [role='tablist']")).to_be_visible()),
+        ]
+        for route, ready in checks:
+            spa(page, route)
+            ready()
+            overflow = check_no_overflow(page)
+            require(overflow["page"] <= 1 and overflow["main"] <= 1,
+                    f"768 org_auditor {route} horizontal overflow {overflow}")
+        assert_org_principal_requests(state, "768 org_auditor")
+        state.assert_query_policy()
+        require(not errors, f"768 org_auditor pageerror: {errors}")
+
+    # Localized smoke for every new stage-6 view in en/ru/zh-CN.
+    for lang in ("en", "ru", "zh-CN"):
+        state = OrgMockAPI("global_admin")
+        with org_page(browser, state, lang=lang) as (page, errors):
+            goto(page, "/admin/organizations")
+            view = page.locator(".organizations")
+            expect(view.locator(".page-header h1")).to_have_text(t(lang, "OrganizationManagement"))
+            expect(view.locator(".page-header").get_by_role(
+                "button", name=t(lang, "OrganizationsCreate"), exact=True)).to_be_visible()
+            entries = menu_top_entries(page)
+            require(any(entry["route"] == "OrganizationList" and
+                        entry["text"] == t(lang, "Organizations") for entry in entries),
+                    f"{lang}: Organizations menu label not localized: {entries}")
+            view.locator(".page-header").get_by_role(
+                "button", name=t(lang, "OrganizationsCreate"), exact=True).click()
+            dialog = dialog_locator(page, t(lang, "OrganizationsCreateTitle"))
+            dialog.locator(".app-dialog__footer .el-button").last.click()
+            expect(form_item(dialog, t(lang, "OrganizationsName")).locator(
+                ".el-form-item__error")).to_contain_text(t(lang, "OrganizationsNameRequired"))
+            dialog.locator(".app-dialog__footer .el-button").first.click()
+            expect(page.locator(".el-dialog.app-dialog:visible")).to_have_count(0)
+            click_row_action(page, row_with(view, "#2"), t(lang, "OrganizationsDisableAction"))
+            dialog = dialog_locator(page, t(lang, "OrganizationsDisableTitle"))
+            expect(dialog).to_contain_text(
+                t(lang, "OrganizationsDisableConfirm", {"name": "Acme Health", "id": 2}))
+            expect(dialog).to_contain_text(t(lang, "OrganizationsDefaultOrgWarning"))
+            dialog.locator(".app-dialog__footer .el-button").first.click()
+            expect(page.locator(".el-dialog.app-dialog:visible")).to_have_count(0)
+            spa(page, f"/org/users?org_id={ORG_DISABLED_ID}")
+            gate = page.locator(".org-context-state")
+            expect(gate).to_contain_text(t(lang, "OrgContextDisabledHelp"))
+            expect(gate.get_by_role(
+                "button", name=t(lang, "OrgContextManageOrganizations"), exact=True)).to_be_visible()
+            goto(page, "/admin/server/config")
+            editor = page.locator(".product-settings")
+            expect(editor).to_be_visible()
+            editor.get_by_role("tab", name=t(lang, "ProductSecurity"), exact=False).click()
+            panel = editor.get_by_role("tabpanel")
+            expect(panel).to_contain_text(t(lang, "ProductOrgAdminMFA"))
+            expect(panel).to_contain_text(t(lang, "ProductOrgAdminMFAHelp"))
+            expect(panel).to_contain_text(t(lang, "ProductRegistrationOrgClosed"))
+            state.assert_query_policy()
+            require(not errors, f"{lang} global management pageerror: {errors}")
+
+        state = OrgMockAPI("org_admin", license_state="expired")
+        state.set_mfa_status({"required": False, "enabled": True, "configured": True})
+        with org_page(browser, state, lang=lang) as (page, errors):
+            goto(page, "/org")
+            wait_org_home(page)
+            warning = page.locator(".mfa-warning")
+            expect(warning).to_contain_text(t(lang, "MFAOrgAdminPolicyOff"))
+            spa(page, "/org/devices")
+            expect(table_rows(page.locator(".org-devices"))).to_have_count(3)
+            expect(page.locator(".org-license-banner")).to_contain_text(
+                t(lang, "OrgHomeLicenseExpiredAlert"))
+            state.set_mfa_status({"required": True, "enabled": True, "configured": True})
+            goto(page, "/my/info")
+            expect(page.locator(".profile-page")).to_be_visible()
+            settings = page.locator(".mfa-settings")
+            expect(settings).to_be_visible()
+            expect(settings.locator(".el-alert--info")).to_contain_text(
+                t(lang, "MFAOrgAdminRequired"))
+            assert_org_principal_requests(state, f"{lang} org_admin")
+            state.assert_query_policy()
+            require(not errors, f"{lang} org_admin MFA pageerror: {errors}")
+
+        state = OrgMockAPI("org_auditor")
+        with org_page(browser, state, lang=lang) as (page, errors):
+            goto(page, "/org/users")
+            users = page.locator(".org-users")
+            expect(users.locator(".el-alert--info")).to_contain_text(
+                t(lang, "OrgUsersReadOnlyNotice"))
+            expect(page.locator(".app-left [data-menu-group='MenuOrganization']")).to_contain_text(
+                t(lang, "Organization"))
+            spa(page, "/org/audit")
+            audit = page.locator(".org-audit")
+            expect(audit.get_by_role(
+                "tab", name=t(lang, "OrgAuditTabServer"), exact=True)).to_be_visible()
+            expect(audit.locator(".el-tab-pane:visible")).to_be_visible()
+            assert_org_principal_requests(state, f"{lang} org_auditor")
+            state.assert_query_policy()
+            require(not errors, f"{lang} org_auditor pageerror: {errors}")
+
+        state = OrgMockAPI("org_admin")
+        state.organizations[0]["status"] = 0
+        with org_page(browser, state, lang=lang, token=None) as (page, errors):
+            goto(page, "/login")
+            login_card(page)
+            submit_password_login(page, "org.admin")
+            alert = page.locator(".login-card .login-alert")
+            expect(alert).to_be_visible()
+            expect(alert).to_contain_text(t(lang, "LoginOrganizationDisabled"))
+            state.assert_query_policy()
+            require(not errors, f"{lang} login disabled alert pageerror: {errors}")
+    print("PASS stage6 responsive/keyboard/localization: 390/768 management+roles, dialog focus, en/ru/zh-CN new views", flush=True)
+
+
 def main():
     channel = os.environ.get("DESKFORGE_TEST_BROWSER_CHANNEL") or None
     with sync_playwright() as playwright, playwright.chromium.launch(channel=channel) as browser:
@@ -2593,6 +3973,16 @@ def main():
         verify_org_devices_directory_fallback(browser)
         verify_org_device_groups(browser)
         verify_responsive_keyboard_localization(browser)
+        verify_organizations_management_lifecycle(browser)
+        verify_organizations_management_pagination_states(browser)
+        verify_organizations_management_access(browser)
+        verify_org_roles_permissions(browser)
+        verify_stage6_mfa(browser)
+        verify_stage6_login_disabled_org(browser)
+        verify_stage6_product_settings(browser)
+        verify_stage6_disabled_org_gate(browser)
+        verify_stage6_expired_license(browser)
+        verify_stage6_responsive_keyboard_localization(browser)
 
 
 if __name__ == "__main__":

@@ -109,8 +109,10 @@ func TestRouteNamesForPrincipal(t *testing.T) {
 	selfService := model.RouteNamesForRole(model.RoleSelfService)
 	orgPortal := []string{"OrgHome", "OrgUsers", "OrgUserAdd", "OrgUserEdit", "OrgLicense", "OrgAudit", "OrgDevices", "OrgDeviceGroups"}
 	wantOrgAdmin := append(append([]string{}, selfService...), orgPortal...)
+	wantOrgOperator := append(append([]string{}, selfService...), "OrgHome", "OrgUsers", "OrgLicense", "OrgDevices", "OrgDeviceGroups")
+	wantOrgAuditor := append(append([]string{}, selfService...), "OrgHome", "OrgUsers", "OrgLicense", "OrgAudit", "OrgDevices", "OrgDeviceGroups")
 	for _, role := range []model.Role{"", "owner", model.RoleSelfService, model.RoleAdmin, model.RoleOperator, model.RoleAuditor} {
-		for _, orgRole := range []string{"", model.OrgRoleAdmin, model.OrgRoleMember, "owner"} {
+		for _, orgRole := range []string{"", model.OrgRoleAdmin, model.OrgRoleOperator, model.OrgRoleAuditor, model.OrgRoleMember, "owner"} {
 			if got, want := model.RouteNamesForPrincipal(role, orgRole, false), model.RouteNamesForRole(role); !slices.Equal(got, want) {
 				t.Fatalf("flag off role=%q orgRole=%q routes=%v, want legacy %v", role, orgRole, got, want)
 			}
@@ -125,6 +127,8 @@ func TestRouteNamesForPrincipal(t *testing.T) {
 		{model.RoleOperator, model.OrgRoleAdmin, model.RouteNamesForRole(model.RoleOperator)},
 		{model.RoleAuditor, model.OrgRoleAdmin, model.RouteNamesForRole(model.RoleAuditor)},
 		{model.RoleSelfService, model.OrgRoleAdmin, wantOrgAdmin},
+		{model.RoleSelfService, model.OrgRoleOperator, wantOrgOperator},
+		{model.RoleSelfService, model.OrgRoleAuditor, wantOrgAuditor},
 		{model.RoleSelfService, model.OrgRoleMember, selfService},
 		{model.RoleSelfService, "", selfService},
 		{model.RoleSelfService, "owner", selfService},
@@ -168,6 +172,10 @@ func TestUserServiceRouteNamesUsesPrincipalProjection(t *testing.T) {
 	selfService := model.RouteNamesForRole(model.RoleSelfService)
 	orgAdmin := &model.User{Role: model.RoleSelfService, OrganizationId: 7, OrgRole: model.OrgRoleAdmin}
 	orgAdminRoutes := append(append([]string{}, selfService...), "OrgHome", "OrgUsers", "OrgUserAdd", "OrgUserEdit", "OrgLicense", "OrgAudit", "OrgDevices", "OrgDeviceGroups")
+	orgOperator := &model.User{Role: model.RoleSelfService, OrganizationId: 7, OrgRole: model.OrgRoleOperator}
+	orgOperatorRoutes := append(append([]string{}, selfService...), "OrgHome", "OrgUsers", "OrgLicense", "OrgDevices", "OrgDeviceGroups")
+	orgAuditor := &model.User{Role: model.RoleSelfService, OrganizationId: 7, OrgRole: model.OrgRoleAuditor}
+	orgAuditorRoutes := append(append([]string{}, selfService...), "OrgHome", "OrgUsers", "OrgLicense", "OrgAudit", "OrgDevices", "OrgDeviceGroups")
 	for _, tc := range []struct {
 		enabled bool
 		user    *model.User
@@ -177,6 +185,9 @@ func TestUserServiceRouteNamesUsesPrincipalProjection(t *testing.T) {
 		{false, orgAdmin, selfService},
 		{true, nil, selfService},
 		{true, orgAdmin, orgAdminRoutes},
+		{true, orgOperator, orgOperatorRoutes},
+		{true, orgAuditor, orgAuditorRoutes},
+		{true, &model.User{Role: model.RoleSelfService, OrganizationId: 7, OrgRole: model.OrgRoleMember}, selfService},
 		{true, &model.User{Role: model.RoleAdmin}, []string{"*"}},
 	} {
 		Config = &config.Config{App: config.App{OrganizationsEnabled: tc.enabled}}

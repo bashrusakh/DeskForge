@@ -2431,6 +2431,15 @@
   "MFAAdminRequired": {
     "One": "Two-factor authentication is required for administrators."
   },
+  "MFAEnrollmentRequired": {
+    "One": "Two-factor authentication is required for your account."
+  },
+  "MFAOrgAdminRequired": {
+    "One": "Two-factor authentication is required for organization administrators and cannot be disabled while this policy applies."
+  },
+  "MFAOrgAdminEnrollmentUnavailable": {
+    "One": "Two-factor enrollment is unavailable because the server encryption key is not configured."
+  },
   "MFAManualSecret": {
     "One": "Manual authenticator secret"
   },
@@ -2439,6 +2448,9 @@
   },
   "MFAAdminPolicyOff": {
     "One": "Administrator 2FA enforcement is disabled. To require it for every administrator, configure HTTPS and the encryption key, then set RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true on the server."
+  },
+  "MFAOrgAdminPolicyOff": {
+    "One": "Organization administrator 2FA enforcement is disabled. To require it for every organization administrator while organizations are enabled, configure HTTPS and the encryption key, then set RUSTDESK_API_APP_REQUIRE_ORG_ADMIN_MFA=true on the server."
   },
   "MFAAccountNotEnabled": {
     "One": "Your administrator account does not have 2FA enabled. Set it up in your profile."
@@ -2460,6 +2472,9 @@
   },
   "LoginNoMethods": {
     "One": "No sign-in methods are available."
+  },
+  "LoginOrganizationDisabled": {
+    "One": "Your organization is disabled. Contact your administrator to re-enable it."
   },
   "ABSelectedDevices": {
     "One": "Selected devices: {count}"
@@ -2629,11 +2644,20 @@
   "ProductRegistrationHelp": {
     "One": "Allow new accounts to register without manual creation."
   },
+  "ProductRegistrationOrgClosed": {
+    "One": "Public self-registration is closed while organizations are enabled. New accounts are created by an organization administrator or provisioned by LDAP or OAuth into the default organization."
+  },
   "ProductAdminMFA": {
     "One": "Require administrator 2FA"
   },
   "ProductAdminMFAHelp": {
     "One": "Administrators must enroll a second factor; ensure HTTPS and the encryption key are configured."
+  },
+  "ProductOrgAdminMFA": {
+    "One": "Require organization administrator 2FA"
+  },
+  "ProductOrgAdminMFAHelp": {
+    "One": "Organization administrators must enroll a second factor while organizations are enabled. Ensure HTTPS and the encryption key are configured."
   },
   "ProductCaptcha": {
     "One": "CAPTCHA threshold"
@@ -4555,6 +4579,21 @@
   "OrgRoleMemberHelp": {
     "One": "Can sign in to their own devices and personal resources."
   },
+  "OrgRoleOperator": {
+    "One": "Organization operator"
+  },
+  "OrgRoleOperatorHelp": {
+    "One": "Manages organization devices and device groups, and can view the overview, users and license. Cannot manage users, assign roles or view audit. Personal account features are unchanged."
+  },
+  "OrgRoleAuditor": {
+    "One": "Organization auditor"
+  },
+  "OrgRoleAuditorHelp": {
+    "One": "Read-only access to the organization overview, users, devices, device groups, audit and license. Cannot change organization data. Personal account features are unchanged."
+  },
+  "OrgRoleUnknown": {
+    "One": "Unrecognized organization role (shown as stored)."
+  },
   "OrgSwitcherLabel": {
     "One": "Organization"
   },
@@ -4594,6 +4633,9 @@
   "OrgContextInvalidHelp": {
     "One": "The selected organization is invalid, disabled or no longer available. Choose an enabled organization."
   },
+  "OrgContextDisabledHelp": {
+    "One": "This organization is disabled. Re-enable it in Organizations."
+  },
   "OrgContextForbiddenTitle": {
     "One": "Organization access denied"
   },
@@ -4605,6 +4647,9 @@
   },
   "OrgContextErrorHelp": {
     "One": "The organization context could not be loaded. Retry or sign out."
+  },
+  "OrgContextManageOrganizations": {
+    "One": "Manage organizations"
   },
   "OrgHomeAddMember": {
     "One": "Add member"
@@ -4762,6 +4807,18 @@
   "OrgErrorLastAdmin": {
     "One": "The last active organization administrator cannot be demoted, disabled or deleted."
   },
+  "OrgErrorPermissionDenied": {
+    "One": "You do not have permission to perform this action in the organization."
+  },
+  "OrgErrorRoleAssignForbidden": {
+    "One": "You do not have permission to assign organization roles."
+  },
+  "OrgErrorTargetForbidden": {
+    "One": "You do not have permission to manage this organization account."
+  },
+  "OrgErrorInvalidRole": {
+    "One": "Select a valid organization role."
+  },
   "OrgErrorSelfRole": {
     "One": "You cannot change your own organization role."
   },
@@ -4785,6 +4842,9 @@
   },
   "OrgUsersAddMember": {
     "One": "Add member"
+  },
+  "OrgUsersReadOnlyNotice": {
+    "One": "You have read-only access to organization users. Contact an organization administrator to change accounts."
   },
   "OrgUsersLoadFailed": {
     "One": "Organization users could not be loaded."
@@ -5149,6 +5209,9 @@
   "OrgAuditActionOrganizationDisable": {
     "One": "Organization disabled"
   },
+  "OrgAuditActionOrganizationDelete": {
+    "One": "Organization deleted"
+  },
   "OrgAuditActionOrganizationSelect": {
     "One": "Organization selected"
   },
@@ -5166,5 +5229,143 @@
   },
   "OrgAuditActionOrganizationUserPasswordReset": {
     "One": "Organization user password reset"
+  },
+  "AdminOrganizations": {
+    "One": "Organizations administration"
+  },
+  "OrganizationList": {
+    "One": "Organizations"
+  },
+  "OrganizationManagement": {
+    "One": "Organization management"
+  },
+  "Organizations": {
+    "One": "Organizations"
+  },
+  "OrganizationsHelp": {
+    "One": "Create organizations, update seat limits, and control access for each organization."
+  },
+  "OrganizationsEmptyTitle": {
+    "One": "No organizations yet"
+  },
+  "OrganizationsEmptyHelp": {
+    "One": "Create an organization to manage its members, devices, and access."
+  },
+  "OrganizationsCreate": {
+    "One": "Create organization"
+  },
+  "OrganizationsCreateTitle": {
+    "One": "Create organization"
+  },
+  "OrganizationsEditTitle": {
+    "One": "Edit organization"
+  },
+  "OrganizationsName": {
+    "One": "Name"
+  },
+  "OrganizationsNameHelp": {
+    "One": "Shown in the organization portal and admin console. Up to 128 characters."
+  },
+  "OrganizationsNameRequired": {
+    "One": "Organization name is required."
+  },
+  "OrganizationsNameTooLong": {
+    "One": "Organization name must be at most 128 characters."
+  },
+  "OrganizationsSeatLimit": {
+    "One": "Seat limit"
+  },
+  "OrganizationsSeatLimitHelp": {
+    "One": "Maximum number of enabled self-service members in this organization. Enter 0 for unlimited."
+  },
+  "OrganizationsSeatLimitInvalid": {
+    "One": "Seat limit must be a whole number of 0 or greater."
+  },
+  "OrganizationsUnlimited": {
+    "One": "Unlimited"
+  },
+  "OrganizationsStatusEnabled": {
+    "One": "Enabled"
+  },
+  "OrganizationsStatusDisabled": {
+    "One": "Disabled"
+  },
+  "OrganizationsLoadFailed": {
+    "One": "Organizations could not be loaded."
+  },
+  "OrganizationsRefreshFailed": {
+    "One": "The list could not be refreshed. Showing the last loaded organizations."
+  },
+  "OrganizationsDetailLoadFailed": {
+    "One": "The organization details could not be loaded."
+  },
+  "OrganizationsNotFound": {
+    "One": "The organization was not found."
+  },
+  "OrganizationsSaveSuccess": {
+    "One": "Organization saved."
+  },
+  "OrganizationsCreateSuccess": {
+    "One": "Organization created."
+  },
+  "OrganizationsNoChanges": {
+    "One": "No changes to save."
+  },
+  "OrganizationsDisableTitle": {
+    "One": "Disable organization"
+  },
+  "OrganizationsDisableConfirm": {
+    "One": "Disable {name} (#{id})? Members of this organization are signed out immediately. Sessions, sign-in tokens, MFA challenges, and active device API tokens are revoked, and unconsumed device deployments are deleted. New sign-in and API access are rejected until a global administrator re-enables the organization. Organization data is retained, but re-enabling does not restore revoked sessions, tokens, or deployments. Global staff accounts are not affected."
+  },
+  "OrganizationsDefaultOrgWarning": {
+    "One": "If this is the lowest-ID (default) organization, disabling it also blocks new OAuth/LDAP provisioning and public registration (if enabled) until it is re-enabled."
+  },
+  "OrganizationsDisableAction": {
+    "One": "Disable organization"
+  },
+  "OrganizationsDisableSuccess": {
+    "One": "Organization disabled."
+  },
+  "OrganizationsEnableTitle": {
+    "One": "Enable organization"
+  },
+  "OrganizationsEnableConfirm": {
+    "One": "Enable {name} (#{id})? Members can sign in again. Previously revoked sessions, tokens, and deployments stay revoked and are not restored; users must sign in again."
+  },
+  "OrganizationsEnableAction": {
+    "One": "Enable organization"
+  },
+  "OrganizationsEnableSuccess": {
+    "One": "Organization enabled."
+  },
+  "OrganizationsDeleteTitle": {
+    "One": "Delete organization"
+  },
+  "OrganizationsDeleteConfirm": {
+    "One": "Permanently delete {name} (#{id}) and its configuration? Only disabled unused organizations can be deleted. This action cannot be undone; make sure you have a current backup before continuing."
+  },
+  "OrganizationsDeleteTypeName": {
+    "One": "Type {name} to confirm deletion"
+  },
+  "OrganizationsDeleteAction": {
+    "One": "Delete organization"
+  },
+  "OrganizationsDeleteSuccess": {
+    "One": "Organization deleted."
+  },
+  "OrganizationsSelectionCleared": {
+    "One": "The selected organization was disabled or deleted and is no longer selected."
+  },
+  "OrganizationsRequestFailed": {
+    "One": "The organization request failed. Try again."
+  },
+  "OrgErrorOrganizationNotEmpty": {
+    "One": "This organization is not empty and cannot be deleted. It must contain no members, devices, device groups, device tokens, or deployments, and only its provisioned user groups."
+  },
+  "OrgErrorOrganizationDefault": {
+    "One": "The default (lowest-ID) organization cannot be deleted. Disable it instead."
+  },
+  "OrgErrorOrganizationDisabledFirst": {
+    "One": "Disable the organization before deleting it."
   }
 }

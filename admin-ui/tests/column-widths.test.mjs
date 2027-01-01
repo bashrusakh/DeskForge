@@ -162,6 +162,7 @@ test('every shared DataTable placement has one stable scoped preference id', () 
     ['views/org/deviceGroups.vue', ['org.device-groups']],
     ['views/org/devices.vue', ['org.devices']],
     ['views/org/users.vue', ['org.users']],
+    ['views/organizations/index.vue', ['admin.organizations']],
     ['views/peer/index.vue', ['devices.all', 'devices.import-errors']],
     ['views/rustdesk/control.vue', ['server.commands.catalog']],
     ['views/rustdesk/usage.vue', ['server.commands.relay-usage']],
@@ -198,8 +199,8 @@ test('every shared DataTable placement has one stable scoped preference id', () 
     allIds.push(...actualIds)
   }
 
-  assert.equal(declarations, 39, 'source declaration inventory')
-  assert.equal(allIds.length, 40, 'logical placements including both shared Rules modes')
+  assert.equal(declarations, 40, 'source declaration inventory')
+  assert.equal(allIds.length, 41, 'logical placements including both shared Rules modes')
   assert.equal(new Set(allIds).size, allIds.length, 'table IDs must never collide')
   for (const id of allIds) assert.equal(isValidColumnWidthIdentity(id), true, id)
 })

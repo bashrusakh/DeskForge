@@ -114,9 +114,10 @@ func RouteNamesForRole(role Role) []string {
 
 // RouteNamesForPrincipal returns the admin-console route projection for a
 // principal. With organizations disabled it matches RouteNamesForRole. With
-// organizations enabled, only a self-service organization administrator gains
-// the organization portal routes; global staff and other principals keep their
-// existing projections. Every call returns an independent slice.
+// organizations enabled, a self-service organization principal gains the
+// organization portal routes allowed by its persisted role's permissions;
+// global staff and other principals keep their existing projections. Every
+// call returns an independent slice.
 func RouteNamesForPrincipal(role Role, orgRole string, organizationsEnabled bool) []string {
 	if !organizationsEnabled {
 		return RouteNamesForRole(role)
@@ -127,12 +128,12 @@ func RouteNamesForPrincipal(role Role, orgRole string, organizationsEnabled bool
 	case RoleOperator, RoleAuditor:
 		return RouteNamesForRole(role)
 	case RoleSelfService:
-		if orgRole != OrgRoleAdmin {
-			return append([]string{}, selfServiceRouteNames...)
+		routes := append([]string{}, selfServiceRouteNames...)
+		for _, name := range orgPortalRouteNames {
+			if permission, ok := orgRoutePermissions[name]; ok && HasOrgPermission(orgRole, permission) {
+				routes = append(routes, name)
+			}
 		}
-		routes := make([]string, 0, len(selfServiceRouteNames)+len(orgPortalRouteNames))
-		routes = append(routes, selfServiceRouteNames...)
-		routes = append(routes, orgPortalRouteNames...)
 		return routes
 	default:
 		return append([]string{}, selfServiceRouteNames...)

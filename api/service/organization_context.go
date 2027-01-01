@@ -16,6 +16,11 @@ var (
 	// ErrOrgContextDenied covers missing/invalid principal or organization
 	// state. Callers use one indistinguishable denial response.
 	ErrOrgContextDenied = errors.New("organization context denied")
+	// ErrOrgPermissionDenied rejects an organization operation whose persisted
+	// actor role lacks the required permission, whose target role holds
+	// privileges the actor does not cover, or whose role assignment is not
+	// allowed. Callers map it to the same 403 NoAccess envelope.
+	ErrOrgPermissionDenied = errors.New("organization permission denied")
 	// ErrOrgSelectionRequired means a global administrator did not select an
 	// organization; there is no all-organizations filter mode.
 	ErrOrgSelectionRequired = errors.New("organization selection required")
@@ -54,7 +59,7 @@ func isGlobalStaffRole(role model.Role) bool {
 }
 
 func validOrganizationRole(role string) bool {
-	return role == model.OrgRoleAdmin || role == model.OrgRoleMember
+	return model.ValidOrganizationRole(role)
 }
 
 func organizationStatusName(status int) string {
@@ -277,6 +282,39 @@ func ResolvePrincipalScope(db *gorm.DB, actorUserID uint) (Scope, error) {
 		return Scope{}, err
 	}
 	return principal.Scope, nil
+}
+
+// requireOrgActorPermissionTx verifies an organization-scoped write actor
+// after the caller holds the organization lock. It reloads the persisted row
+// so a queued role or status change is observed, allows a global administrator,
+// and otherwise requires an enabled self-service member of orgID whose
+// organization role grants permission. Every denial uses one bounded sentinel.
+func requireOrgActorPermissionTx(tx *gorm.DB, actor *model.User, orgID uint, permission model.OrgPermission) error {
+	if tx == nil || actor == nil || actor.Id == 0 || orgID == 0 {
+		return ErrOrgPermissionDenied
+	}
+	var stored model.User
+	if err := tx.Select("id", "role", "organization_id", "org_role", "status").
+		First(&stored, actor.Id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrOrgPermissionDenied
+		}
+		return err
+	}
+	if stored.Status != model.COMMON_STATUS_ENABLE {
+		return ErrOrgPermissionDenied
+	}
+	if stored.Role == model.RoleAdmin {
+		return nil
+	}
+	if stored.Role != model.RoleSelfService || stored.OrganizationId != orgID ||
+		!model.ValidOrganizationRole(stored.OrgRole) {
+		return ErrOrgPermissionDenied
+	}
+	if !model.HasOrgPermission(stored.OrgRole, permission) {
+		return ErrOrgPermissionDenied
+	}
+	return nil
 }
 
 func organizationsFeatureEnabled() bool {

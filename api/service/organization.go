@@ -92,6 +92,9 @@ var (
 	ErrOrganizationSeatLimitInvalid = errors.New("seat_limit must not be negative")
 	ErrOrganizationStatusInvalid    = errors.New("organization status must be 0 or 1")
 	ErrOrganizationNoUpdate         = errors.New("no organization fields to update")
+	ErrOrganizationDeleteEnabled    = errors.New("organization must be disabled before deletion")
+	ErrOrganizationDeleteDefault    = errors.New("default organization cannot be deleted")
+	ErrOrganizationNotEmpty         = errors.New("organization is not empty")
 )
 
 // validateOrganizationMutation checks the trimmed name and seat bound shared
@@ -417,6 +420,135 @@ func DisableOrganizationAudited(db *gorm.DB, operator *model.User, id uint) (*mo
 		return nil, 0, err
 	}
 	return updated, revoked.sessions, nil
+}
+
+// organizationDeleteNotEmptyTx reports whether the organization still owns any
+// self-service user, peer, device group, device API token or device
+// deployment. Counts include every status, match state and revocation state.
+func organizationDeleteNotEmptyTx(tx *gorm.DB, orgID uint) (bool, error) {
+	for _, query := range []struct {
+		modelValue any
+		where      string
+		args       []any
+	}{
+		{&model.User{}, "organization_id = ? AND role = ?", []any{orgID, model.RoleSelfService}},
+		{&model.Peer{}, "organization_id = ?", []any{orgID}},
+		{&model.DeviceGroup{}, "organization_id = ?", []any{orgID}},
+		{&model.DeviceApiToken{}, "organization_id = ?", []any{orgID}},
+		{&model.DeviceDeployment{}, "organization_id = ?", []any{orgID}},
+	} {
+		var count int64
+		if err := tx.Model(query.modelValue).Where(query.where, query.args...).Count(&count).Error; err != nil {
+			return false, err
+		}
+		if count > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// organizationDeleteGroupsTx returns the ids of the organization's two
+// provisioned user groups. Any other group count or type set is rejected.
+func organizationDeleteGroupsTx(tx *gorm.DB, orgID uint) ([]uint, error) {
+	var groups []model.Group
+	if err := tx.Where("organization_id = ?", orgID).Order("id asc").Find(&groups).Error; err != nil {
+		return nil, err
+	}
+	if len(groups) != 2 {
+		return nil, ErrOrganizationNotEmpty
+	}
+	groupIDs := make([]uint, 0, len(groups))
+	defaultGroups, shareGroups := 0, 0
+	for _, group := range groups {
+		switch group.Type {
+		case model.GroupTypeDefault:
+			defaultGroups++
+		case model.GroupTypeShare:
+			shareGroups++
+		}
+		groupIDs = append(groupIDs, group.Id)
+	}
+	if defaultGroups != 1 || shareGroups != 1 {
+		return nil, ErrOrganizationNotEmpty
+	}
+	return groupIDs, nil
+}
+
+// DeleteOrganizationAudited permanently deletes one disabled, unused,
+// non-default organization in one transaction. Preconditions are verified
+// under the organization UPDATE lock, relation rows referencing its two
+// provisioned user groups are removed, and one organization_delete audit entry
+// is recorded with organization 0; rejected preconditions change nothing and
+// write no audit row, while an audit failure rolls the deletion back. Historic
+// login and audit rows keep their original organization id.
+func DeleteOrganizationAudited(db *gorm.DB, operator *model.User, id uint) error {
+	if db == nil {
+		return errors.New("delete organization: database is nil")
+	}
+	if id == 0 {
+		return ErrOrganizationIDInvalid
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		current, err := LockOrganizationForUpdate(tx, id)
+		if err != nil {
+			return err
+		}
+		if current.Status != model.OrganizationStatusDisabled {
+			return ErrOrganizationDeleteEnabled
+		}
+		var minOrgID uint
+		if err := tx.Model(&model.Organization{}).
+			Select("COALESCE(MIN(id), 0)").
+			Row().Scan(&minOrgID); err != nil {
+			return err
+		}
+		if minOrgID == 0 || minOrgID == current.Id {
+			return ErrOrganizationDeleteDefault
+		}
+		notEmpty, err := organizationDeleteNotEmptyTx(tx, current.Id)
+		if err != nil {
+			return err
+		}
+		if notEmpty {
+			return ErrOrganizationNotEmpty
+		}
+		groupIDs, err := organizationDeleteGroupsTx(tx, current.Id)
+		if err != nil {
+			return err
+		}
+		res := tx.Where("from_group_id IN ? OR to_group_id IN ?", groupIDs, groupIDs).
+			Delete(&model.UserGroupRule{})
+		if res.Error != nil {
+			return res.Error
+		}
+		removedRules := res.RowsAffected
+		res = tx.Where("grantee_type = ? AND grantee_id IN ?", model.GranteeTypeGroup, groupIDs).
+			Delete(&model.DeviceGroupGrant{})
+		if res.Error != nil {
+			return res.Error
+		}
+		removedGrants := res.RowsAffected
+		res = tx.Where("id IN ?", groupIDs).Delete(&model.Group{})
+		if res.Error != nil {
+			return res.Error
+		}
+		var ctx ServerAuditContext
+		ctx.Count("deleted_groups", res.RowsAffected)
+		ctx.Count("removed_rules", removedRules)
+		ctx.Count("removed_grants", removedGrants)
+		if err := tx.Delete(&model.Organization{}, current.Id).Error; err != nil {
+			return err
+		}
+		return recordServerAudit(tx, ServerAuditEntry{
+			OrganizationId: 0,
+			Operator:       operator,
+			Action:         model.ServerAuditActionOrganizationDelete,
+			ObjectId:       strconv.FormatUint(uint64(current.Id), 10),
+			Result:         model.ServerAuditResultSuccess,
+			Context:        ctx,
+		})
+	})
 }
 
 // CreateOrganizationAudited creates an organization with its groups and one

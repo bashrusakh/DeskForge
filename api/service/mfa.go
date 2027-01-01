@@ -35,16 +35,24 @@ var ErrMFAEnrollmentUnavailable = errors.New("administrator two-factor enrollmen
 
 const mfaEnrollmentPrefix = "enroll:"
 
-// AdminMFARequired reports whether the mandatory console 2FA policy covers u.
-// The policy deliberately covers the admin role only: operator and auditor
-// accounts are exempt, and extending it to them is a separate product decision.
-// The role comes from the stored account, never from a token.
-func (us *UserService) AdminMFARequired(u *model.User) bool {
-	return Config != nil && Config.App.RequireAdminMFA && us.IsAdmin(u)
+// MandatoryMFARequired reports whether the mandatory console 2FA policy covers
+// u. Global administrators follow app.require-admin-mfa; self-service
+// organization administrators follow app.require-org-admin-mfa only while the
+// organization feature is enabled. Roles come from the stored account, never
+// from a token or request.
+func (us *UserService) MandatoryMFARequired(u *model.User) bool {
+	if u == nil || Config == nil {
+		return false
+	}
+	if Config.App.RequireAdminMFA && us.IsAdmin(u) {
+		return true
+	}
+	return organizationsFeatureEnabled() && Config.App.RequireOrgAdminMFA &&
+		u.Role == model.RoleSelfService && u.OrgRole == model.OrgRoleAdmin
 }
 
 func (us *UserService) AdminMFAEnrollmentRequired(u *model.User) bool {
-	return us.AdminMFARequired(u) && u.MFASecret == ""
+	return us.MandatoryMFARequired(u) && u.MFASecret == ""
 }
 
 // An enrollment challenge has a separate namespace and cannot be passed to
@@ -699,7 +707,7 @@ func (us *UserService) DisableMFA(userID uint, token string) error {
 		if u.MFASecret == "" {
 			return ErrMFASetup
 		}
-		if us.AdminMFARequired(u) {
+		if us.MandatoryMFARequired(u) {
 			return ErrMFARequiredByPolicy
 		}
 		// All sessions issued for an enrolled account have already passed

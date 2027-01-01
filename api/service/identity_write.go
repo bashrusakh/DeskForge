@@ -167,6 +167,9 @@ func defaultOrganization(db *gorm.DB) (*model.Organization, error) {
 }
 
 func validateOauthLinkedUser(db *gorm.DB, userID uint) (*model.User, error) {
+	if userID == 0 {
+		return nil, ErrOauthLoginDenied
+	}
 	var user model.User
 	if err := db.First(&user, userID).Error; err != nil {
 		return nil, ErrOauthLoginDenied
@@ -194,7 +197,7 @@ func oauthEmailLinkCandidatesTx(tx *gorm.DB, orgID uint, emailKey *string) ([]mo
 	err := tx.Where(
 		"organization_id = ? AND email_key = ? AND email_link_eligible = ? AND role = ? AND org_role IN ?",
 		orgID, *emailKey, true, model.RoleSelfService,
-		[]string{model.OrgRoleAdmin, model.OrgRoleMember},
+		model.OrgRoles(),
 	).Order("id asc").Limit(2).Find(&users).Error
 	return users, err
 }

@@ -663,7 +663,7 @@ func TestP6bDeviceCreateExpiredLicenseGate(t *testing.T) {
 	if _, _, err := AllService.DeviceTokenService.CreateInScope(env.scope(org.Id), org.Id, "token", []string{model.DeviceTokenScopeDevicesRead}, 0, actor); !errors.Is(err, ErrOrgLicenseExpired) {
 		t.Fatalf("token create error = %v, want ErrOrgLicenseExpired", err)
 	}
-	if err := AllService.GroupService.DeviceGroupCreateInScope(env.scope(org.Id), org.Id, &model.DeviceGroup{Name: "group"}); !errors.Is(err, ErrOrgLicenseExpired) {
+	if err := AllService.GroupService.DeviceGroupCreateInScope(env.scope(org.Id), org.Id, &model.DeviceGroup{Name: "group"}, actor); !errors.Is(err, ErrOrgLicenseExpired) {
 		t.Fatalf("device group create error = %v, want ErrOrgLicenseExpired", err)
 	}
 	if countAuditRows(t, db, &model.DeviceApiToken{}) != 0 ||
@@ -678,6 +678,7 @@ func TestP6bDeviceGroupUpdateOrganizationLock(t *testing.T) {
 	db := env.db
 	orgA := p6Org(t, db, "P6b Update Org A", model.OrganizationStatusEnabled)
 	orgDisabled := p6Org(t, db, "P6b Update Org Disabled", model.OrganizationStatusDisabled)
+	actor := p6User(t, db, "p6b-update-org-admin", model.RoleSelfService, orgA.Id, model.OrgRoleAdmin, model.COMMON_STATUS_ENABLE)
 	own := &model.DeviceGroup{Name: "before", OrganizationId: orgA.Id}
 	disabled := &model.DeviceGroup{Name: "disabled-before", OrganizationId: orgDisabled.Id}
 	missingOrg := &model.DeviceGroup{Name: "missing-org-before", OrganizationId: 999999}
@@ -687,7 +688,7 @@ func TestP6bDeviceGroupUpdateOrganizationLock(t *testing.T) {
 		}
 	}
 	if err := AllService.GroupService.DeviceGroupUpdateInScope(env.scope(orgDisabled.Id),
-		&model.DeviceGroup{IdModel: disabled.IdModel, Name: "disabled-after", OrganizationId: orgA.Id}); !errors.Is(err, ErrOrganizationDisabled) {
+		&model.DeviceGroup{IdModel: disabled.IdModel, Name: "disabled-after", OrganizationId: orgA.Id}, actor); !errors.Is(err, ErrOrganizationDisabled) {
 		t.Fatalf("disabled org update error = %v, want ErrOrganizationDisabled", err)
 	}
 	var stored model.DeviceGroup
@@ -696,7 +697,7 @@ func TestP6bDeviceGroupUpdateOrganizationLock(t *testing.T) {
 		t.Fatalf("disabled org update changed row: %+v err=%v", stored, err)
 	}
 	if err := AllService.GroupService.DeviceGroupUpdateInScope(GlobalScope(),
-		&model.DeviceGroup{IdModel: missingOrg.IdModel, Name: "missing-org-after"}); !errors.Is(err, gorm.ErrRecordNotFound) {
+		&model.DeviceGroup{IdModel: missingOrg.IdModel, Name: "missing-org-after"}, nil); !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatalf("missing org update error = %v, want gorm.ErrRecordNotFound", err)
 	}
 	var missingStored model.DeviceGroup
@@ -704,7 +705,7 @@ func TestP6bDeviceGroupUpdateOrganizationLock(t *testing.T) {
 		t.Fatalf("missing org update changed row: %+v err=%v", missingStored, err)
 	}
 	if err := AllService.GroupService.DeviceGroupUpdateInScope(env.scope(orgA.Id),
-		&model.DeviceGroup{IdModel: own.IdModel, Name: "after", OrganizationId: orgDisabled.Id}); err != nil {
+		&model.DeviceGroup{IdModel: own.IdModel, Name: "after", OrganizationId: orgDisabled.Id}, actor); err != nil {
 		t.Fatalf("own-org update: %v", err)
 	}
 	var ownStored model.DeviceGroup

@@ -34,9 +34,12 @@ type App struct {
 	WebSso               bool          `mapstructure:"web-sso"`
 	DisablePwdLogin      bool          `mapstructure:"disable-pwd-login"`
 	RequireAdminMFA      bool          `mapstructure:"require-admin-mfa"`
-	CaptchaThreshold     int           `mapstructure:"captcha-threshold"`
-	BanThreshold         int           `mapstructure:"ban-threshold"`
-	ApiBase              string        `mapstructure:"api-base"`
+	// RequireOrgAdminMFA extends mandatory enrollment to self-service
+	// organization administrators only while OrganizationsEnabled is true.
+	RequireOrgAdminMFA bool   `mapstructure:"require-org-admin-mfa"`
+	CaptchaThreshold   int    `mapstructure:"captcha-threshold"`
+	BanThreshold       int    `mapstructure:"ban-threshold"`
+	ApiBase            string `mapstructure:"api-base"`
 	// Pre-login report budgets per client IP, in requests per minute. Each
 	// class has its own token bucket. An absent value selects the documented
 	// defaults in utils (sysinfo/audit 300, switch-grant 60); an explicit
@@ -597,6 +600,7 @@ func readConfigFile(v *viper.Viper, path string, allowMissing bool) error {
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_", "-", "_"))
 	v.SetEnvPrefix("RUSTDESK_API")
 	v.SetDefault("app.require-admin-mfa", false)
+	v.SetDefault("app.require-org-admin-mfa", false)
 	v.SetDefault("app.organizations-enabled", false)
 	v.SetDefault("app.show-swagger", 1)
 	v.SetDefault("gorm.type", TypeSqlite)
@@ -640,6 +644,7 @@ func readConfigFile(v *viper.Viper, path string, allowMissing bool) error {
 	// overrides work even with an older config file that predates them.
 	for _, key := range []string{
 		"app.organizations-enabled",
+		"app.require-org-admin-mfa",
 		"app.request-body-limit",
 		"app.request-body-limit-upload",
 		"app.rate-limit.disable",

@@ -479,6 +479,11 @@ func (os *OauthService) bindOauthUserTx(tx *gorm.DB, userId uint, oauthUser *mod
 	if oauthUser == nil || oauthUser.OpenId == "" || op == "" {
 		return errors.New("missing OAuth identity")
 	}
+	if organizationsFeatureEnabled() {
+		if _, err := validateOauthLinkedUser(tx, userId); err != nil {
+			return err
+		}
+	}
 	var provider model.Oauth
 	if err := tx.Where("op = ?", op).First(&provider).Error; err != nil {
 		return err

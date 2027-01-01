@@ -501,6 +501,18 @@
           "nickname": {
             "type": "string"
           },
+          "org_assignable_roles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "org_permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "org_role": {
             "type": "string"
           },
@@ -553,6 +565,18 @@
           },
           "nickname": {
             "type": "string"
+          },
+          "org_assignable_roles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "org_permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "org_role": {
             "type": "string"
@@ -661,6 +685,18 @@
           },
           "nickname": {
             "type": "string"
+          },
+          "org_assignable_roles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "org_permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "org_role": {
             "type": "string"
@@ -854,6 +890,14 @@
             "type": "string"
           },
           "seat_limit": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "admin.OrganizationDeleteForm": {
+        "properties": {
+          "id": {
             "type": "integer"
           }
         },
@@ -13099,7 +13143,7 @@
     },
     "/admin/org/current": {
       "get": {
-        "description": "Read-only metadata of the selected organization. Organization admins always address their own persisted organization; a global administrator must supply a valid enabled org_id query parameter.",
+        "description": "Read-only metadata of the selected organization. Organization principals address their own persisted organization; a global administrator must supply a valid enabled org_id query parameter.",
         "operationId": "AdminOrgCurrent",
         "parameters": [
           {
@@ -14921,7 +14965,7 @@
     },
     "/admin/org/users/create": {
       "post": {
-        "description": "Organization administrator own organization or global administrator validated org_id selection. Creates a self-service member with optional hashed password, org role org_admin/org_member and organization-owned group; subject to feature, expiry, seat and users quota checks.",
+        "description": "Organization principal own organization or global administrator validated org_id selection. Creates a self-service member with optional hashed password, valid organization role and organization-owned group; non-default role assignment requires org.roles.assign and an assignable role; subject to feature, expiry, seat and users quota checks.",
         "operationId": "AdminOrgUsersCreate",
         "parameters": [
           {
@@ -15320,7 +15364,7 @@
     },
     "/admin/org/users/update": {
       "post": {
-        "description": "Updates allowed profile, group and organization-role fields without changing status, global role or organization ownership. Self organization-role changes and last active organization administrator demotion are refused; organization-role changes revoke target sessions transactionally.",
+        "description": "Updates allowed profile, group and organization-role fields without changing status, global role or organization ownership. Self organization-role changes, unauthorized role assignments and last active organization administrator demotion are refused; organization-role changes revoke target sessions transactionally.",
         "operationId": "AdminOrgUsersUpdate",
         "parameters": [
           {
@@ -15505,6 +15549,75 @@
           }
         ],
         "summary": "Create an organization",
+        "tags": [
+          "ORGANIZATION"
+        ]
+      }
+    },
+    "/admin/organization/delete": {
+      "post": {
+        "description": "Global administrator only. Permanently deletes a disabled organization that has no self-service users, peers, device groups, device API tokens or device deployments and only its provisioned default/share user groups. The lowest-id default organization cannot be deleted. Rules and grants referencing the organization's groups are removed in the same transaction and one organization_delete audit entry with organization 0 is recorded; historical login and audit rows are retained.",
+        "operationId": "AdminOrganizationDelete",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/admin.OrganizationDeleteForm"
+              }
+            }
+          },
+          "description": "Organization delete payload",
+          "required": true,
+          "x-originalParamName": "body"
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Delete a disabled unused organization",
         "tags": [
           "ORGANIZATION"
         ]

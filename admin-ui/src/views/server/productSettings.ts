@@ -45,6 +45,7 @@ export const settingGroups: SettingGroup[] = [
   { title: 'ProductSecurity', help: 'ProductSecurityHelp', fields: [
     { name: 'app.register', label: 'ProductRegistration', type: 'switch', help: 'ProductRegistrationHelp' },
     { name: 'app.require-admin-mfa', label: 'ProductAdminMFA', type: 'switch', help: 'ProductAdminMFAHelp' },
+    { name: 'app.require-org-admin-mfa', label: 'ProductOrgAdminMFA', type: 'switch', help: 'ProductOrgAdminMFAHelp' },
     { name: 'app.captcha-threshold', label: 'ProductCaptcha', type: 'number', min: -1, help: 'ProductCaptchaHelp' },
     { name: 'app.ban-threshold', label: 'ProductBan', type: 'number', min: 0, help: 'ProductBanHelp' },
     { name: 'app.token-expire', label: 'ProductSessionMinutes', type: 'duration', min: 1, help: 'ProductSessionHelp' },
@@ -122,6 +123,15 @@ export function validDraft (field: SettingField, value: unknown): boolean {
 }
 export function visibleField (field: SettingField, row: SettingRow | null | undefined, drafts: SettingDrafts): boolean {
   return !!row && (!field.visible || field.visible(drafts) || row.pending || isDirty(field, row, drafts))
+}
+// Public self-registration is always closed while organizations are enabled,
+// regardless of the stored app.register value.
+export function registrationHelpKey (organizationsEnabled: unknown): string {
+  return organizationsEnabled === true ? 'ProductRegistrationOrgClosed' : 'ProductRegistrationHelp'
+}
+export function fieldHelpKey (field: Pick<SettingField, 'name' | 'help'>, organizationsEnabled: unknown): string {
+  if (field.name === 'app.register') return registrationHelpKey(organizationsEnabled)
+  return field.help ?? ''
 }
 export function attentionCount (fields: SettingField[], rows: Record<string, SettingRow>, drafts: SettingDrafts): number {
   return fields.filter(field => rows[field.name]?.pending || isDirty(field, rows[field.name], drafts)).length

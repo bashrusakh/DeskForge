@@ -17,11 +17,25 @@ export const ORG_SIDEBAR_ROUTE_NAMES = [
   'OrgHome', 'OrgUsers', 'OrgDevices', 'OrgDeviceGroups', 'OrgAudit', 'OrgLicense',
 ] as const
 
+export const ORGANIZATIONS_ADMIN_ROUTE_NAMES = ['AdminOrganizations', 'OrganizationList'] as const
+export type OrganizationsAdminRouteName = typeof ORGANIZATIONS_ADMIN_ROUTE_NAMES[number]
+export const ORGANIZATIONS_ADMIN_PATH = '/admin/organizations'
+
 export const ORG_HOME_PATH = '/org'
 export const MY_INFO_PATH = '/my/info'
 export const DASHBOARD_PATH = '/dashboard'
 
+const ORG_LANDING_ROUTES: ReadonlyArray<readonly [string, string]> = [
+  ['OrgHome', ORG_HOME_PATH],
+  ['OrgUsers', '/org/users'],
+  ['OrgDevices', '/org/devices'],
+  ['OrgDeviceGroups', '/org/device-groups'],
+  ['OrgAudit', '/org/audit'],
+  ['OrgLicense', '/org/license'],
+]
+
 const ORG_ROUTE_NAME_SET = new Set<string>(ORG_ROUTE_NAMES)
+const ORGANIZATIONS_ADMIN_ROUTE_NAME_SET = new Set<string>(ORGANIZATIONS_ADMIN_ROUTE_NAMES)
 const AUTH_LOOP_PATHS = new Set(['/login', '/register', '/oauth'])
 
 export function parseOrgId (value: unknown): number | null {
@@ -35,6 +49,39 @@ export function parseOrgId (value: unknown): number | null {
 
 export function isOrgRouteName (name: unknown): boolean {
   return typeof name === 'string' && ORG_ROUTE_NAME_SET.has(name)
+}
+
+export interface OrganizationLike {
+  id?: unknown
+  status?: unknown
+}
+
+export type OrganizationGateStatus = 'enabled' | 'disabled' | 'unknown'
+
+export function organizationGateStatus (
+  organizations: readonly OrganizationLike[] | null | undefined,
+  orgId: unknown,
+): OrganizationGateStatus {
+  const id = parseOrgId(orgId)
+  if (id === null || !Array.isArray(organizations)) return 'unknown'
+  let known = false
+  for (const organization of organizations) {
+    if (!organization || typeof organization !== 'object' || parseOrgId(organization.id) !== id) continue
+    if (organization.status === 1) return 'enabled'
+    known = true
+  }
+  return known ? 'disabled' : 'unknown'
+}
+
+// Global organization management routes are added by a later UI package; the
+// link is enabled only once both routes are registered and authorized.
+export function organizationsManagementLocation (
+  hasAdminRoute: boolean,
+  hasListRoute: boolean,
+  canAccessAdminRoute: boolean,
+): { name: string } | null {
+  if (!hasAdminRoute || !hasListRoute || !canAccessAdminRoute) return null
+  return { name: 'OrganizationList' }
 }
 
 export function isOrgRoute (input: unknown): boolean {
@@ -62,6 +109,27 @@ export function isOrgScopedRoute (route: unknown): boolean {
 
 export const orgScoped = isOrgScopedRoute
 
+// Global organization administration routes. They are never org-scoped and
+// never carry org_id, so they stay separate from the org portal gate.
+export function isOrganizationsAdminRoute (input: unknown): boolean {
+  if (typeof input === 'string') {
+    if (ORGANIZATIONS_ADMIN_ROUTE_NAME_SET.has(input)) return true
+    const path = input.split(/[?#]/, 1)[0]
+    return path === ORGANIZATIONS_ADMIN_PATH || path.startsWith(`${ORGANIZATIONS_ADMIN_PATH}/`)
+  }
+  if (!input || typeof input !== 'object') return false
+  const record = input as {
+    name?: unknown
+    path?: unknown
+    meta?: { organizationsAdmin?: unknown } | null
+  }
+  if (record.meta?.organizationsAdmin === true) return true
+  if (typeof record.name === 'string' && ORGANIZATIONS_ADMIN_ROUTE_NAME_SET.has(record.name)) return true
+  if (typeof record.path !== 'string') return false
+  const path = record.path.split(/[?#]/, 1)[0]
+  return path === ORGANIZATIONS_ADMIN_PATH || path.startsWith(`${ORGANIZATIONS_ADMIN_PATH}/`)
+}
+
 export interface OrgRouteLike {
   name?: unknown
   path?: unknown
@@ -74,6 +142,18 @@ function stripOrgRoutes<T extends OrgRouteLike> (routes: T[]): T[] {
     if (isOrgRoute(route)) return result
     if (route.children && route.children.length) {
       result.push({ ...route, children: stripOrgRoutes(route.children as T[]) })
+    } else {
+      result.push(route)
+    }
+    return result
+  }, [])
+}
+
+function stripOrganizationsAdminRoutes<T extends OrgRouteLike> (routes: T[]): T[] {
+  return routes.reduce<T[]>((result, route) => {
+    if (isOrganizationsAdminRoute(route)) return result
+    if (route.children && route.children.length) {
+      result.push({ ...route, children: stripOrganizationsAdminRoutes(route.children as T[]) })
     } else {
       result.push(route)
     }
@@ -106,7 +186,9 @@ export function routeRecordsForPrincipal<T extends OrgRouteLike> (
   enableNames: readonly unknown[],
   organizationsEnabled: boolean,
 ): T[] {
-  const source = organizationsEnabled ? routes : stripOrgRoutes(routes)
+  const source = organizationsEnabled
+    ? routes
+    : stripOrganizationsAdminRoutes(stripOrgRoutes(routes))
   if (enableNames.includes('*')) return source
   return filterRouteRecords(source, enableNames)
 }
@@ -241,19 +323,24 @@ export function defaultLandingRoute (principal: LandingPrincipal, redirect?: unk
   if (safe) return safe
   const organizationsEnabled = (principal.organizationsEnabled ?? principal.organizations_enabled) === true
   const routeNames = principal.routeNames ?? principal.route_names ?? []
-  const orgRole = principal.orgRole ?? principal.org_role
   if (organizationsEnabled && principal.role === 'self-service') {
-    if (orgRole === 'org_admin' && routeNames.includes('OrgHome')) return ORG_HOME_PATH
+    if (routeNames.includes('OrgHome')) return ORG_HOME_PATH
+    for (const [name, path] of ORG_LANDING_ROUTES) {
+      if (name !== 'OrgHome' && routeNames.includes(name)) return path
+    }
     if (routeNames.includes('MyInfo')) return MY_INFO_PATH
   }
   return DASHBOARD_PATH
 }
 
-const LANDING_ROUTE_NAMES: Record<string, string> = {
-  [ORG_HOME_PATH]: 'OrgHome',
+const LANDING_ROUTE_NAMES: Record<string, string> = Object.fromEntries(
+  ORG_LANDING_ROUTES.map(([name, path]) => [path, name]),
+)
+Object.assign(LANDING_ROUTE_NAMES, {
   [DASHBOARD_PATH]: 'DashboardHome',
   [MY_INFO_PATH]: 'MyInfo',
-}
+})
+const ORG_LANDING_PATHS = new Set(ORG_LANDING_ROUTES.map(([, path]) => path))
 
 // A principal's tag/navigation fallback must stay on a route the server
 // authorized. Flag-off self-service users have no DashboardHome, so prefer
@@ -266,7 +353,7 @@ export function accessibleLandingRoute (principal: LandingPrincipal): string {
   const preferred = defaultLandingRoute(principal)
   const preferredName = LANDING_ROUTE_NAMES[preferred]
   if (preferredName && allowed(preferredName) &&
-      (preferred !== ORG_HOME_PATH || organizationsEnabled)) {
+      (!ORG_LANDING_PATHS.has(preferred) || organizationsEnabled)) {
     return preferred
   }
   if (allowed('DashboardHome')) return DASHBOARD_PATH

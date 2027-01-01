@@ -41,6 +41,7 @@ func peerAssignRejected(err error) bool {
 		errors.Is(err, ErrPeerOrganizationMismatch) ||
 		errors.Is(err, ErrOrganizationDisabled) ||
 		errors.Is(err, ErrOrgContextDenied) ||
+		errors.Is(err, ErrOrgPermissionDenied) ||
 		errors.Is(err, gorm.ErrRecordNotFound)
 }
 
@@ -258,6 +259,15 @@ func (ps *PeerService) assignDevice(scope Scope, flagOn bool, rowId uint, userId
 			if flagOn {
 				if probe.orgID > 0 {
 					if _, err := LockOrganizationForShare(tx, probe.orgID); err != nil {
+						return err
+					}
+				}
+				if !scope.Global {
+					orgID := probe.orgID
+					if orgID == 0 {
+						orgID = scope.OrgId
+					}
+					if err := requireOrgActorPermissionTx(tx, operator, orgID, model.OrgPermissionDevicesAssign); err != nil {
 						return err
 					}
 				}

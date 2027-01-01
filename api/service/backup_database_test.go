@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -21,6 +22,8 @@ import (
 	gormlogger "gorm.io/gorm/logger"
 
 	"rustdesk-server/api/config"
+	"rustdesk-server/api/model"
+	"rustdesk-server/api/utils"
 )
 
 // TestPostgresRestoreCommandUsesAtomicPsql pins the restore contract: the
@@ -205,10 +208,11 @@ func postgresTestConfig(t *testing.T, dsn string) *config.Config {
 
 // TestMySQLDumpRestoreIntegration exercises the real client pair against the
 // database of the configured DSN (a disposable database in CI). It dumps the
-// whole database and restores it over itself, and treats unexpected client
-// stderr as a failure: the dump passes --no-tablespaces, so the
-// PROCESS-privilege tablespace warning must not appear. Once the DSN is set,
-// an unusable database or missing client fails the test instead of skipping it.
+// whole database including the organization/MFA/session/audit fixture and
+// restores it over itself, and treats unexpected client stderr as a failure:
+// the dump passes --no-tablespaces, so the PROCESS-privilege tablespace warning
+// must not appear. Once the DSN is set, an unusable database or missing client
+// fails the test instead of skipping it.
 func TestMySQLDumpRestoreIntegration(t *testing.T) {
 	dsn := os.Getenv("DESKFORGE_TEST_MYSQL_DSN")
 	if dsn == "" {
@@ -216,7 +220,8 @@ func TestMySQLDumpRestoreIntegration(t *testing.T) {
 	}
 	cfg := mysqlTestConfig(t, dsn)
 	db, err := gorm.Open(mysql.New(mysql.Config{DSN: dsn, DefaultStringSize: 256}), &gorm.Config{
-		Logger: gormlogger.Default.LogMode(gormlogger.Silent),
+		Logger:                                   gormlogger.Default.LogMode(gormlogger.Silent),
+		DisableForeignKeyConstraintWhenMigrating: true,
 	})
 	if err != nil {
 		t.Fatalf("open test database: %v", err)
@@ -234,6 +239,7 @@ func TestMySQLDumpRestoreIntegration(t *testing.T) {
 	if err := db.Exec("INSERT INTO `" + table + "` (value) VALUES ('kept')").Error; err != nil {
 		t.Fatalf("insert: %v", err)
 	}
+	fixture := setupBackupDumpRestoreOrganizationFixture(t, db)
 
 	dumpCommand, err := mysqlDumpCommand(cfg)
 	if err != nil {
@@ -256,6 +262,7 @@ func TestMySQLDumpRestoreIntegration(t *testing.T) {
 	if err := db.Exec("DROP TABLE `" + table + "`").Error; err != nil {
 		t.Fatalf("drop before restore: %v", err)
 	}
+	requireNoError(t, dropBackupDumpRestoreTables(db))
 
 	if err := restoreExternalDatabase(context.Background(), config.TypeMysql, cfg, bytes.NewReader(dump.Bytes())); err != nil {
 		t.Fatalf("restore: %v", err)
@@ -267,11 +274,14 @@ func TestMySQLDumpRestoreIntegration(t *testing.T) {
 	if len(values) != 1 || values[0] != "kept" {
 		t.Fatalf("restored rows = %v", values)
 	}
+	assertBackupDumpRestoreOrganizationFixture(t, db, fixture)
 }
 
 // TestPostgresDumpRestoreIntegration exercises pg_dump and psql when a test
-// database is configured, scoped to one disposable table. It runs the real
-// restore path, including the client/server skew filter.
+// database is configured. It dumps the dedicated disposable database as the
+// product export does (including the organization/MFA/session/audit fixture)
+// and restores it over itself, running the real restore path including the
+// client/server skew filter.
 func TestPostgresDumpRestoreIntegration(t *testing.T) {
 	dsn := os.Getenv("DESKFORGE_TEST_POSTGRES_DSN")
 	if dsn == "" {
@@ -284,7 +294,8 @@ func TestPostgresDumpRestoreIntegration(t *testing.T) {
 	}
 	cfg := postgresTestConfig(t, dsn)
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
-		Logger: gormlogger.Default.LogMode(gormlogger.Silent),
+		Logger:                                   gormlogger.Default.LogMode(gormlogger.Silent),
+		DisableForeignKeyConstraintWhenMigrating: true,
 	})
 	if err != nil {
 		t.Fatalf("open test database: %v", err)
@@ -302,12 +313,12 @@ func TestPostgresDumpRestoreIntegration(t *testing.T) {
 	if err := db.Exec("INSERT INTO " + table + " (value) VALUES ('kept')").Error; err != nil {
 		t.Fatalf("insert: %v", err)
 	}
+	fixture := setupBackupDumpRestoreOrganizationFixture(t, db)
 
 	dumpCommand, err := postgresDumpCommand(cfg)
 	if err != nil {
 		t.Fatalf("postgresDumpCommand: %v", err)
 	}
-	dumpCommand.args = append(dumpCommand.args, "--table="+table)
 	var dump bytes.Buffer
 	if err := runBackupDatabaseCommand(context.Background(), dumpCommand, nil, &dump); err != nil {
 		t.Fatalf("dump: %v", err)
@@ -318,6 +329,7 @@ func TestPostgresDumpRestoreIntegration(t *testing.T) {
 	if err := db.Exec("DROP TABLE " + table).Error; err != nil {
 		t.Fatalf("drop before restore: %v", err)
 	}
+	requireNoError(t, dropBackupDumpRestoreTables(db))
 
 	if err := restoreExternalDatabase(context.Background(), config.TypePostgresql, cfg, bytes.NewReader(dump.Bytes())); err != nil {
 		t.Fatalf("restore over an existing database: %v", err)
@@ -328,6 +340,597 @@ func TestPostgresDumpRestoreIntegration(t *testing.T) {
 	}
 	if len(values) != 1 || values[0] != "kept" {
 		t.Fatalf("restored rows = %v", values)
+	}
+	assertBackupDumpRestoreOrganizationFixture(t, db, fixture)
+}
+
+// backupDumpRestoreOrgFixture is the organization/MFA/session/audit dataset
+// seeded before the real external dump so the dump/restore round-trip proves
+// the schema-314 organization state survives production MySQL/PostgreSQL
+// logical backups. Every fixture table is created by AutoMigrate from the
+// current models and dropped again after the test.
+type backupDumpRestoreOrgFixture struct {
+	marker               string
+	orgA, orgB           model.Organization
+	globalAdmin          model.User
+	orgAAdmin            model.User
+	orgAMember           model.User
+	orgBAdmin            model.User
+	orgBMember           model.User
+	mfaPlainA            string
+	mfaSecretA           string
+	mfaRecoveryA         string
+	mfaPlainB            string
+	mfaSecretB           string
+	mfaRecoveryB         string
+	tokenActiveA         string
+	tokenExpiredA        string
+	tokenActiveB         string
+	tokenExpiredB        string
+	challengeDigest      string
+	challengeFingerprint string
+	groupA, groupB       model.Group
+	deviceGroupA         model.DeviceGroup
+	deviceGroupB         model.DeviceGroup
+	peerA                model.Peer
+	peerB                model.Peer
+	peerGlobal           model.Peer
+	deviceTokenA         model.DeviceApiToken
+	deviceTokenB         model.DeviceApiToken
+	deploymentA          model.DeviceDeployment
+	deploymentB          model.DeviceDeployment
+	loginA               model.LoginLog
+	loginB               model.LoginLog
+	loginGlobal          model.LoginLog
+	auditConnA           model.AuditConn
+	auditConnB           model.AuditConn
+	auditFileA           model.AuditFile
+	auditFileB           model.AuditFile
+	serverAuditA         model.ServerAudit
+	serverAuditB         model.ServerAudit
+	serverAuditGlobal    model.ServerAudit
+}
+
+func backupDumpRestoreModels() []any {
+	return []any{
+		&model.Organization{},
+		&model.User{},
+		&model.UserToken{},
+		&model.MFAChallenge{},
+		&model.Group{},
+		&model.DeviceGroup{},
+		&model.Peer{},
+		&model.DeviceApiToken{},
+		&model.DeviceDeployment{},
+		&model.LoginLog{},
+		&model.AuditConn{},
+		&model.AuditFile{},
+		&model.ServerAudit{},
+		&model.Version{},
+		&model.DataMigration{},
+		&model.MutationGuard{},
+	}
+}
+
+func dropBackupDumpRestoreTables(db *gorm.DB) error {
+	models := backupDumpRestoreModels()
+	for i := len(models) - 1; i >= 0; i-- {
+		if !db.Migrator().HasTable(models[i]) {
+			continue
+		}
+		if err := db.Migrator().DropTable(models[i]); err != nil {
+			return fmt.Errorf("drop %T: %w", models[i], err)
+		}
+	}
+	return nil
+}
+
+func backupDumpTestStringPtr(value string) *string { return &value }
+
+func setupBackupDumpRestoreOrganizationFixture(t *testing.T, db *gorm.DB) backupDumpRestoreOrgFixture {
+	t.Helper()
+	t.Setenv(utils.SecretEncryptionKeyEnv, "stage6-backup-dump-restore-key")
+	requireNoError(t, dropBackupDumpRestoreTables(db))
+	models := backupDumpRestoreModels()
+	requireNoError(t, db.AutoMigrate(models...))
+	t.Cleanup(func() {
+		for i := len(models) - 1; i >= 0; i-- {
+			_ = db.Migrator().DropTable(models[i])
+		}
+	})
+
+	marker := fmt.Sprintf("stage6-backup-%d", time.Now().UnixNano())
+	fx := backupDumpRestoreOrgFixture{marker: marker}
+	fx.orgA = model.Organization{Name: marker + "-org-a", Status: model.OrganizationStatusEnabled, SeatLimit: 25}
+	fx.orgB = model.Organization{Name: marker + "-org-b", Status: model.OrganizationStatusDisabled, SeatLimit: 10}
+	requireNoError(t, db.Create(&fx.orgA).Error)
+	requireNoError(t, db.Create(&fx.orgB).Error)
+	requireNoError(t, db.Model(&model.Organization{}).Where("id = ?", fx.orgB.Id).
+		Update("status", model.OrganizationStatusDisabled).Error)
+	fx.orgB.Status = model.OrganizationStatusDisabled
+
+	fx.groupA = model.Group{OrganizationId: fx.orgA.Id, Name: marker + "-group-a", Type: model.GroupTypeDefault}
+	fx.groupB = model.Group{OrganizationId: fx.orgB.Id, Name: marker + "-group-b", Type: model.GroupTypeShare}
+	requireNoError(t, db.Create(&fx.groupA).Error)
+	requireNoError(t, db.Create(&fx.groupB).Error)
+	fx.deviceGroupA = model.DeviceGroup{OrganizationId: fx.orgA.Id, Name: marker + "-devices-a"}
+	fx.deviceGroupB = model.DeviceGroup{OrganizationId: fx.orgB.Id, Name: marker + "-devices-b"}
+	requireNoError(t, db.Create(&fx.deviceGroupA).Error)
+	requireNoError(t, db.Create(&fx.deviceGroupB).Error)
+
+	var err error
+	fx.mfaPlainA = "backup-dump-mfa-a"
+	fx.mfaSecretA, err = utils.EncryptSecret(fx.mfaPlainA)
+	requireNoError(t, err)
+	fx.mfaRecoveryA = strings.Repeat("1", 64) + "," + strings.Repeat("2", 64)
+	fx.mfaPlainB = "backup-dump-mfa-b"
+	fx.mfaSecretB, err = utils.EncryptSecret(fx.mfaPlainB)
+	requireNoError(t, err)
+	fx.mfaRecoveryB = strings.Repeat("3", 64) + "," + strings.Repeat("4", 64)
+
+	newUser := func(user model.User) model.User {
+		status := user.Status
+		user.UsernameKey = CanonicalIdentityKey(user.Username)
+		if user.EmailLinkEligible {
+			user.EmailKey = CanonicalIdentityKey(user.Email)
+		}
+		requireNoError(t, db.Create(&user).Error)
+		if status == model.COMMON_STATUS_DISABLED {
+			requireNoError(t, db.Model(&model.User{}).Where("id = ?", user.Id).
+				Update("status", status).Error)
+			user.Status = status
+		}
+		return user
+	}
+	fx.globalAdmin = newUser(model.User{
+		Username: marker + "-global", Password: "hash-global", Role: model.RoleAdmin,
+		OrganizationId: 0, OrgRole: "", Status: model.COMMON_STATUS_ENABLE,
+	})
+	fx.orgAAdmin = newUser(model.User{
+		Username: marker + "-a-admin", Email: marker + "-a-admin@example.test", EmailLinkEligible: true,
+		Password: "hash-a-admin", Role: model.RoleSelfService, OrganizationId: fx.orgA.Id,
+		OrgRole: model.OrgRoleAdmin, Status: model.COMMON_STATUS_ENABLE, GroupId: fx.groupA.Id,
+		MFASecret: fx.mfaSecretA, MFARecovery: fx.mfaRecoveryA,
+		MFALastStep: 70000001, MFAFailures: 2, MFABlockedUntil: 1893456100,
+	})
+	fx.orgAMember = newUser(model.User{
+		Username: marker + "-a-member", Password: "hash-a-member", Role: model.RoleSelfService,
+		OrganizationId: fx.orgA.Id, OrgRole: model.OrgRoleMember,
+		Status: model.COMMON_STATUS_ENABLE, GroupId: fx.groupA.Id,
+	})
+	fx.orgBAdmin = newUser(model.User{
+		Username: marker + "-b-admin", Email: marker + "-b-admin@example.test", EmailLinkEligible: true,
+		Password: "hash-b-admin", Role: model.RoleSelfService, OrganizationId: fx.orgB.Id,
+		OrgRole: model.OrgRoleAdmin, Status: model.COMMON_STATUS_ENABLE, GroupId: fx.groupB.Id,
+		MFASecret: fx.mfaSecretB, MFARecovery: fx.mfaRecoveryB,
+		MFALastStep: 70000002, MFAFailures: 1, MFABlockedUntil: 1893456101,
+	})
+	fx.orgBMember = newUser(model.User{
+		Username: marker + "-b-member", Password: "hash-b-member", Role: model.RoleSelfService,
+		OrganizationId: fx.orgB.Id, OrgRole: model.OrgRoleMember,
+		Status: model.COMMON_STATUS_DISABLED, GroupId: fx.groupB.Id,
+	})
+
+	fx.tokenActiveA = marker + "-a-active-token"
+	fx.tokenExpiredA = marker + "-a-expired-token"
+	fx.tokenActiveB = marker + "-b-active-token"
+	fx.tokenExpiredB = marker + "-b-expired-token"
+	activeTokenA := model.UserToken{
+		UserId: fx.orgAAdmin.Id, DeviceId: marker + "-a-active-device", Token: fx.tokenActiveA,
+		ExpiredAt: 4102444800, AuthenticatedAt: 1700000000,
+	}
+	requireNoError(t, db.Create(&activeTokenA).Error)
+	requireNoError(t, db.Create(&model.UserToken{
+		UserId: fx.orgAMember.Id, DeviceId: marker + "-a-expired-device", Token: fx.tokenExpiredA,
+		ExpiredAt: 1000000000, AuthenticatedAt: 1699999000,
+	}).Error)
+	requireNoError(t, db.Create(&model.UserToken{
+		UserId: fx.orgBAdmin.Id, DeviceId: marker + "-b-active-device", Token: fx.tokenActiveB,
+		ExpiredAt: 4102444800, AuthenticatedAt: 1700000001,
+	}).Error)
+	requireNoError(t, db.Create(&model.UserToken{
+		UserId: fx.orgBMember.Id, DeviceId: marker + "-b-expired-device", Token: fx.tokenExpiredB,
+		ExpiredAt: 1000000000, AuthenticatedAt: 1699999001,
+	}).Error)
+
+	fx.challengeDigest = strings.Repeat("5", 64)
+	fx.challengeFingerprint = strings.Repeat("6", 64)
+	requireNoError(t, db.Create(&model.MFAChallenge{
+		UserId: fx.orgAAdmin.Id, Digest: fx.challengeDigest,
+		Fingerprint: fx.challengeFingerprint, ExpiresAt: 4102444800,
+		Client: "webadmin", DeviceId: marker + "-challenge-device",
+		Uuid: marker + "-challenge-uuid", Ip: "192.0.2.60",
+		Type: "account", Platform: "linux",
+	}).Error)
+
+	fx.peerA = model.Peer{
+		Id: marker + "-peer-a", OrganizationId: fx.orgA.Id, UserId: fx.orgAAdmin.Id,
+		GroupId: fx.deviceGroupA.Id, Guid: backupDumpTestStringPtr(strings.Repeat("a", 32)),
+		MatchState: model.PeerMatchStateMatched, AssignmentState: model.PeerAssignmentStateVerified,
+		Hostname: marker + "-host-a",
+	}
+	fx.peerB = model.Peer{
+		Id: marker + "-peer-b", OrganizationId: fx.orgB.Id, UserId: fx.orgBAdmin.Id,
+		GroupId: fx.deviceGroupB.Id, Guid: backupDumpTestStringPtr(strings.Repeat("b", 32)),
+		MatchState: model.PeerMatchStateMatched, AssignmentState: model.PeerAssignmentStateVerified,
+		Hostname: marker + "-host-b",
+	}
+	fx.peerGlobal = model.Peer{
+		Id: marker + "-peer-global", OrganizationId: 0,
+		Guid:       backupDumpTestStringPtr(strings.Repeat("c", 32)),
+		MatchState: model.PeerMatchStateMatched, AssignmentState: model.PeerAssignmentStateNone,
+	}
+	requireNoError(t, db.Create(&fx.peerA).Error)
+	requireNoError(t, db.Create(&fx.peerB).Error)
+	requireNoError(t, db.Create(&fx.peerGlobal).Error)
+
+	fx.deviceTokenA = model.DeviceApiToken{
+		OrganizationId: fx.orgA.Id, Name: marker + "-device-token-a",
+		TokenHash: strings.Repeat("d", 64), Scopes: "devices:read,devices:write",
+		CreatedByUserId: fx.orgAAdmin.Id,
+	}
+	fx.deviceTokenB = model.DeviceApiToken{
+		OrganizationId: fx.orgB.Id, Name: marker + "-device-token-b",
+		TokenHash: strings.Repeat("e", 64), Scopes: "devices:read",
+		CreatedByUserId: fx.orgBAdmin.Id, RevokedAt: 1700000100,
+	}
+	requireNoError(t, db.Create(&fx.deviceTokenA).Error)
+	requireNoError(t, db.Create(&fx.deviceTokenB).Error)
+
+	fx.deploymentA = model.DeviceDeployment{
+		OrganizationId: fx.orgA.Id, Id: fx.peerA.Id, UuidHex: marker + "-deploy-uuid-a",
+		PkHex: strings.Repeat("f", 64), TokenId: fx.deviceTokenA.Id,
+		ExpiresAt: 4102444800,
+	}
+	fx.deploymentB = model.DeviceDeployment{
+		OrganizationId: fx.orgB.Id, Id: fx.peerB.Id, UuidHex: marker + "-deploy-uuid-b",
+		PkHex: strings.Repeat("0", 64), TokenId: fx.deviceTokenB.Id,
+		ExpiresAt: 1700000000, ConsumedAt: 1700000200,
+	}
+	requireNoError(t, db.Create(&fx.deploymentA).Error)
+	requireNoError(t, db.Create(&fx.deploymentB).Error)
+
+	fx.loginA = model.LoginLog{
+		OrganizationId: fx.orgA.Id, UserId: fx.orgAAdmin.Id,
+		Client: model.LoginLogClientWebAdmin, DeviceId: marker + "-login-a",
+		Uuid: marker + "-login-uuid-a", Ip: "192.0.2.61",
+		Type: model.LoginLogTypeAccount, Platform: "linux", UserTokenId: activeTokenA.Id,
+	}
+	fx.loginB = model.LoginLog{
+		OrganizationId: fx.orgB.Id, UserId: fx.orgBAdmin.Id,
+		Client: model.LoginLogClientApp, DeviceId: marker + "-login-b",
+		Uuid: marker + "-login-uuid-b", Ip: "192.0.2.62",
+		Type: model.LoginLogTypeAccount, Platform: "windows",
+	}
+	fx.loginGlobal = model.LoginLog{
+		OrganizationId: 0, UserId: fx.globalAdmin.Id,
+		Client: model.LoginLogClientWebAdmin, DeviceId: marker + "-login-global",
+		Uuid: marker + "-login-uuid-global", Ip: "192.0.2.63",
+		Type: model.LoginLogTypeAccount, Platform: "linux",
+	}
+	requireNoError(t, db.Create(&fx.loginA).Error)
+	requireNoError(t, db.Create(&fx.loginB).Error)
+	requireNoError(t, db.Create(&fx.loginGlobal).Error)
+
+	fx.auditConnA = model.AuditConn{
+		OrganizationId: fx.orgA.Id, Action: model.AuditActionNew, ConnId: 501,
+		PeerId: fx.peerA.Id, FromPeer: marker + "-from-a", FromName: "Drill A",
+		Ip: "192.0.2.64", SessionId: marker + "-session-a", Type: 1,
+		Uuid: marker + "-audit-conn-uuid-a", RegistrationGuid: fx.peerA.Guid,
+		Source: model.AuditSourceClient,
+	}
+	fx.auditConnB = model.AuditConn{
+		OrganizationId: fx.orgB.Id, Action: model.AuditActionNew, ConnId: 502,
+		PeerId: fx.peerB.Id, FromPeer: marker + "-from-b", FromName: "Drill B",
+		Ip: "192.0.2.65", SessionId: marker + "-session-b", Type: 1,
+		Uuid: marker + "-audit-conn-uuid-b", RegistrationGuid: fx.peerB.Guid,
+		Source: model.AuditSourceClient,
+	}
+	requireNoError(t, db.Create(&fx.auditConnA).Error)
+	requireNoError(t, db.Create(&fx.auditConnB).Error)
+	fx.auditFileA = model.AuditFile{
+		OrganizationId: fx.orgA.Id, FromPeer: fx.peerA.Id, Info: "[]", IsFile: true,
+		Path: marker + "-audit-file-a", PeerId: fx.peerA.Id, Type: 1,
+		Uuid: marker + "-audit-file-uuid-a", Ip: "192.0.2.64", Num: 1,
+		FromName: "Drill A", ConnId: 501, RegistrationGuid: fx.peerA.Guid,
+		Source: model.AuditSourceClient,
+	}
+	fx.auditFileB = model.AuditFile{
+		OrganizationId: fx.orgB.Id, FromPeer: fx.peerB.Id, Info: "[]", IsFile: false,
+		Path: marker + "-audit-file-b", PeerId: fx.peerB.Id, Type: 2,
+		Uuid: marker + "-audit-file-uuid-b", Ip: "192.0.2.65", Num: 2,
+		FromName: "Drill B", ConnId: 502, RegistrationGuid: fx.peerB.Guid,
+		Source: model.AuditSourceClient,
+	}
+	requireNoError(t, db.Create(&fx.auditFileA).Error)
+	requireNoError(t, db.Create(&fx.auditFileB).Error)
+
+	fx.serverAuditA = model.ServerAudit{
+		OrganizationId: fx.orgA.Id, OperatorUserId: fx.orgAAdmin.Id,
+		OperatorName: fx.orgAAdmin.Username, Action: model.ServerAuditActionOrganizationUserCreate,
+		ObjectId: marker + "-audit-a", Result: model.ServerAuditResultSuccess,
+		Context: "role=org_member",
+	}
+	fx.serverAuditB = model.ServerAudit{
+		OrganizationId: fx.orgB.Id, OperatorUserId: fx.globalAdmin.Id,
+		OperatorName: fx.globalAdmin.Username, Action: model.ServerAuditActionOrganizationDisable,
+		ObjectId: marker + "-audit-b", Result: model.ServerAuditResultSuccess,
+		Context: "status=disabled",
+	}
+	fx.serverAuditGlobal = model.ServerAudit{
+		OrganizationId: 0, OperatorUserId: fx.globalAdmin.Id,
+		OperatorName: fx.globalAdmin.Username, Action: model.ServerAuditActionOrganizationDelete,
+		ObjectId: marker + "-audit-global", Result: model.ServerAuditResultSuccess,
+		Context: "retained_history=1",
+	}
+	requireNoError(t, db.Create(&fx.serverAuditA).Error)
+	requireNoError(t, db.Create(&fx.serverAuditB).Error)
+	requireNoError(t, db.Create(&fx.serverAuditGlobal).Error)
+
+	requireNoError(t, db.Create(&model.Version{Version: 314}).Error)
+	requireNoError(t, db.Create(&model.DataMigration{Name: "organization_backfill_v313"}).Error)
+	requireNoError(t, db.Create(&model.DataMigration{Name: "organization_data_backfill_v314"}).Error)
+	requireNoError(t, db.Create(&model.MutationGuard{Name: model.MutationGuardGlobal}).Error)
+	return fx
+}
+
+func findBackupDumpRestoreRow(t *testing.T, db *gorm.DB, dest any, label, query string, args ...any) {
+	t.Helper()
+	value := reflect.ValueOf(dest).Elem()
+	value.Set(reflect.Zero(value.Type()))
+	if err := db.Where(query, args...).First(dest).Error; err != nil {
+		t.Fatalf("%s: %v", label, err)
+	}
+}
+
+func assertBackupDumpRestoreOrganizationFixture(t *testing.T, db *gorm.DB, fx backupDumpRestoreOrgFixture) {
+	t.Helper()
+	for _, tc := range []struct {
+		label string
+		value any
+		want  int64
+	}{
+		{"organizations", &model.Organization{}, 2},
+		{"users", &model.User{}, 5},
+		{"user tokens", &model.UserToken{}, 4},
+		{"mfa challenges", &model.MFAChallenge{}, 1},
+		{"groups", &model.Group{}, 2},
+		{"device groups", &model.DeviceGroup{}, 2},
+		{"peers", &model.Peer{}, 3},
+		{"device api tokens", &model.DeviceApiToken{}, 2},
+		{"device deployments", &model.DeviceDeployment{}, 2},
+		{"login logs", &model.LoginLog{}, 3},
+		{"audit conns", &model.AuditConn{}, 2},
+		{"audit files", &model.AuditFile{}, 2},
+		{"server audits", &model.ServerAudit{}, 3},
+		{"versions", &model.Version{}, 1},
+		{"data migrations", &model.DataMigration{}, 2},
+		{"mutation guards", &model.MutationGuard{}, 1},
+	} {
+		var got int64
+		requireNoError(t, db.Model(tc.value).Count(&got).Error)
+		if got != tc.want {
+			t.Fatalf("%s count = %d, want %d", tc.label, got, tc.want)
+		}
+	}
+
+	var org model.Organization
+	findBackupDumpRestoreRow(t, db, &org, "org A", "id = ?", fx.orgA.Id)
+	if org.Name != fx.orgA.Name || org.Status != model.OrganizationStatusEnabled || org.SeatLimit != 25 {
+		t.Fatalf("org A state changed: %+v", org)
+	}
+	findBackupDumpRestoreRow(t, db, &org, "org B", "id = ?", fx.orgB.Id)
+	if org.Name != fx.orgB.Name || org.Status != model.OrganizationStatusDisabled || org.SeatLimit != 10 {
+		t.Fatalf("org B state changed: %+v", org)
+	}
+
+	checkUser := func(label string, expected model.User, mfaPlain, mfaSecret, mfaRecovery string, lastStep int64, failures int, blockedUntil int64) {
+		t.Helper()
+		var user model.User
+		findBackupDumpRestoreRow(t, db, &user, label, "id = ?", expected.Id)
+		if user.Username != expected.Username || user.Role != expected.Role ||
+			user.OrganizationId != expected.OrganizationId || user.OrgRole != expected.OrgRole ||
+			user.Status != expected.Status || user.GroupId != expected.GroupId {
+			t.Fatalf("%s attribution/status changed", label)
+		}
+		wantKey := CanonicalIdentityKey(expected.Username)
+		if wantKey == nil || user.UsernameKey == nil || *user.UsernameKey != *wantKey {
+			t.Fatalf("%s username key changed", label)
+		}
+		if expected.EmailLinkEligible {
+			wantEmailKey := CanonicalIdentityKey(expected.Email)
+			if !user.EmailLinkEligible || wantEmailKey == nil || user.EmailKey == nil || *user.EmailKey != *wantEmailKey {
+				t.Fatalf("%s email identity changed", label)
+			}
+		}
+		if mfaSecret == "" {
+			if user.MFASecret != "" || user.MFARecovery != "" {
+				t.Fatalf("%s acquired unexpected MFA state", label)
+			}
+			return
+		}
+		if !utils.IsEncryptedSecret(user.MFASecret) || user.MFASecret != mfaSecret ||
+			user.MFASecret == mfaPlain || user.MFARecovery != mfaRecovery ||
+			user.MFALastStep != lastStep || user.MFAFailures != failures ||
+			user.MFABlockedUntil != blockedUntil {
+			t.Fatalf("%s MFA state changed", label)
+		}
+		decrypted, err := utils.DecryptSecret(user.MFASecret)
+		if err != nil || decrypted != mfaPlain {
+			t.Fatalf("%s MFA secret does not decrypt with the fixture key", label)
+		}
+	}
+	checkUser("global admin", fx.globalAdmin, "", "", "", 0, 0, 0)
+	checkUser("org A admin", fx.orgAAdmin, fx.mfaPlainA, fx.mfaSecretA, fx.mfaRecoveryA, 70000001, 2, 1893456100)
+	checkUser("org A member", fx.orgAMember, "", "", "", 0, 0, 0)
+	checkUser("org B admin", fx.orgBAdmin, fx.mfaPlainB, fx.mfaSecretB, fx.mfaRecoveryB, 70000002, 1, 1893456101)
+	checkUser("org B member", fx.orgBMember, "", "", "", 0, 0, 0)
+
+	for _, tc := range []struct {
+		label     string
+		token     string
+		userID    uint
+		expiredAt int64
+		authAt    int64
+		deviceID  string
+	}{
+		{"org A active token", fx.tokenActiveA, fx.orgAAdmin.Id, 4102444800, 1700000000, fx.marker + "-a-active-device"},
+		{"org A expired token", fx.tokenExpiredA, fx.orgAMember.Id, 1000000000, 1699999000, fx.marker + "-a-expired-device"},
+		{"org B active token", fx.tokenActiveB, fx.orgBAdmin.Id, 4102444800, 1700000001, fx.marker + "-b-active-device"},
+		{"org B expired token", fx.tokenExpiredB, fx.orgBMember.Id, 1000000000, 1699999001, fx.marker + "-b-expired-device"},
+	} {
+		var token model.UserToken
+		findBackupDumpRestoreRow(t, db, &token, tc.label, "token = ?", tc.token)
+		if token.UserId != tc.userID || token.ExpiredAt != tc.expiredAt ||
+			token.AuthenticatedAt != tc.authAt || token.DeviceId != tc.deviceID {
+			t.Fatalf("%s state changed", tc.label)
+		}
+	}
+
+	var challenge model.MFAChallenge
+	findBackupDumpRestoreRow(t, db, &challenge, "org A MFA challenge", "user_id = ?", fx.orgAAdmin.Id)
+	if challenge.Digest != fx.challengeDigest || challenge.Fingerprint != fx.challengeFingerprint ||
+		challenge.ExpiresAt != 4102444800 || challenge.Client != "webadmin" ||
+		challenge.DeviceId != fx.marker+"-challenge-device" || challenge.Uuid != fx.marker+"-challenge-uuid" ||
+		challenge.Ip != "192.0.2.60" || challenge.Type != "account" || challenge.Platform != "linux" {
+		t.Fatal("org A MFA challenge state changed")
+	}
+
+	var group model.Group
+	findBackupDumpRestoreRow(t, db, &group, "org A group", "id = ?", fx.groupA.Id)
+	if group.OrganizationId != fx.orgA.Id || group.Name != fx.groupA.Name || group.Type != model.GroupTypeDefault {
+		t.Fatal("org A group state changed")
+	}
+	findBackupDumpRestoreRow(t, db, &group, "org B group", "id = ?", fx.groupB.Id)
+	if group.OrganizationId != fx.orgB.Id || group.Name != fx.groupB.Name || group.Type != model.GroupTypeShare {
+		t.Fatal("org B group state changed")
+	}
+	var deviceGroup model.DeviceGroup
+	findBackupDumpRestoreRow(t, db, &deviceGroup, "org A device group", "id = ?", fx.deviceGroupA.Id)
+	if deviceGroup.OrganizationId != fx.orgA.Id || deviceGroup.Name != fx.deviceGroupA.Name {
+		t.Fatal("org A device group state changed")
+	}
+	findBackupDumpRestoreRow(t, db, &deviceGroup, "org B device group", "id = ?", fx.deviceGroupB.Id)
+	if deviceGroup.OrganizationId != fx.orgB.Id || deviceGroup.Name != fx.deviceGroupB.Name {
+		t.Fatal("org B device group state changed")
+	}
+
+	var peer model.Peer
+	for _, tc := range []struct {
+		label    string
+		expected model.Peer
+	}{
+		{"org A peer", fx.peerA},
+		{"org B peer", fx.peerB},
+		{"org-0 peer", fx.peerGlobal},
+	} {
+		findBackupDumpRestoreRow(t, db, &peer, tc.label, "id = ?", tc.expected.Id)
+		if peer.OrganizationId != tc.expected.OrganizationId || peer.UserId != tc.expected.UserId ||
+			peer.GroupId != tc.expected.GroupId || peer.Hostname != tc.expected.Hostname ||
+			peer.MatchState != tc.expected.MatchState || peer.AssignmentState != tc.expected.AssignmentState ||
+			(peer.Guid == nil) != (tc.expected.Guid == nil) ||
+			(peer.Guid != nil && *peer.Guid != *tc.expected.Guid) {
+			t.Fatalf("%s state changed", tc.label)
+		}
+	}
+
+	var deviceToken model.DeviceApiToken
+	findBackupDumpRestoreRow(t, db, &deviceToken, "org A device token", "id = ?", fx.deviceTokenA.Id)
+	if deviceToken.OrganizationId != fx.orgA.Id || deviceToken.Name != fx.deviceTokenA.Name ||
+		deviceToken.TokenHash != fx.deviceTokenA.TokenHash || deviceToken.Scopes != fx.deviceTokenA.Scopes ||
+		deviceToken.CreatedByUserId != fx.orgAAdmin.Id || deviceToken.RevokedAt != 0 {
+		t.Fatal("org A device token state changed")
+	}
+	findBackupDumpRestoreRow(t, db, &deviceToken, "org B device token", "id = ?", fx.deviceTokenB.Id)
+	if deviceToken.OrganizationId != fx.orgB.Id || deviceToken.Name != fx.deviceTokenB.Name ||
+		deviceToken.TokenHash != fx.deviceTokenB.TokenHash || deviceToken.Scopes != fx.deviceTokenB.Scopes ||
+		deviceToken.CreatedByUserId != fx.orgBAdmin.Id || deviceToken.RevokedAt != 1700000100 {
+		t.Fatal("org B device token state changed")
+	}
+
+	var deployment model.DeviceDeployment
+	findBackupDumpRestoreRow(t, db, &deployment, "org A deployment", "id = ?", fx.deploymentA.Id)
+	if deployment.OrganizationId != fx.orgA.Id || deployment.TokenId != fx.deviceTokenA.Id ||
+		deployment.ExpiresAt != 4102444800 || deployment.ConsumedAt != 0 {
+		t.Fatal("org A deployment state changed")
+	}
+	findBackupDumpRestoreRow(t, db, &deployment, "org B deployment", "id = ?", fx.deploymentB.Id)
+	if deployment.OrganizationId != fx.orgB.Id || deployment.TokenId != fx.deviceTokenB.Id ||
+		deployment.ConsumedAt != 1700000200 {
+		t.Fatal("org B deployment state changed")
+	}
+
+	var login model.LoginLog
+	findBackupDumpRestoreRow(t, db, &login, "org A login log", "device_id = ?", fx.loginA.DeviceId)
+	if login.OrganizationId != fx.orgA.Id || login.UserId != fx.orgAAdmin.Id ||
+		login.UserTokenId != fx.loginA.UserTokenId || login.Client != model.LoginLogClientWebAdmin {
+		t.Fatal("org A login log state changed")
+	}
+	findBackupDumpRestoreRow(t, db, &login, "org B login log", "device_id = ?", fx.loginB.DeviceId)
+	if login.OrganizationId != fx.orgB.Id || login.UserId != fx.orgBAdmin.Id {
+		t.Fatal("org B login log state changed")
+	}
+	findBackupDumpRestoreRow(t, db, &login, "org-0 login log", "device_id = ?", fx.loginGlobal.DeviceId)
+	if login.OrganizationId != 0 || login.UserId != fx.globalAdmin.Id {
+		t.Fatal("org-0 login log state changed")
+	}
+
+	var auditConn model.AuditConn
+	findBackupDumpRestoreRow(t, db, &auditConn, "org A audit conn", "session_id = ?", fx.auditConnA.SessionId)
+	if auditConn.OrganizationId != fx.orgA.Id || auditConn.PeerId != fx.peerA.Id ||
+		auditConn.ConnId != 501 || auditConn.RegistrationGuid == nil || *auditConn.RegistrationGuid != *fx.peerA.Guid {
+		t.Fatal("org A audit conn state changed")
+	}
+	findBackupDumpRestoreRow(t, db, &auditConn, "org B audit conn", "session_id = ?", fx.auditConnB.SessionId)
+	if auditConn.OrganizationId != fx.orgB.Id || auditConn.PeerId != fx.peerB.Id || auditConn.ConnId != 502 {
+		t.Fatal("org B audit conn state changed")
+	}
+	var auditFile model.AuditFile
+	findBackupDumpRestoreRow(t, db, &auditFile, "org A audit file", "path = ?", fx.auditFileA.Path)
+	if auditFile.OrganizationId != fx.orgA.Id || auditFile.PeerId != fx.peerA.Id ||
+		!auditFile.IsFile || auditFile.FromPeer != fx.peerA.Id {
+		t.Fatal("org A audit file state changed")
+	}
+	findBackupDumpRestoreRow(t, db, &auditFile, "org B audit file", "path = ?", fx.auditFileB.Path)
+	if auditFile.OrganizationId != fx.orgB.Id || auditFile.PeerId != fx.peerB.Id || auditFile.IsFile {
+		t.Fatal("org B audit file state changed")
+	}
+
+	var serverAudit model.ServerAudit
+	findBackupDumpRestoreRow(t, db, &serverAudit, "org A server audit", "object_id = ?", fx.serverAuditA.ObjectId)
+	if serverAudit.OrganizationId != fx.orgA.Id || serverAudit.OperatorUserId != fx.orgAAdmin.Id ||
+		serverAudit.Action != model.ServerAuditActionOrganizationUserCreate ||
+		serverAudit.Result != model.ServerAuditResultSuccess || serverAudit.Context != "role=org_member" {
+		t.Fatal("org A server audit state changed")
+	}
+	findBackupDumpRestoreRow(t, db, &serverAudit, "org B server audit", "object_id = ?", fx.serverAuditB.ObjectId)
+	if serverAudit.OrganizationId != fx.orgB.Id || serverAudit.OperatorUserId != fx.globalAdmin.Id ||
+		serverAudit.Action != model.ServerAuditActionOrganizationDisable ||
+		serverAudit.Context != "status=disabled" {
+		t.Fatal("org B server audit state changed")
+	}
+	findBackupDumpRestoreRow(t, db, &serverAudit, "org-0 server audit", "object_id = ?", fx.serverAuditGlobal.ObjectId)
+	if serverAudit.OrganizationId != 0 || serverAudit.Action != model.ServerAuditActionOrganizationDelete ||
+		serverAudit.Context != "retained_history=1" {
+		t.Fatal("org-0 server audit state changed")
+	}
+
+	var version model.Version
+	findBackupDumpRestoreRow(t, db, &version, "app schema version", "version = ?", 314)
+	if version.Version != 314 {
+		t.Fatalf("restored app schema version = %d, want 314", version.Version)
+	}
+	for _, marker := range []string{"organization_backfill_v313", "organization_data_backfill_v314"} {
+		var count int64
+		requireNoError(t, db.Model(&model.DataMigration{}).Where("name = ?", marker).Count(&count).Error)
+		if count != 1 {
+			t.Fatalf("data migration marker %s count = %d, want 1", marker, count)
+		}
+	}
+	var guardCount int64
+	requireNoError(t, db.Model(&model.MutationGuard{}).Where("name = ?", model.MutationGuardGlobal).Count(&guardCount).Error)
+	if guardCount != 1 {
+		t.Fatalf("global mutation guard count = %d, want 1", guardCount)
 	}
 }
 

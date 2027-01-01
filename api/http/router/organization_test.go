@@ -244,6 +244,7 @@ func TestOrganizationFlagOffPreservesRoutesAndShadowPrivacy(t *testing.T) {
 		{http.MethodGet, "/api/admin/organization/detail/1"},
 		{http.MethodPost, "/api/admin/organization/update"},
 		{http.MethodPost, "/api/admin/organization/disable"},
+		{http.MethodPost, "/api/admin/organization/delete"},
 	} {
 		if status, _, raw := h.request("global-admin-secret-token", tc.method, tc.path, "{}", nil); status != http.StatusNotFound {
 			t.Fatalf("flag off %s %s status=%d raw=%s, want 404", tc.method, tc.path, status, raw)
@@ -408,6 +409,7 @@ func TestOrganizationGuardAccessMatrix(t *testing.T) {
 		{http.MethodGet, "/api/admin/organization/detail/" + fmt.Sprint(orgA.Id), ""},
 		{http.MethodPost, "/api/admin/organization/update", fmt.Sprintf(`{"id":%d,"name":"Nope"}`, orgA.Id)},
 		{http.MethodPost, "/api/admin/organization/disable", fmt.Sprintf(`{"id":%d}`, orgA.Id)},
+		{http.MethodPost, "/api/admin/organization/delete", fmt.Sprintf(`{"id":%d}`, orgA.Id)},
 	} {
 		status, env, raw := h.request("org-admin-a-token", tc.method, tc.path, tc.body, nil)
 		if status != http.StatusOK || env.Code != 403 {

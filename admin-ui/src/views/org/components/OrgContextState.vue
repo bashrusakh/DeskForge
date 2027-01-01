@@ -11,6 +11,13 @@
         {{ T(helpKey) }}
       </p>
       <div class="org-context-state__actions">
+        <el-button
+            v-if="managementLocation"
+            type="primary"
+            @click="openOrganizationsManagement"
+        >
+          {{ T('OrgContextManageOrganizations') }}
+        </el-button>
         <el-button @click="emit('retry')">{{ T('Retry') }}</el-button>
         <el-button @click="emit('signout')">{{ T('Logout') }}</el-button>
       </div>
@@ -20,18 +27,39 @@
 
 <script setup lang="ts">
   import { computed } from 'vue'
+  import { useRouter } from 'vue-router'
   import PageSection from '@/components/ui/PageSection.vue'
   import LoadingState from '@/components/ui/LoadingState.vue'
   import { T } from '@/utils/i18n'
   import { useOrgStore } from '@/store/org'
+  import { useUserStore } from '@/store/user'
+  import { canAccessRoute } from '@/layout/components/menu/sidebarRoutes'
+  import { organizationsManagementLocation } from '@/utils/orgContext'
 
   const emit = defineEmits<{
     (event: 'retry'): void
     (event: 'signout'): void
   }>()
 
+  const router = useRouter()
   const orgStore = useOrgStore()
+  const userStore = useUserStore()
   const state = computed(() => orgStore.contextState)
+
+  const managementLocation = computed(() => {
+    if (!orgStore.isGlobalAdmin || orgStore.contextState !== 'invalid' ||
+        orgStore.contextError !== 'OrgContextDisabledHelp') return null
+    return organizationsManagementLocation(
+      router.hasRoute('AdminOrganizations'),
+      router.hasRoute('OrganizationList'),
+      canAccessRoute(userStore.route_names, 'AdminOrganizations'),
+    )
+  })
+
+  const openOrganizationsManagement = () => {
+    if (!managementLocation.value) return
+    void router.push(managementLocation.value)
+  }
 
   const titleKey = computed(() => {
     switch (state.value) {

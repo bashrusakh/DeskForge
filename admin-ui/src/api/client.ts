@@ -243,8 +243,12 @@ export const captcha = () =>
 export const verifyMFA = (body: MfaVerifyBody) =>
   adminRequest(signal => adminApi.POST('/admin/login/2fa', { body, signal }))
 
+// The login page renders login failures itself (including the bounded
+// disabled-organization message), so the shared toast is suppressed here.
 export const userLogin = (body: LoginBody) =>
-  adminRequest(signal => adminApi.POST('/admin/login', { body, signal }))
+  adminRequest(signal => adminApi.POST('/admin/login', { body, signal }), {
+    skipErrorMessage: true,
+  })
 
 export const userLogout = () =>
   adminRequest(signal => adminApi.POST('/admin/logout', { signal }), {
@@ -1050,16 +1054,26 @@ export const serverMetrics = (query?: MetricsQuery) =>
 // --- organization portal (U1 context/cache reads) ---------------------------
 // OrgGuard 403 responses are context outcomes, not an invalid admin session:
 // skip the login reload and let the org context gate or caller localize errors.
-// Only a global administrator sends ?org_id=N; org_admin always omits it.
+// Only a global administrator sends ?org_id=N; organization principals omit it.
 
 type OrgCurrentQuery = NonNullable<operations['AdminOrgCurrent']['parameters']['query']>
 type OrgDashboardQuery = NonNullable<operations['AdminOrgDashboard']['parameters']['query']>
 type OrgLicenseQuery = NonNullable<operations['AdminOrgLicense']['parameters']['query']>
 type OrganizationListQuery = NonNullable<operations['AdminOrganizationList']['parameters']['query']>
+type OrganizationCreateBody = operations['AdminOrganizationCreate']['requestBody']['content']['application/json']
+type OrganizationUpdateBody = operations['AdminOrganizationUpdate']['requestBody']['content']['application/json']
+type OrganizationDisableBody = operations['AdminOrganizationDisable']['requestBody']['content']['application/json']
+type OrganizationDeleteBody = operations['AdminOrganizationDelete']['requestBody']['content']['application/json']
 
 const orgRequestOptions: AdminRequestOptions = {
   skipAuthRedirect: true,
   skipErrorMessage: true,
+}
+
+const requireGlobalAdminStore = () => {
+  const orgStore = useOrgStore(pinia)
+  if (!orgStore.isGlobalAdmin) throw new OrgAdminRequiredError()
+  return orgStore
 }
 
 const orgScopeQuery = (): OrgCurrentQuery => {
@@ -1095,18 +1109,57 @@ export const organizationList = async (
   query: OrganizationListQuery = {},
   options: AdminRequestOptions = {},
 ) => {
-  const orgStore = useOrgStore(pinia)
-  if (!orgStore.isGlobalAdmin) throw new OrgAdminRequiredError()
+  requireGlobalAdminStore()
   return adminRequest(signal => adminApi.GET('/admin/organization/list', {
     params: { query },
     signal,
   }), { ...orgRequestOptions, ...options })
 }
 
+export const organizationDetail = async (id: number, options: AdminRequestOptions = {}) => {
+  requireGlobalAdminStore()
+  return adminRequest(signal => adminApi.GET('/admin/organization/detail/{id}', {
+    params: { path: { id } },
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const organizationCreate = async (body: OrganizationCreateBody, options: AdminRequestOptions = {}) => {
+  requireGlobalAdminStore()
+  return adminRequest(signal => adminApi.POST('/admin/organization/create', { body, signal }), {
+    ...orgRequestOptions,
+    ...options,
+  })
+}
+
+export const organizationUpdate = async (body: OrganizationUpdateBody, options: AdminRequestOptions = {}) => {
+  requireGlobalAdminStore()
+  return adminRequest(signal => adminApi.POST('/admin/organization/update', { body, signal }), {
+    ...orgRequestOptions,
+    ...options,
+  })
+}
+
+export const organizationDisable = async (body: OrganizationDisableBody, options: AdminRequestOptions = {}) => {
+  requireGlobalAdminStore()
+  return adminRequest(signal => adminApi.POST('/admin/organization/disable', { body, signal }), {
+    ...orgRequestOptions,
+    ...options,
+  })
+}
+
+export const organizationDelete = async (body: OrganizationDeleteBody, options: AdminRequestOptions = {}) => {
+  requireGlobalAdminStore()
+  return adminRequest(signal => adminApi.POST('/admin/organization/delete', { body, signal }), {
+    ...orgRequestOptions,
+    ...options,
+  })
+}
+
 // --- organization portal (U3 user management + group directory) ------------
 // Every org wrapper uses the same scoped query policy as the U1 reads: only a
-// global administrator sends ?org_id=N, org_admin always omits it, and org 403
-// responses stay local so the org context gate owns the session decision.
+// global administrator sends ?org_id=N, organization principals always omit it,
+// and org 403 responses stay local so the org context gate owns the session decision.
 
 type OrgUsersQuery = NonNullable<operations['AdminOrgUsers']['parameters']['query']>
 type OrgUserDetailQuery = NonNullable<operations['AdminOrgUsersDetail']['parameters']['query']>
@@ -1193,8 +1246,8 @@ export const orgGroupList = async (query: OrgGroupListQuery = {}, options: Admin
 
 // --- organization portal (U4 devices + device groups) -----------------------
 // Same scoped query policy as the U3 wrappers: only a global administrator
-// sends ?org_id=N, org_admin always omits it, and org errors stay local so the
-// org context gate owns the session decision.
+// sends ?org_id=N, organization principals always omit it, and org errors stay
+// local so the org context gate owns the session decision.
 
 type OrgPeerListQuery = NonNullable<operations['AdminOrgPeerList']['parameters']['query']>
 type OrgPeerDetailQuery = NonNullable<operations['AdminOrgPeerDetail']['parameters']['query']>
@@ -1295,7 +1348,7 @@ export const orgDeviceGroupDelete = async (body: OrgDeviceGroupDeleteBody, optio
 
 // --- organization portal (U5 read-only audit) -------------------------------
 // Read-only wrappers reuse the same scoped query policy: only a global
-// administrator sends ?org_id=N, org_admin omits it, and failures stay local.
+// administrator sends ?org_id=N, organization principals omit it, and failures stay local.
 
 type OrgLoginLogListQuery = NonNullable<operations['AdminOrgLoginLogList']['parameters']['query']>
 type OrgAuditConnListQuery = NonNullable<operations['AdminOrgAuditConnList']['parameters']['query']>

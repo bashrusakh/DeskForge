@@ -4,16 +4,19 @@ import { useUserStore } from '@/store/user'
 import { useOrgStore } from '@/store/org'
 import { orgCurrent, organizationList } from '@/api/client'
 import { getToken } from '@/utils/auth'
-import { isOrgRoute, matchesOrgId, parseOrgId, stripOrgQuery } from '@/utils/orgContext'
+import { isOrgRoute, matchesOrgId, organizationGateStatus, parseOrgId, stripOrgQuery } from '@/utils/orgContext'
+import { ORG_PERMISSION } from '@/utils/orgPermissions'
 import type { Organization } from '@/types/api'
 import { loadOrgLicense } from './orgLicenseCache'
 
 const ORGANIZATION_PAGE_SIZE = 10000
 
 const identityKey = (orgStore: ReturnType<typeof useOrgStore>): string =>
-  `${orgStore.organizationsEnabled ? 1 : 0}|${orgStore.role}|${orgStore.organizationId}|${orgStore.orgRole}`
+  `${orgStore.organizationsEnabled ? 1 : 0}|${orgStore.role}|${orgStore.organizationId}|${orgStore.orgRole}` +
+  `|${orgStore.orgPermissions.join(',')}|${orgStore.orgAssignableRoles.join(',')}`
 
 let organizationsRequest: { identity: string; promise: Promise<boolean> } | null = null
+let organizationsGeneration = 0
 
 export async function loadOrganizations (force = false): Promise<boolean> {
   const orgStore = useOrgStore()
@@ -22,7 +25,11 @@ export async function loadOrganizations (force = false): Promise<boolean> {
     return true
   }
   const identity = identityKey(orgStore)
-  if (organizationsRequest?.identity === identity) return organizationsRequest.promise
+  if (!force && organizationsRequest?.identity === identity) return organizationsRequest.promise
+  // A forced reload supersedes an in-flight load so stale rows from before a
+  // management mutation cannot overwrite the refreshed list or switcher cache.
+  if (force) organizationsGeneration += 1
+  const generation = organizationsGeneration
   orgStore.setOrganizationsLoading(true)
   orgStore.setOrganizationsError('')
   const request = (async () => {
@@ -43,14 +50,18 @@ export async function loadOrganizations (force = false): Promise<boolean> {
         page += 1
       }
       const current = useOrgStore()
-      if (!current.isGlobalAdmin || identityKey(current) !== identity) return false
-      current.setOrganizations(all.filter(org => org.status === 1))
+      if (!current.isGlobalAdmin || identityKey(current) !== identity ||
+          generation !== organizationsGeneration) return false
+      // Retain enabled and disabled organizations so the gate can distinguish a
+      // known-disabled organization from an unknown id; the switcher filters.
+      current.setOrganizations(all)
       current.setOrganizationsStale(false)
       current.setOrganizationsError('')
       return true
     } catch (_) {
       const current = useOrgStore()
-      if (!current.isGlobalAdmin || identityKey(current) !== identity) return false
+      if (!current.isGlobalAdmin || identityKey(current) !== identity ||
+          generation !== organizationsGeneration) return false
       current.setOrganizationsStale(current.organizations.length > 0 || current.organizationsLoaded)
       current.setOrganizationsError('OrgSwitcherLoadFailed')
       return false
@@ -102,6 +113,8 @@ export function useOrgContextSync () {
       organization_id: userStore.organization_id,
       org_role: userStore.org_role,
       organizations_enabled: userStore.organizations_enabled,
+      org_permissions: userStore.org_permissions,
+      org_assignable_roles: userStore.org_assignable_roles,
     })
   }
 
@@ -169,10 +182,10 @@ export function useOrgContextSync () {
     if (!onOrgRoute) {
       if (userStore.organizations_enabled === true) {
         syncPrincipal()
-        if (orgStore.isGlobalAdmin || orgStore.isOrgAdmin) {
+        if (orgStore.isGlobalAdmin || orgStore.isOrgPrincipal) {
           if (await stripOrgIdQuery()) return
         }
-        if (orgStore.isOrgAdmin) {
+        if (orgStore.isOrgPrincipal) {
           const ownOrgId = parseOrgId(orgStore.organizationId)
           if (ownOrgId !== null && !matchesOrgId(orgStore.currentOrg, ownOrgId) && pendingOrgId !== ownOrgId) {
             if (orgStore.selectedOrgId !== ownOrgId) orgStore.setSelection(ownOrgId)
@@ -193,7 +206,7 @@ export function useOrgContextSync () {
 
     syncPrincipal()
 
-    if (orgStore.isOrgAdmin) {
+    if (orgStore.isOrgPrincipal) {
       if (await stripOrgIdQuery()) return
       const ownOrgId = parseOrgId(orgStore.organizationId)
       if (ownOrgId === null) {
@@ -250,13 +263,12 @@ export function useOrgContextSync () {
       }
     }
 
-    const selected = orgStore.organizations.some(org =>
-      org.status === 1 && parseOrgId(org.id) === parsedOrgId)
-    if (!selected) {
+    const status = organizationGateStatus(orgStore.organizations, parsedOrgId)
+    if (status !== 'enabled') {
       orgStore.setSelection(null)
       orgStore.setCurrentOrg(null)
       orgStore.setContextState('invalid')
-      orgStore.setContextError('OrgContextInvalidHelp')
+      orgStore.setContextError(status === 'disabled' ? 'OrgContextDisabledHelp' : 'OrgContextInvalidHelp')
       return
     }
 
@@ -278,6 +290,8 @@ export function useOrgContextSync () {
       userStore.role,
       userStore.organization_id,
       userStore.org_role,
+      userStore.org_permissions.join(','),
+      userStore.org_assignable_roles.join(','),
     ],
     () => {
       void sync()
@@ -288,7 +302,8 @@ export function useOrgContextSync () {
   watch(
     () => [route.fullPath, orgStore.contextState, orgStore.contextEpoch] as const,
     () => {
-      if (!getToken() || !isOrgRoute(route) || orgStore.contextState !== 'ready') return
+      if (!getToken() || !isOrgRoute(route) || orgStore.contextState !== 'ready' ||
+          !orgStore.can(ORG_PERMISSION.licenseRead)) return
       void loadOrgLicense()
     },
     { immediate: true, flush: 'post' },

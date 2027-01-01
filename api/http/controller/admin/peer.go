@@ -323,6 +323,8 @@ func peerAssignInScope(c *gin.Context, scope service.Scope, operator *model.User
 			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 		case errors.Is(err, service.ErrPeerOrganizationMismatch):
 			response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
+		case errors.Is(err, service.ErrOrgPermissionDenied):
+			response.Fail(c, 403, response.TranslateMsg(c, "NoAccess"))
 		case service.IsEntitlementError(err):
 			response.FailEntitlement(c, err)
 		default:

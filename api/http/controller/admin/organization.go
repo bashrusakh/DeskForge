@@ -28,9 +28,13 @@ func failOrganizationOperation(c *gin.Context, err error) {
 		errors.Is(err, service.ErrOrganizationNameTooLong),
 		errors.Is(err, service.ErrOrganizationSeatLimitInvalid),
 		errors.Is(err, service.ErrOrganizationStatusInvalid),
-		errors.Is(err, service.ErrOrganizationNoUpdate):
+		errors.Is(err, service.ErrOrganizationNoUpdate),
+		errors.Is(err, service.ErrOrganizationDeleteEnabled),
+		errors.Is(err, service.ErrOrganizationDeleteDefault),
+		errors.Is(err, service.ErrOrganizationNotEmpty):
 		response.Fail(c, 101, err.Error())
 	case errors.Is(err, service.ErrOrgContextDenied),
+		errors.Is(err, service.ErrOrgPermissionDenied),
 		errors.Is(err, service.ErrOrgSelectionRequired),
 		errors.Is(err, service.ErrOrgSelectionInvalid),
 		errors.Is(err, service.ErrOrganizationDisabled),
@@ -85,6 +89,7 @@ func failOrgUserOperation(c *gin.Context, err error) {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
 	case errors.Is(err, service.ErrOrgContextDenied),
+		errors.Is(err, service.ErrOrgPermissionDenied),
 		errors.Is(err, service.ErrOrgScopeRequired),
 		errors.Is(err, service.ErrOrgSelectionRequired),
 		errors.Is(err, service.ErrOrgSelectionInvalid),
@@ -239,10 +244,36 @@ func (ct *Organization) Disable(c *gin.Context) {
 	response.Success(c, org)
 }
 
+// Delete
+// @Tags ORGANIZATION
+// @Summary Delete a disabled unused organization
+// @Description Global administrator only. Permanently deletes a disabled organization that has no self-service users, peers, device groups, device API tokens or device deployments and only its provisioned default/share user groups. The lowest-id default organization cannot be deleted. Rules and grants referencing the organization's groups are removed in the same transaction and one organization_delete audit entry with organization 0 is recorded; historical login and audit rows are retained.
+// @Accept json
+// @Produce json
+// @Param body body admin.OrganizationDeleteForm true "Organization delete payload"
+// @Success 200 {object} response.Response
+// @Failure 400 {object} response.Response
+// @Failure 403 {object} response.Response
+// @Failure 500 {object} response.Response
+// @Router /admin/organization/delete [post]
+// @Security token
+func (ct *Organization) Delete(c *gin.Context) {
+	f := &admin.OrganizationDeleteForm{}
+	if err := c.ShouldBindJSON(f); err != nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
+		return
+	}
+	if err := service.DeleteOrganizationAudited(service.DB, service.AllService.UserService.CurUser(c), f.Id); err != nil {
+		failOrganizationOperation(c, err)
+		return
+	}
+	response.Success(c, nil)
+}
+
 // Current
 // @Tags ORG_PORTAL
 // @Summary Current organization metadata
-// @Description Read-only metadata of the selected organization. Organization admins always address their own persisted organization; a global administrator must supply a valid enabled org_id query parameter.
+// @Description Read-only metadata of the selected organization. Organization principals address their own persisted organization; a global administrator must supply a valid enabled org_id query parameter.
 // @Produce json
 // @Param org_id query int false "Organization id selected by a global administrator"
 // @Success 200 {object} response.Response{data=model.Organization}
@@ -390,7 +421,7 @@ func (ct *OrgPortal) Dashboard(c *gin.Context) {
 // CreateUser
 // @Tags ORG_PORTAL
 // @Summary Create an organization user
-// @Description Organization administrator own organization or global administrator validated org_id selection. Creates a self-service member with optional hashed password, org role org_admin/org_member and organization-owned group; subject to feature, expiry, seat and users quota checks.
+// @Description Organization principal own organization or global administrator validated org_id selection. Creates a self-service member with optional hashed password, valid organization role and organization-owned group; non-default role assignment requires org.roles.assign and an assignable role; subject to feature, expiry, seat and users quota checks.
 // @Accept json
 // @Produce json
 // @Param org_id query int false "Organization id selected by a global administrator"
@@ -435,7 +466,7 @@ func (ct *OrgPortal) CreateUser(c *gin.Context) {
 // UpdateUser
 // @Tags ORG_PORTAL
 // @Summary Update an organization user
-// @Description Updates allowed profile, group and organization-role fields without changing status, global role or organization ownership. Self organization-role changes and last active organization administrator demotion are refused; organization-role changes revoke target sessions transactionally.
+// @Description Updates allowed profile, group and organization-role fields without changing status, global role or organization ownership. Self organization-role changes, unauthorized role assignments and last active organization administrator demotion are refused; organization-role changes revoke target sessions transactionally.
 // @Accept json
 // @Produce json
 // @Param org_id query int false "Organization id selected by a global administrator"

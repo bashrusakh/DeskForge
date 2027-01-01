@@ -1,5 +1,5 @@
 import type { OrgRole } from '@/utils/orgRoles'
-import { DEFAULT_ORG_ROLE, isValidOrgRole, normalizeOrgRole } from '@/utils/orgRoles'
+import { DEFAULT_ORG_ROLE, isValidOrgRole } from '@/utils/orgRoles'
 import { parseOrgId } from '@/utils/orgContext'
 import { ENABLE_STATUS } from '@/utils/common_options'
 import { canManageAccount, isValidAccountPassword } from '@/views/user/composables/accountActions'
@@ -176,22 +176,28 @@ export function orgUserFormSnapshot (form: OrgUserFormState): string {
   ])
 }
 
+export interface OrgUserRolePayloadOptions {
+  includeRole?: boolean
+}
+
 export interface OrgUserCreatePayload {
   username: string
   email: string
   nickname: string
   remark: string
-  org_role: OrgRole
+  org_role?: OrgRole
   group_id: number
   status: number
   password?: string
 }
 
 // Sends accepted create fields only. Group 0 is the organization default group;
-// passwordless provisioning omits the local password entirely.
+// passwordless provisioning omits the local password entirely. Without
+// org.roles.assign the role is omitted so the server applies its default.
 export function buildOrgUserCreatePayload (
   form: OrgUserFormState,
   resolvedGroupId: number | null | undefined = form.group_id,
+  options: OrgUserRolePayloadOptions = {},
 ): OrgUserCreatePayload | null {
   const groupId = nonNegativeOrgGroupId(resolvedGroupId)
   if (groupId === null) return null
@@ -201,8 +207,11 @@ export function buildOrgUserCreatePayload (
     nickname: form.nickname,
     remark: form.remark,
     group_id: groupId,
-    org_role: normalizeOrgRole(form.org_role),
     status: ENABLE_STATUS,
+  }
+  if (options.includeRole !== false) {
+    if (!isValidOrgRole(form.org_role)) return null
+    payload.org_role = form.org_role
   }
   if (form.withoutLocalPassword === true) return payload
   if (!isValidAccountPassword(form.password) || form.password !== form.confirmPassword) return null
@@ -239,11 +248,13 @@ export interface OrgUserUpdatePayload {
 
 // Update sends only changed accepted fields. Group is omitted when null/
 // undefined (unchanged/unknown directory fallback), and global role/status/
-// password values are never sent.
+// password values are never sent. Without org.roles.assign the role is never
+// included, preserving the stored value.
 export function buildOrgUserUpdatePayload (
   id: number,
   baseline: OrgUserUpdateBaseline,
   draft: OrgUserUpdateDraft,
+  options: OrgUserRolePayloadOptions = {},
 ): OrgUserUpdatePayload | null {
   if (!Number.isSafeInteger(id) || id <= 0) return null
   const payload: OrgUserUpdatePayload = { id }
@@ -272,12 +283,18 @@ export function buildOrgUserUpdatePayload (
       changed = true
     }
   }
-  if (draft.org_role !== baseline.org_role) {
+  if (options.includeRole !== false && draft.org_role !== baseline.org_role) {
     if (!isValidOrgRole(draft.org_role)) return null
     payload.org_role = draft.org_role
     changed = true
   }
   return changed ? payload : null
+}
+
+// Preserve a stored detail role as received: unknown read-only values are
+// displayed as stored instead of being rewritten to the default role.
+export function orgUserRoleFromDetail (value: unknown): string {
+  return typeof value === 'string' ? value : ''
 }
 
 export type OrgUserGroupResolutionFailure =

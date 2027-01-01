@@ -29,7 +29,7 @@ func (m *MFA) Status(c *gin.Context) {
 	u := service.AllService.UserService.CurUser(c)
 	response.Success(c, adResp.MFAStatusPayload{
 		Enabled: u.MFASecret != "", Configured: utils.HasSecretEncryptionKey(),
-		Required: service.AllService.UserService.AdminMFARequired(u),
+		Required: service.AllService.UserService.MandatoryMFARequired(u),
 	})
 }
 

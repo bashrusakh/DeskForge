@@ -45,6 +45,10 @@ const orgValidationErrorKey = (message: string): string => {
   if (/last[\s_-]*active[\s_-]*organization[\s_-]*administrator|last[\s_-]*admin/.test(message)) {
     return 'OrgErrorLastAdmin'
   }
+  if (/org_role[\s_-]*(?:is[\s_-]*)?not[\s_-]*valid|invalid[\s_-]*org_role/.test(message)) {
+    return 'OrgErrorInvalidRole'
+  }
+  if (/global roles cannot be assigned here/.test(message)) return 'OrgErrorRoleAssignForbidden'
   if (/cannot change your own organization role/.test(message)) return 'OrgErrorSelfRole'
   if (/cannot change your own status/.test(message)) return 'OrgErrorSelfStatus'
   if (/cannot delete your own account/.test(message)) return 'OrgErrorSelfDelete'
@@ -60,11 +64,22 @@ const orgValidationErrorKey = (message: string): string => {
   return ORG_ERROR_FALLBACK
 }
 
+const orgAccessErrorKey = (message: string): string => {
+  if (/role[\s_-]*assign|assign[\s_-]*role|org_role.*assign|global roles cannot be assigned/.test(message)) {
+    return 'OrgErrorRoleAssignForbidden'
+  }
+  if (/target[\s_-]*privilege|target[\s_-]*role|higher[\s_-]*privileged|privilege.*(?:target|account)|cannot manage.*(?:administrator|privileged)/.test(message)) {
+    return 'OrgErrorTargetForbidden'
+  }
+  return 'OrgErrorPermissionDenied'
+}
+
 export function orgErrorKey (error: unknown, cachedLicense?: OrgLicenseHint | null): string {
   const record = errorRecord(error)
   const response = errorRecord(record.response)
   const code = numericCode(record.code) ?? numericCode(response.status)
   const message = errorMessage(record).toLowerCase()
+  if (code === 403) return orgAccessErrorKey(message)
   if (code === 402) {
     if (/license[\s_-]*expired/.test(message)) return 'OrgErrorLicenseExpired'
     if (/feature|not[\s_-]*included/.test(message)) return 'OrgErrorFeatureNotIncluded'

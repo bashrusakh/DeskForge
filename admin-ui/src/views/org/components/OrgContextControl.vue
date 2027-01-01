@@ -42,7 +42,7 @@
       </span>
     </template>
     <div
-      v-else-if="isOrgAdmin && orgStore.currentOrg"
+      v-else-if="isOrgPrincipal && orgStore.currentOrg"
       class="org-badge"
       :aria-label="T('OrgCurrentOrganization') + ': ' + (orgStore.currentOrg.name || '')"
     >
@@ -76,11 +76,11 @@
   const router = useRouter()
 
   const isGlobalAdmin = computed(() => orgStore.isGlobalAdmin)
-  const isOrgAdmin = computed(() => orgStore.isOrgAdmin)
-  const visible = computed(() => isGlobalAdmin.value || (isOrgAdmin.value && Boolean(orgStore.currentOrg)))
+  const isOrgPrincipal = computed(() => orgStore.isOrgPrincipal)
+  const visible = computed(() => isGlobalAdmin.value || (isOrgPrincipal.value && Boolean(orgStore.currentOrg)))
   const enabledOrganizations = computed<EnabledOrganization[]>(() =>
-    orgStore.organizations.filter((org): org is EnabledOrganization =>
-      org.status === 1 && parseOrgId(org.id) !== null))
+    orgStore.enabledOrganizations.filter((org): org is EnabledOrganization =>
+      parseOrgId(org.id) !== null))
   const selectedValue = computed<number | undefined>(() => {
     const selected = orgStore.selectedOrgId
     if (selected === null) return undefined
