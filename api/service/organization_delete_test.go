@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"gorm.io/gorm"
@@ -148,6 +149,53 @@ func TestDeleteOrganizationAuditedSuccessCleanupAuditAndHistory(t *testing.T) {
 		audit.Result != model.ServerAuditResultSuccess ||
 		audit.Context != "deleted_groups=2 removed_rules=2 removed_grants=2" {
 		t.Fatalf("organization delete audit = %+v", audit)
+	}
+}
+
+func TestDisableDefaultOrganizationAuditedAllowed(t *testing.T) {
+	env := newOrgUsersMemoryEnv(t)
+	actor := env.createUser("disable-default-actor", model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
+	res := p2SetupOrgResources(t, env, "default-disable")
+	if res.org.Id >= res.otherOrg.Id {
+		t.Fatalf("default organization id %d is not the lowest id (other %d)", res.org.Id, res.otherOrg.Id)
+	}
+
+	updated, revoked, err := DisableOrganizationAudited(env.db, actor, res.org.Id)
+	if err != nil || updated == nil || updated.Status != model.OrganizationStatusDisabled || revoked != 1 {
+		t.Fatalf("disable default organization = %+v revoked=%d err=%v", updated, revoked, err)
+	}
+	p2AssertDisabledOrgResources(t, env.db, res)
+	var other model.Organization
+	if err := env.db.First(&other, res.otherOrg.Id).Error; err != nil || other.Status != model.OrganizationStatusEnabled {
+		t.Fatalf("second organization = %+v err=%v, want preserved enabled", other, err)
+	}
+	audits := env.auditRows(res.org.Id, model.ServerAuditActionOrganizationDisable)
+	if len(audits) != 1 || audits[0].OperatorUserId != actor.Id ||
+		!strings.Contains(audits[0].Context, "status=enabled->disabled") ||
+		!strings.Contains(audits[0].Context, "revoked_sessions=1") ||
+		!strings.Contains(audits[0].Context, "revoked_mfa_challenges=1") ||
+		!strings.Contains(audits[0].Context, "revoked_device_tokens=1") ||
+		!strings.Contains(audits[0].Context, "deleted_deployments=1") {
+		t.Fatalf("default organization disable audits = %+v", audits)
+	}
+
+	// Default delete remains rejected even after the organization is disabled.
+	if err := DeleteOrganizationAudited(env.db, actor, res.org.Id); !errors.Is(err, ErrOrganizationDeleteDefault) {
+		t.Fatalf("default organization delete error = %v, want ErrOrganizationDeleteDefault", err)
+	}
+	if err := env.db.First(&model.Organization{}, res.org.Id).Error; err != nil {
+		t.Fatalf("rejected default delete removed organization: %v", err)
+	}
+
+	enabled := model.OrganizationStatusEnabled
+	reenabled, err := UpdateOrganizationAudited(env.db, actor, OrganizationUpdateInput{Id: res.org.Id, Status: &enabled})
+	if err != nil || reenabled == nil || reenabled.Status != model.OrganizationStatusEnabled {
+		t.Fatalf("re-enable default organization = %+v err=%v", reenabled, err)
+	}
+	p2AssertDisabledOrgResources(t, env.db, res)
+	updates := env.auditRows(res.org.Id, model.ServerAuditActionOrganizationUpdate)
+	if len(updates) != 1 || !strings.Contains(updates[0].Context, "status=disabled->enabled") {
+		t.Fatalf("default organization re-enable audits = %+v", updates)
 	}
 }
 
