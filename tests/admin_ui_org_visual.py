@@ -905,13 +905,16 @@ def row_with(scope, text):
 
 def form_item(scope, label):
     items = scope.locator(".el-form-item")
-    for index in range(items.count()):
-        item = items.nth(index)
-        label_locator = item.locator(".el-form-item__label").first
-        if label_locator.count() == 0:
-            continue
-        if " ".join(label_locator.inner_text().split()) == label:
-            return item
+    # Dialogs and edit pages render a loading state before their form exists.
+    for _ in range(DEFAULT_TIMEOUT // 20):
+        for index in range(items.count()):
+            item = items.nth(index)
+            label_locator = item.locator(".el-form-item__label").first
+            if label_locator.count() == 0:
+                continue
+            if " ".join(label_locator.inner_text().split()) == label:
+                return item
+        scope.page.wait_for_timeout(20)
     raise AssertionError(f"form item {label!r} not found")
 
 

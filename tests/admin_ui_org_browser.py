@@ -136,13 +136,16 @@ def current_query(page):
 
 def form_item(scope, label):
     items = scope.locator(".el-form-item")
-    for index in range(items.count()):
-        item = items.nth(index)
-        label_locator = item.locator(".el-form-item__label").first
-        if label_locator.count() == 0:
-            continue
-        if " ".join(label_locator.inner_text().split()) == label:
-            return item
+    # Dialogs and edit pages render a loading state before their form exists.
+    for _ in range(DEFAULT_TIMEOUT // 20):
+        for index in range(items.count()):
+            item = items.nth(index)
+            label_locator = item.locator(".el-form-item__label").first
+            if label_locator.count() == 0:
+                continue
+            if " ".join(label_locator.inner_text().split()) == label:
+                return item
+        scope.page.wait_for_timeout(20)
     raise AssertionError(f"form item {label!r} not found")
 
 
@@ -3115,6 +3118,7 @@ def verify_org_roles_permissions(browser):
         created = row_with(groups, "Operator Lab")
         click_row_action(page, created, t("en", "Edit"))
         dialog = dialog_locator(page, t("en", "OrgDeviceGroupEditTitle"))
+        expect(dialog.locator(".org-device-groups__form")).to_be_visible()
         expect(form_item(dialog, t("en", "Name")).locator("input")).to_have_value("Operator Lab")
         fill_field(dialog, t("en", "Name"), "Operator Lab 2")
         dialog.locator(".app-dialog__footer .el-button").last.click()
