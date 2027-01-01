@@ -64,6 +64,11 @@ export type ServerIdentity = {
 // --- organization portal ----------------------------------------------------
 export type Organization = Schema<'model.Organization'>
 export type OrganizationList = Schema<'model.OrganizationList'>
+export type OrganizationListQuery = NonNullable<Operations['AdminOrganizationList']['parameters']['query']>
+export type OrganizationCreateBody = OperationBody<'AdminOrganizationCreate'>
+export type OrganizationUpdateBody = OperationBody<'AdminOrganizationUpdate'>
+export type OrganizationDisableBody = OperationBody<'AdminOrganizationDisable'>
+export type OrganizationDeleteBody = OperationBody<'AdminOrganizationDelete'>
 export type OrgDashboardStats = Schema<'service.OrgDashboardStats'>
 export type OrgLicenseStatus = Schema<'service.OrgLicenseStatus'>
 export type OrgUser = Schema<'model.User'>

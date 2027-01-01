@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { buildSidebarRoutes, canAccessRoute, findSidebarContext } from '../src/layout/components/menu/sidebarRoutes.ts'
 
 const leaf = (name, hide = false) => ({ name, meta: { title: name, hide }, path: '/' + name })
@@ -94,6 +95,51 @@ test('organization sidebar section follows the required order, hides edit routes
   assert.deepEqual(organization.children.map(route => route.meta.title), [
     'OrgHome', 'OrgUsers', 'OrgDevices', 'OrgDeviceGroups', 'OrgAudit', 'OrgLicense',
   ])
+})
+
+const organizationsRoot = {
+  name: 'AdminOrganizations',
+  meta: { title: 'OrganizationManagement', icon: 'OfficeBuilding', organizationsAdmin: true },
+  children: [
+    {
+      name: 'OrganizationList',
+      path: '',
+      meta: { title: 'OrganizationManagement', organizationsAdmin: true },
+    },
+  ],
+}
+
+test('global organizations section sits between users and address book without role checks', () => {
+  const routes = [...admin, organizationsRoot]
+  const menu = buildSidebarRoutes(routes)
+  const sectionNames = menu.map(route => route.name)
+  assert.ok(sectionNames.indexOf('AdminOrganizations') > sectionNames.indexOf('MenuUsersAndGroups'))
+  assert.ok(sectionNames.indexOf('AdminOrganizations') < sectionNames.indexOf('MenuAddressBook'))
+  const organizations = menu.find(route => route.name === 'AdminOrganizations')
+  assert.ok(organizations)
+  assert.equal(organizations.meta.title, 'Organizations')
+  assert.equal(organizations.meta.icon, 'OfficeBuilding')
+  assert.deepEqual(names(organizations.children), ['OrganizationList'])
+  assert.equal(organizations.children[0].meta.title, 'Organizations')
+  assert.equal(names(menu).includes('AdminOrganizations'), false)
+  assert.equal(names(menu).includes('OrganizationList'), true)
+  assert.equal(findSidebarContext(routes, 'OrganizationList'), 'Organizations')
+  assert.equal(findSidebarContext(routes, 'AdminOrganizations'), 'Organizations')
+  assert.equal(JSON.stringify(routes).includes('"Organizations"'), false, 'routes are not mutated')
+
+  const flagOffOrNonAdmin = buildSidebarRoutes(admin)
+  assert.equal(flagOffOrNonAdmin.some(route => route.name === 'AdminOrganizations'), false)
+  assert.equal(names(flagOffOrNonAdmin).includes('OrganizationList'), false)
+
+  const withOrgPortal = [...admin, organizationsRoot, orgRoot]
+  const fullMenu = buildSidebarRoutes(withOrgPortal)
+  const fullNames = fullMenu.map(route => route.name)
+  assert.ok(fullNames.indexOf('AdminOrganizations') < fullNames.indexOf('MenuOrganization'))
+  assert.ok(fullNames.indexOf('MenuOrganization') > fullNames.indexOf('AdminServer'))
+  assert.ok(fullNames.indexOf('MenuOrganization') < fullNames.indexOf('MenuPersonalResources'))
+
+  const source = readFileSync(new URL('../src/layout/components/menu/sidebarRoutes.ts', import.meta.url), 'utf8')
+  assert.doesNotMatch(source, /org_admin|org_member|adminRole/)
 })
 
 test('organization roles receive the org section only for org_admin and flag-on trees', () => {

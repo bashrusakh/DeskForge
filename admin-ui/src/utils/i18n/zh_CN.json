@@ -5164,5 +5164,143 @@
   },
   "OrgAuditActionOrganizationUserPasswordReset": {
     "One": "组织用户密码已重置"
+  },
+  "AdminOrganizations": {
+    "One": "组织管理后台"
+  },
+  "OrganizationList": {
+    "One": "组织"
+  },
+  "OrganizationManagement": {
+    "One": "组织管理"
+  },
+  "Organizations": {
+    "One": "组织"
+  },
+  "OrganizationsHelp": {
+    "One": "创建组织、更新席位上限并控制各组织的访问权限。"
+  },
+  "OrganizationsEmptyTitle": {
+    "One": "暂无组织"
+  },
+  "OrganizationsEmptyHelp": {
+    "One": "创建组织以管理其成员、设备与访问权限。"
+  },
+  "OrganizationsCreate": {
+    "One": "创建组织"
+  },
+  "OrganizationsCreateTitle": {
+    "One": "创建组织"
+  },
+  "OrganizationsEditTitle": {
+    "One": "编辑组织"
+  },
+  "OrganizationsName": {
+    "One": "名称"
+  },
+  "OrganizationsNameHelp": {
+    "One": "显示在组织门户与管理控制台中，最多 128 个字符。"
+  },
+  "OrganizationsNameRequired": {
+    "One": "请输入组织名称。"
+  },
+  "OrganizationsNameTooLong": {
+    "One": "组织名称最多 128 个字符。"
+  },
+  "OrganizationsSeatLimit": {
+    "One": "席位上限"
+  },
+  "OrganizationsSeatLimitHelp": {
+    "One": "此组织中已启用的自助服务成员的最大数量。输入 0 表示不限制。"
+  },
+  "OrganizationsSeatLimitInvalid": {
+    "One": "席位上限必须为大于或等于 0 的整数。"
+  },
+  "OrganizationsUnlimited": {
+    "One": "不限"
+  },
+  "OrganizationsStatusEnabled": {
+    "One": "已启用"
+  },
+  "OrganizationsStatusDisabled": {
+    "One": "已禁用"
+  },
+  "OrganizationsLoadFailed": {
+    "One": "无法加载组织。"
+  },
+  "OrganizationsRefreshFailed": {
+    "One": "无法刷新列表，当前显示上次加载的组织。"
+  },
+  "OrganizationsDetailLoadFailed": {
+    "One": "无法加载组织详情。"
+  },
+  "OrganizationsNotFound": {
+    "One": "未找到该组织。"
+  },
+  "OrganizationsSaveSuccess": {
+    "One": "组织已保存。"
+  },
+  "OrganizationsCreateSuccess": {
+    "One": "组织已创建。"
+  },
+  "OrganizationsNoChanges": {
+    "One": "没有可保存的更改。"
+  },
+  "OrganizationsDisableTitle": {
+    "One": "禁用组织"
+  },
+  "OrganizationsDisableConfirm": {
+    "One": "禁用 {name} (#{id})？该组织的成员将立即退出登录。会话、登录令牌、MFA 挑战和有效的设备 API 令牌将被撤销，未使用的设备部署将被删除。在全局管理员重新启用之前，新的登录和 API 访问都会被拒绝。组织数据会保留，但重新启用不会恢复已撤销的会话、令牌或部署。全局工作人员账户不受影响。"
+  },
+  "OrganizationsDefaultOrgWarning": {
+    "One": "如果这是 ID 最小（默认）的组织，禁用它还会阻止新的 OAuth/LDAP 账号创建与公开注册（若已启用），直到重新启用。"
+  },
+  "OrganizationsDisableAction": {
+    "One": "禁用组织"
+  },
+  "OrganizationsDisableSuccess": {
+    "One": "组织已禁用。"
+  },
+  "OrganizationsEnableTitle": {
+    "One": "启用组织"
+  },
+  "OrganizationsEnableConfirm": {
+    "One": "启用 {name} (#{id})？成员可以再次登录。之前撤销的会话、令牌和部署仍保持撤销状态且不会恢复；用户必须重新登录。"
+  },
+  "OrganizationsEnableAction": {
+    "One": "启用组织"
+  },
+  "OrganizationsEnableSuccess": {
+    "One": "组织已启用。"
+  },
+  "OrganizationsDeleteTitle": {
+    "One": "删除组织"
+  },
+  "OrganizationsDeleteConfirm": {
+    "One": "永久删除 {name} (#{id}) 及其配置？只能删除已禁用且未使用的组织。此操作无法撤销；继续前请确保已有最新备份。"
+  },
+  "OrganizationsDeleteTypeName": {
+    "One": "输入 {name} 以确认删除"
+  },
+  "OrganizationsDeleteAction": {
+    "One": "删除组织"
+  },
+  "OrganizationsDeleteSuccess": {
+    "One": "组织已删除。"
+  },
+  "OrganizationsSelectionCleared": {
+    "One": "所选组织已被禁用或删除，不再处于选中状态。"
+  },
+  "OrganizationsRequestFailed": {
+    "One": "组织请求失败，请重试。"
+  },
+  "OrgErrorOrganizationNotEmpty": {
+    "One": "该组织不为空，无法删除。组织必须没有成员、设备、设备组、设备令牌或部署，并且只保留预置用户组。"
+  },
+  "OrgErrorOrganizationDefault": {
+    "One": "无法删除默认组织（ID 最小）。请改为禁用它。"
+  },
+  "OrgErrorOrganizationDisabledFirst": {
+    "One": "删除前请先禁用该组织。"
   }
 }

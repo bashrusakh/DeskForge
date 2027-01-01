@@ -8,6 +8,7 @@ import {
   authRedirectQuery,
   defaultLandingRoute,
   filterRouteRecords,
+  isOrganizationsAdminRoute,
   isOrgRoute,
   isOrgRouteName,
   isSafeInternalPath,
@@ -78,6 +79,14 @@ test('orgLocation keeps org_id on org targets for global admin only', () => {
   assert.deepEqual(orgLocation('OrgUsers', true, 2, { org_id: 2, bad: { nested: true } }), {
     name: 'OrgUsers',
     query: { org_id: 2 },
+  })
+  assert.deepEqual(orgLocation('OrganizationList', true, 2, { page: 2, org_id: 2 }), {
+    name: 'OrganizationList',
+    query: { page: 2 },
+  })
+  assert.deepEqual(orgLocation('AdminOrganizations', true, 2), {
+    name: 'AdminOrganizations',
+    query: {},
   })
 })
 
@@ -162,6 +171,53 @@ test('route filtering removes the org subtree when the flag is off even for wild
   assert.deepEqual(names(partial), ['OrgUsers', 'OrgUserAdd'])
 })
 
+test('organization administration routes are global, never org-scoped and stripped when the flag is off', () => {
+  for (const value of [
+    { name: 'AdminOrganizations', path: '/admin/organizations', meta: { organizationsAdmin: true } },
+    { name: 'OrganizationList', path: '', meta: { organizationsAdmin: true } },
+    '/admin/organizations',
+    '/admin/organizations?page=2&page_size=20',
+    { path: '/admin/organizations' },
+    { meta: { organizationsAdmin: true } },
+  ]) {
+    assert.equal(isOrganizationsAdminRoute(value), true, JSON.stringify(value))
+  }
+  for (const value of ['/admin/users', '/org', '/org/users', { name: 'OrgHome', path: '/org' }, { name: 'UserList', path: '/admin/users' }, null, undefined, 4]) {
+    assert.equal(isOrganizationsAdminRoute(value), false, String(value))
+  }
+  for (const route of [
+    { name: 'AdminOrganizations', path: '/admin/organizations', meta: { organizationsAdmin: true } },
+    { name: 'OrganizationList', path: '', meta: { organizationsAdmin: true } },
+    { path: '/admin/organizations?page=1' },
+  ]) {
+    assert.equal(isOrgRoute(route), false)
+  }
+
+  const routes = [
+    { name: 'AdminUsers', path: '/admin/users', children: [{ name: 'UserList', path: '' }] },
+    {
+      name: 'AdminOrganizations',
+      path: '/admin/organizations',
+      meta: { title: 'OrganizationManagement', organizationsAdmin: true },
+      children: [{ name: 'OrganizationList', path: '', meta: { title: 'OrganizationManagement', organizationsAdmin: true } }],
+    },
+  ]
+  const allNames = items => items.flatMap(item => item.children ? [item.name, ...allNames(item.children)] : [item.name])
+  const flagOffWildcard = routeRecordsForPrincipal(routes, ['*'], false)
+  assert.equal(allNames(flagOffWildcard).includes('AdminOrganizations'), false)
+  assert.equal(allNames(flagOffWildcard).includes('OrganizationList'), false)
+  assert.ok(allNames(flagOffWildcard).includes('UserList'))
+  const flagOnWildcard = routeRecordsForPrincipal(routes, ['*'], true)
+  assert.ok(allNames(flagOnWildcard).includes('AdminOrganizations'))
+  assert.ok(allNames(flagOnWildcard).includes('OrganizationList'))
+  const nonAdmin = routeRecordsForPrincipal(routes, ['UserList', 'MyInfo'], true)
+  assert.equal(allNames(nonAdmin).includes('AdminOrganizations'), false)
+  assert.equal(allNames(nonAdmin).includes('OrganizationList'), false)
+  const explicitFlagOff = routeRecordsForPrincipal(routes, ['AdminOrganizations', 'OrganizationList'], false)
+  assert.deepEqual(allNames(explicitFlagOff), [])
+  assert.equal(routes.some(route => route.name === 'AdminOrganizations'), true, 'source routes are not mutated')
+})
+
 test('organization gate status distinguishes enabled, known-disabled and unknown ids', () => {
   const organizations = [
     { id: 2, name: 'Enabled', status: 1 },
@@ -191,6 +247,13 @@ test('organization management location stays closed until both routes and access
   assert.equal(organizationsManagementLocation(false, true, true), null)
   assert.equal(organizationsManagementLocation(true, false, true), null)
   assert.equal(organizationsManagementLocation(true, true, false), null)
+
+  const router = src('router/index.ts')
+  assert.match(router, /path: '\/admin\/organizations'/)
+  assert.match(router, /name: 'AdminOrganizations'/)
+  assert.match(router, /organizationsAdmin: true/)
+  assert.match(router, /name: 'OrganizationList'/)
+  assert.match(router, /@\/views\/organizations\/index\.vue/)
 })
 
 test('org context sync retains every organization and gate links known disabled orgs', () => {
@@ -200,6 +263,9 @@ test('org context sync retains every organization and gate links known disabled 
   assert.match(sync, /organizationGateStatus\(orgStore\.organizations, parsedOrgId\)/)
   assert.match(sync, /status === 'disabled' \? 'OrgContextDisabledHelp' : 'OrgContextInvalidHelp'/)
   assert.match(sync, /OrgContextForbiddenHelp/)
+  assert.match(sync, /if \(!force && organizationsRequest\?\.identity === identity\)/)
+  assert.match(sync, /if \(force\) organizationsGeneration \+= 1/)
+  assert.match(sync, /generation !== organizationsGeneration/)
 
   const gate = src('views/org/components/OrgContextState.vue')
   assert.match(gate, /organizationsManagementLocation\(/)
@@ -229,6 +295,14 @@ test('route store applies the flag, includes hidden org routes and resets identi
         { name: 'OrgUserAdd', path: 'users/add', meta: { title: 'OrgUserAdd', hide: true, activeMenu: 'OrgUsers', orgScoped: true } },
         { name: 'OrgUserEdit', path: 'users/edit/:id', meta: { title: 'OrgUserEdit', hide: true, activeMenu: 'OrgUsers', orgScoped: true } },
         { name: 'OrgLicense', path: 'license', meta: { title: 'OrgLicense', orgScoped: true } },
+      ],
+    },
+    {
+      name: 'AdminOrganizations',
+      path: '/admin/organizations',
+      meta: { title: 'OrganizationManagement', icon: 'OfficeBuilding', organizationsAdmin: true },
+      children: [
+        { name: 'OrganizationList', path: '', meta: { title: 'OrganizationManagement', organizationsAdmin: true } },
       ],
     },
     { name: 'MyProfile', path: '/my', children: [{ name: 'MyInfo', path: '/my/info', meta: { title: 'MyInfo' } }] },
@@ -265,10 +339,13 @@ test('route store applies the flag, includes hidden org routes and resets identi
   store.addRoutes(['*'], { organizationsEnabled: false })
   assert.ok(live.has('Dashboard'))
   assert.equal(live.has('OrgPortal'), false)
+  assert.equal(live.has('AdminOrganizations'), false)
   assert.equal(store.keepAlive.includes('DashboardHome'), true)
 
   store.addRoutes(['*'], { organizationsEnabled: true })
   assert.ok(live.has('OrgPortal'))
+  assert.ok(live.has('AdminOrganizations'))
+  assert.ok(store.routes.some(route => route.name === 'AdminOrganizations'))
   assert.equal(added.filter(key => key === 'Dashboard').length, 2, 'previous dynamic routes were removed before reading')
   assert.equal(removed.includes('Dashboard'), true)
   assert.equal(store.routes.some(route => route.name === 'OrgPortal'), true)
@@ -276,6 +353,7 @@ test('route store applies the flag, includes hidden org routes and resets identi
   const orgAdminNames = ['MyInfo', 'OrgHome', 'OrgUsers', 'OrgUserAdd', 'OrgUserEdit', 'OrgLicense']
   store.addRoutes(orgAdminNames, { organizationsEnabled: true })
   assert.ok(live.has('OrgPortal'))
+  assert.equal(live.has('AdminOrganizations'), false)
   assert.equal(live.has('Dashboard'), false)
   assert.ok(live.get('OrgPortal').children.some(route => route.name === 'OrgUserAdd'))
   assert.ok(live.get('OrgPortal').children.some(route => route.name === 'OrgUserEdit'))

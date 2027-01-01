@@ -277,6 +277,21 @@ export const asyncRoutes: AppRouteRecord[] = [
       },
     ],
   },
+  // === Organizations (global admin) ===
+  {
+    path: '/admin/organizations',
+    name: 'AdminOrganizations',
+    meta: { title: 'OrganizationManagement', icon: 'OfficeBuilding', organizationsAdmin: true },
+    component: () => import('@/layout/index.vue'),
+    children: [
+      {
+        path: '',
+        name: 'OrganizationList',
+        meta: { title: 'OrganizationManagement', organizationsAdmin: true },
+        component: () => import('@/views/organizations/index.vue'),
+      },
+    ],
+  },
   // === Organization portal ===
   {
     path: '/org',

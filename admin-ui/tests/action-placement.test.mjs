@@ -62,6 +62,17 @@ test('action groups can shrink and wrap in a narrow workspace', () => {
   }
 })
 
+test('organizations management header keeps refresh secondary before create primary', () => {
+  const view = src('views/organizations/index.vue')
+  const header = view.slice(view.indexOf('<page-header'), view.indexOf('</page-header>'))
+  assert.match(header, /T\('OrganizationManagement'\)/)
+  assert.match(header, /T\('OrganizationsHelp'\)/)
+  const refresh = header.indexOf("T('Refresh')")
+  const create = header.indexOf("T('OrganizationsCreate')")
+  assert.ok(refresh >= 0 && create > refresh)
+  assert.match(header, /<el-button type="primary"[^>]*@click="openCreate"/)
+})
+
 test('organization user form keeps the primary action at the start edge within the shared measure', () => {
   const form = src('views/org/userEdit.vue')
   const footerStart = form.indexOf('<div class="org-user-form__footer">')

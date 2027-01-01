@@ -37,6 +37,7 @@ const unfilteredListPages = [
   'views/my/login_log/index.vue',
   'views/my/share_record/index.vue',
   'views/oauth/index.vue',
+  'views/organizations/index.vue',
 ]
 
 test('FilterBar renders an embedded top-labelled responsive grid with advanced fields', () => {

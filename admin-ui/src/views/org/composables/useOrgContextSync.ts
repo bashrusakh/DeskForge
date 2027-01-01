@@ -14,6 +14,7 @@ const identityKey = (orgStore: ReturnType<typeof useOrgStore>): string =>
   `${orgStore.organizationsEnabled ? 1 : 0}|${orgStore.role}|${orgStore.organizationId}|${orgStore.orgRole}`
 
 let organizationsRequest: { identity: string; promise: Promise<boolean> } | null = null
+let organizationsGeneration = 0
 
 export async function loadOrganizations (force = false): Promise<boolean> {
   const orgStore = useOrgStore()
@@ -22,7 +23,11 @@ export async function loadOrganizations (force = false): Promise<boolean> {
     return true
   }
   const identity = identityKey(orgStore)
-  if (organizationsRequest?.identity === identity) return organizationsRequest.promise
+  if (!force && organizationsRequest?.identity === identity) return organizationsRequest.promise
+  // A forced reload supersedes an in-flight load so stale rows from before a
+  // management mutation cannot overwrite the refreshed list or switcher cache.
+  if (force) organizationsGeneration += 1
+  const generation = organizationsGeneration
   orgStore.setOrganizationsLoading(true)
   orgStore.setOrganizationsError('')
   const request = (async () => {
@@ -43,7 +48,8 @@ export async function loadOrganizations (force = false): Promise<boolean> {
         page += 1
       }
       const current = useOrgStore()
-      if (!current.isGlobalAdmin || identityKey(current) !== identity) return false
+      if (!current.isGlobalAdmin || identityKey(current) !== identity ||
+          generation !== organizationsGeneration) return false
       // Retain enabled and disabled organizations so the gate can distinguish a
       // known-disabled organization from an unknown id; the switcher filters.
       current.setOrganizations(all)
@@ -52,7 +58,8 @@ export async function loadOrganizations (force = false): Promise<boolean> {
       return true
     } catch (_) {
       const current = useOrgStore()
-      if (!current.isGlobalAdmin || identityKey(current) !== identity) return false
+      if (!current.isGlobalAdmin || identityKey(current) !== identity ||
+          generation !== organizationsGeneration) return false
       current.setOrganizationsStale(current.organizations.length > 0 || current.organizationsLoaded)
       current.setOrganizationsError('OrgSwitcherLoadFailed')
       return false

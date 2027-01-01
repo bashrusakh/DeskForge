@@ -117,6 +117,73 @@ test('organizationList is global-admin only and forwards page pagination', async
   }
 })
 
+const organizationAdminCalls = [
+  ['organizationDetail', () => client.organizationDetail(7), 'GET', '/api/admin/organization/detail/7', undefined],
+  ['organizationCreate', () => client.organizationCreate({ name: 'Alpha', seat_limit: 5 }),
+    'POST', '/api/admin/organization/create', { name: 'Alpha', seat_limit: 5 }],
+  ['organizationUpdate', () => client.organizationUpdate({ id: 7, name: 'Beta' }),
+    'POST', '/api/admin/organization/update', { id: 7, name: 'Beta' }],
+  ['organizationUpdateEnable', () => client.organizationUpdate({ id: 7, status: 1 }),
+    'POST', '/api/admin/organization/update', { id: 7, status: 1 }],
+  ['organizationDisable', () => client.organizationDisable({ id: 7 }),
+    'POST', '/api/admin/organization/disable', { id: 7 }],
+  ['organizationDelete', () => client.organizationDelete({ id: 7 }),
+    'POST', '/api/admin/organization/delete', { id: 7 }],
+]
+
+test('global organization management wrappers send exact paths and payloads without org_id', async () => {
+  for (const [name, call, method, path, body] of organizationAdminCalls) {
+    reset()
+    orgScope.isGlobalAdmin = true
+    orgScope.selectedOrgId = 2
+    await call()
+    const request = requests.at(-1)
+    const url = new URL(request.url)
+    assert.equal(request.method, method, name)
+    assert.equal(url.pathname, path, name)
+    assert.equal(url.searchParams.has('org_id'), false, `${name} must never send org_id`)
+    assert.deepEqual([...url.searchParams.keys()], [], `${name} has no query parameters`)
+    if (body !== undefined) assert.deepEqual(JSON.parse(await request.text()), body, name)
+    else assert.equal(await request.text(), '', `${name} has no body`)
+  }
+})
+
+test('global organization management wrappers reject non-global principals before sending', async () => {
+  for (const [name, call] of organizationAdminCalls) {
+    reset()
+    orgScope.isGlobalAdmin = false
+    orgScope.selectedOrgId = 2
+    await assert.rejects(call(), error => error instanceof OrgAdminRequiredError, name)
+    assert.equal(requests.length, 0, name)
+  }
+})
+
+test('global organization management wrappers keep failures local without toast or reload', async () => {
+  const reloads = []
+  globalThis.window = { location: { reload: () => { reloads.push('reload') } } }
+  try {
+    for (const [code, message] of [
+      [403, 'NoAccess'],
+      [101, 'organization is not empty'],
+      [500, 'organization operation failed'],
+    ]) {
+      for (const [name, call] of organizationAdminCalls) {
+        reset()
+        orgScope.isGlobalAdmin = true
+        orgScope.selectedOrgId = 2
+        responseBody = { code, message, data: {} }
+        const error = await call().catch(error => error)
+        assert.ok(error instanceof Error, name)
+        assert.deepEqual(toasts, [], name)
+        assert.deepEqual(redirects, [], name)
+        assert.deepEqual(reloads, [], name)
+      }
+    }
+  } finally {
+    delete globalThis.window
+  }
+})
+
 test('userLogin suppresses the shared toast so the login page can capture the rejection', async () => {
   reset()
   responseBody = { code: 0, message: 'success', data: { token: 'session-token' } }

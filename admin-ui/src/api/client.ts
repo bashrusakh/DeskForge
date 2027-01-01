@@ -1060,10 +1060,20 @@ type OrgCurrentQuery = NonNullable<operations['AdminOrgCurrent']['parameters']['
 type OrgDashboardQuery = NonNullable<operations['AdminOrgDashboard']['parameters']['query']>
 type OrgLicenseQuery = NonNullable<operations['AdminOrgLicense']['parameters']['query']>
 type OrganizationListQuery = NonNullable<operations['AdminOrganizationList']['parameters']['query']>
+type OrganizationCreateBody = operations['AdminOrganizationCreate']['requestBody']['content']['application/json']
+type OrganizationUpdateBody = operations['AdminOrganizationUpdate']['requestBody']['content']['application/json']
+type OrganizationDisableBody = operations['AdminOrganizationDisable']['requestBody']['content']['application/json']
+type OrganizationDeleteBody = operations['AdminOrganizationDelete']['requestBody']['content']['application/json']
 
 const orgRequestOptions: AdminRequestOptions = {
   skipAuthRedirect: true,
   skipErrorMessage: true,
+}
+
+const requireGlobalAdminStore = () => {
+  const orgStore = useOrgStore(pinia)
+  if (!orgStore.isGlobalAdmin) throw new OrgAdminRequiredError()
+  return orgStore
 }
 
 const orgScopeQuery = (): OrgCurrentQuery => {
@@ -1099,12 +1109,51 @@ export const organizationList = async (
   query: OrganizationListQuery = {},
   options: AdminRequestOptions = {},
 ) => {
-  const orgStore = useOrgStore(pinia)
-  if (!orgStore.isGlobalAdmin) throw new OrgAdminRequiredError()
+  requireGlobalAdminStore()
   return adminRequest(signal => adminApi.GET('/admin/organization/list', {
     params: { query },
     signal,
   }), { ...orgRequestOptions, ...options })
+}
+
+export const organizationDetail = async (id: number, options: AdminRequestOptions = {}) => {
+  requireGlobalAdminStore()
+  return adminRequest(signal => adminApi.GET('/admin/organization/detail/{id}', {
+    params: { path: { id } },
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const organizationCreate = async (body: OrganizationCreateBody, options: AdminRequestOptions = {}) => {
+  requireGlobalAdminStore()
+  return adminRequest(signal => adminApi.POST('/admin/organization/create', { body, signal }), {
+    ...orgRequestOptions,
+    ...options,
+  })
+}
+
+export const organizationUpdate = async (body: OrganizationUpdateBody, options: AdminRequestOptions = {}) => {
+  requireGlobalAdminStore()
+  return adminRequest(signal => adminApi.POST('/admin/organization/update', { body, signal }), {
+    ...orgRequestOptions,
+    ...options,
+  })
+}
+
+export const organizationDisable = async (body: OrganizationDisableBody, options: AdminRequestOptions = {}) => {
+  requireGlobalAdminStore()
+  return adminRequest(signal => adminApi.POST('/admin/organization/disable', { body, signal }), {
+    ...orgRequestOptions,
+    ...options,
+  })
+}
+
+export const organizationDelete = async (body: OrganizationDeleteBody, options: AdminRequestOptions = {}) => {
+  requireGlobalAdminStore()
+  return adminRequest(signal => adminApi.POST('/admin/organization/delete', { body, signal }), {
+    ...orgRequestOptions,
+    ...options,
+  })
 }
 
 // --- organization portal (U3 user management + group directory) ------------

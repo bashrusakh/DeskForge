@@ -189,6 +189,44 @@ export const useOrgStore = defineStore('org', {
       this.organizationsStale = false
     },
 
+    // Reconciles one organization returned by a global management mutation.
+    // Returns true when an active selection was cleared because the selected
+    // organization is no longer enabled.
+    applyOrganizationSnapshot (org: Organization): boolean {
+      const id = parseOrgId(org.id)
+      if (id === null) return false
+      const index = this.organizations.findIndex(entry => parseOrgId(entry.id) === id)
+      if (index >= 0) this.organizations.splice(index, 1, org)
+      else this.organizations.push(org)
+      const selected = this.selectedOrgId === id || parseOrgId(this.currentOrg?.id) === id
+      if (!selected) return false
+      if (org.status !== 1) return this.clearOrganizationSelection()
+      this.currentOrg = { ...(this.currentOrg ?? {}), ...org }
+      return false
+    },
+
+    removeOrganization (orgId: unknown): boolean {
+      const id = parseOrgId(orgId)
+      if (id === null) return false
+      this.organizations = this.organizations.filter(entry => parseOrgId(entry.id) !== id)
+      if (this.selectedOrgId !== id && parseOrgId(this.currentOrg?.id) !== id) return false
+      return this.clearOrganizationSelection()
+    },
+
+    clearOrganizationSelection (): boolean {
+      if (this.selectedOrgId === null && this.currentOrg === null) return false
+      if (this.selectedOrgId !== null) {
+        this.setSelection(null)
+        return true
+      }
+      this.clearOrgCaches()
+      this.contextEpoch += 1
+      this.contextState = 'idle'
+      this.contextError = ''
+      useTagsStore().clearOrgTags()
+      return true
+    },
+
     setDashboardCache (data: OrgDashboardStats | null, loadedAt = Date.now()) {
       this.dashboard = data
       this.dashboardLoadedAt = loadedAt

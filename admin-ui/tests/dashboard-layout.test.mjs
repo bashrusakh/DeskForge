@@ -172,13 +172,19 @@ test('organization route projection mirrors RouteNamesForPrincipal for each acto
   assert.equal(canAccessRoute(globalAdmin, 'OrgHome'), true)
   assert.equal(canAccessRoute(globalAdmin, 'OrgUserAdd'), true)
   assert.equal(canAccessRoute(globalAdmin, 'UserList'), true)
+  assert.equal(canAccessRoute(globalAdmin, 'AdminOrganizations'), true)
+  assert.equal(canAccessRoute(globalAdmin, 'OrganizationList'), true)
 
   const operator = principalRoutes('operator', '', true)
   const auditor = principalRoutes('auditor', '', true)
-  for (const routeNames of [operator, auditor]) {
+  for (const routeNames of [operator, auditor, member]) {
     assert.equal(canAccessRoute(routeNames, 'OrgHome'), false)
     assert.equal(canAccessRoute(routeNames, 'OrgUsers'), false)
+    assert.equal(canAccessRoute(routeNames, 'AdminOrganizations'), false)
+    assert.equal(canAccessRoute(routeNames, 'OrganizationList'), false)
   }
+  assert.equal(canAccessRoute(orgAdmin, 'AdminOrganizations'), false)
+  assert.equal(canAccessRoute(orgAdmin, 'OrganizationList'), false)
   assert.equal(principalRoutes('self-service', 'org_admin', false).includes('OrgHome'), false)
 })
 

@@ -51,6 +51,21 @@ export function buildSidebarRoutes (routeRecords: RouteRecordRaw[]): SidebarRout
     find('AdminAddressBook', 'UserTag'),
     ...remaining('AdminAddressBook', ['UserAddressBookName', 'UserAddressBook', 'UserTag']),
   ])
+  const organizationsRoot = roots.get('AdminOrganizations')
+  const organizations = organizationsRoot
+    ? {
+        ...organizationsRoot,
+        meta: { ...organizationsRoot.meta, title: 'Organizations' },
+        children: organizationsRoot.children?.map(child => ({
+          ...child,
+          meta: {
+            ...child.meta,
+            title: 'Organizations',
+            icon: child.meta?.icon ?? organizationsRoot.meta?.icon,
+          },
+        })),
+      }
+    : null
   const monitoring = section('MenuMonitoring', 'Monitoring', 'DataAnalysis', [
     ...childrenOf('AdminMonitoring'),
   ])
@@ -69,12 +84,14 @@ export function buildSidebarRoutes (routeRecords: RouteRecordRaw[]): SidebarRout
   const personalResources = section('MenuPersonalResources', 'PersonalResources', 'Folder',
     childrenOf('MyProfile').filter(route => !accountRoutes.has(route.name)))
   const handled = new Set(['Dashboard', 'AdminDevices', 'AdminUsers', 'AdminGroups', 'AdminAddressBook',
-    'AdminSecurity', 'AdminMonitoring', 'AdminCustomClient', 'AdminServer', 'OrgPortal', 'MyProfile'])
+    'AdminSecurity', 'AdminMonitoring', 'AdminCustomClient', 'AdminServer', 'AdminOrganizations',
+    'OrgPortal', 'MyProfile'])
 
   return [
     roots.get('Dashboard'),
     devices,
     users,
+    organizations,
     addressBook,
     roots.get('AdminSecurity'),
     monitoring,

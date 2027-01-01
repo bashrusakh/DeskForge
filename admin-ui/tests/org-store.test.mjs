@@ -226,6 +226,66 @@ test('organization list retains disabled entries while the switcher getter filte
   assert.deepEqual(org.enabledOrganizations, [])
 })
 
+test('organization snapshots update metadata, switcher cache and clear disabled or deleted selections', () => {
+  const { org, tags } = fresh()
+  org.applyPrincipal({ role: 'admin', organizations_enabled: true })
+  org.setOrganizations([
+    { id: 2, name: 'Two', seat_limit: 10, status: 1 },
+    { id: 3, name: 'Three', seat_limit: 0, status: 1 },
+  ])
+  org.setSelectedOrgId(2)
+  org.setCurrentOrg({ id: 2, name: 'Two', seat_limit: 10, status: 1 })
+  org.setDashboardCache(dashboard, 100)
+  org.setLicenseCache(license, 200)
+  org.setContextState('ready')
+  tags.addTag({ name: 'OrgUsers', fullPath: '/org/users?org_id=2', query: { org_id: '2' }, meta: { title: 'OrgUsers' } })
+  tags.addTag({ name: 'UserList', fullPath: '/admin/users', query: {}, meta: { title: 'Users' } })
+  const epoch = org.contextEpoch
+
+  assert.equal(org.applyOrganizationSnapshot({ id: 2, name: 'Two renamed', seat_limit: 25, status: 1 }), false)
+  assert.equal(org.selectedOrgId, 2)
+  assert.equal(org.contextEpoch, epoch)
+  assert.equal(org.currentOrg?.name, 'Two renamed')
+  assert.equal(org.currentOrg?.seat_limit, 25)
+  assert.equal(org.organizations.find(entry => entry.id === 2)?.name, 'Two renamed')
+  assert.equal(org.dashboardLoadedAt, 100)
+  assert.equal(org.licenseLoadedAt, 200)
+
+  assert.equal(org.applyOrganizationSnapshot({ id: 2, name: 'Two renamed', seat_limit: 25, status: 0 }), true)
+  assert.equal(org.selectedOrgId, null)
+  assert.equal(org.currentOrg, null)
+  assert.equal(org.contextEpoch, epoch + 1)
+  assert.equal(org.dashboard, null)
+  assert.equal(org.license, null)
+  assert.equal(org.contextState, 'idle')
+  assert.equal(org.contextError, '')
+  assert.equal(org.organizations.find(entry => entry.id === 2)?.status, 0)
+  assert.deepEqual(org.enabledOrganizations.map(entry => entry.id), [3])
+  assert.deepEqual(tags.tags.map(tag => tag.name), ['UserList'])
+
+  assert.equal(org.applyOrganizationSnapshot({ id: 2, name: 'Two renamed', seat_limit: 25, status: 1 }), false)
+  assert.deepEqual(org.enabledOrganizations.map(entry => entry.id), [2, 3])
+  assert.equal(org.applyOrganizationSnapshot({ id: 4, name: 'New', seat_limit: 0, status: 1 }), false)
+  assert.ok(org.organizations.some(entry => entry.id === 4))
+
+  org.setSelection(3)
+  org.setCurrentOrg({ id: 3, name: 'Three', seat_limit: 0, status: 1 })
+  org.setDashboardCache(dashboard, 300)
+  const beforeDelete = org.contextEpoch
+  assert.equal(org.removeOrganization(3), true)
+  assert.equal(org.selectedOrgId, null)
+  assert.equal(org.currentOrg, null)
+  assert.equal(org.contextEpoch, beforeDelete + 1)
+  assert.equal(org.organizations.some(entry => entry.id === 3), false)
+  assert.equal(org.dashboard, null)
+
+  org.setSelectedOrgId(2)
+  assert.equal(org.removeOrganization(999), false)
+  assert.equal(org.selectedOrgId, 2)
+  assert.equal(org.applyOrganizationSnapshot({ id: 'bad', status: 1 }), false)
+  assert.equal(org.removeOrganization('bad'), false)
+})
+
 test('identity change and logout reset org state, caches, organizations and tags', () => {
   const { org, tags } = fresh()
   org.applyPrincipal({

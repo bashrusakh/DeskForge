@@ -17,11 +17,16 @@ export const ORG_SIDEBAR_ROUTE_NAMES = [
   'OrgHome', 'OrgUsers', 'OrgDevices', 'OrgDeviceGroups', 'OrgAudit', 'OrgLicense',
 ] as const
 
+export const ORGANIZATIONS_ADMIN_ROUTE_NAMES = ['AdminOrganizations', 'OrganizationList'] as const
+export type OrganizationsAdminRouteName = typeof ORGANIZATIONS_ADMIN_ROUTE_NAMES[number]
+export const ORGANIZATIONS_ADMIN_PATH = '/admin/organizations'
+
 export const ORG_HOME_PATH = '/org'
 export const MY_INFO_PATH = '/my/info'
 export const DASHBOARD_PATH = '/dashboard'
 
 const ORG_ROUTE_NAME_SET = new Set<string>(ORG_ROUTE_NAMES)
+const ORGANIZATIONS_ADMIN_ROUTE_NAME_SET = new Set<string>(ORGANIZATIONS_ADMIN_ROUTE_NAMES)
 const AUTH_LOOP_PATHS = new Set(['/login', '/register', '/oauth'])
 
 export function parseOrgId (value: unknown): number | null {
@@ -95,6 +100,27 @@ export function isOrgScopedRoute (route: unknown): boolean {
 
 export const orgScoped = isOrgScopedRoute
 
+// Global organization administration routes. They are never org-scoped and
+// never carry org_id, so they stay separate from the org portal gate.
+export function isOrganizationsAdminRoute (input: unknown): boolean {
+  if (typeof input === 'string') {
+    if (ORGANIZATIONS_ADMIN_ROUTE_NAME_SET.has(input)) return true
+    const path = input.split(/[?#]/, 1)[0]
+    return path === ORGANIZATIONS_ADMIN_PATH || path.startsWith(`${ORGANIZATIONS_ADMIN_PATH}/`)
+  }
+  if (!input || typeof input !== 'object') return false
+  const record = input as {
+    name?: unknown
+    path?: unknown
+    meta?: { organizationsAdmin?: unknown } | null
+  }
+  if (record.meta?.organizationsAdmin === true) return true
+  if (typeof record.name === 'string' && ORGANIZATIONS_ADMIN_ROUTE_NAME_SET.has(record.name)) return true
+  if (typeof record.path !== 'string') return false
+  const path = record.path.split(/[?#]/, 1)[0]
+  return path === ORGANIZATIONS_ADMIN_PATH || path.startsWith(`${ORGANIZATIONS_ADMIN_PATH}/`)
+}
+
 export interface OrgRouteLike {
   name?: unknown
   path?: unknown
@@ -107,6 +133,18 @@ function stripOrgRoutes<T extends OrgRouteLike> (routes: T[]): T[] {
     if (isOrgRoute(route)) return result
     if (route.children && route.children.length) {
       result.push({ ...route, children: stripOrgRoutes(route.children as T[]) })
+    } else {
+      result.push(route)
+    }
+    return result
+  }, [])
+}
+
+function stripOrganizationsAdminRoutes<T extends OrgRouteLike> (routes: T[]): T[] {
+  return routes.reduce<T[]>((result, route) => {
+    if (isOrganizationsAdminRoute(route)) return result
+    if (route.children && route.children.length) {
+      result.push({ ...route, children: stripOrganizationsAdminRoutes(route.children as T[]) })
     } else {
       result.push(route)
     }
@@ -139,7 +177,9 @@ export function routeRecordsForPrincipal<T extends OrgRouteLike> (
   enableNames: readonly unknown[],
   organizationsEnabled: boolean,
 ): T[] {
-  const source = organizationsEnabled ? routes : stripOrgRoutes(routes)
+  const source = organizationsEnabled
+    ? routes
+    : stripOrganizationsAdminRoutes(stripOrgRoutes(routes))
   if (enableNames.includes('*')) return source
   return filterRouteRecords(source, enableNames)
 }

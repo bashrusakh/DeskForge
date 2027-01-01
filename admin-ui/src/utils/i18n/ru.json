@@ -5207,5 +5207,143 @@
   },
   "OrgAuditActionOrganizationUserPasswordReset": {
     "One": "Пароль пользователя организации сброшен"
+  },
+  "AdminOrganizations": {
+    "One": "Администрирование организаций"
+  },
+  "OrganizationList": {
+    "One": "Организации"
+  },
+  "OrganizationManagement": {
+    "One": "Управление организациями"
+  },
+  "Organizations": {
+    "One": "Организации"
+  },
+  "OrganizationsHelp": {
+    "One": "Создавайте организации, изменяйте лимиты мест и управляйте доступом для каждой организации."
+  },
+  "OrganizationsEmptyTitle": {
+    "One": "Организаций пока нет"
+  },
+  "OrganizationsEmptyHelp": {
+    "One": "Создайте организацию, чтобы управлять её участниками, устройствами и доступом."
+  },
+  "OrganizationsCreate": {
+    "One": "Создать организацию"
+  },
+  "OrganizationsCreateTitle": {
+    "One": "Создание организации"
+  },
+  "OrganizationsEditTitle": {
+    "One": "Изменение организации"
+  },
+  "OrganizationsName": {
+    "One": "Название"
+  },
+  "OrganizationsNameHelp": {
+    "One": "Отображается в портале организации и консоли администратора. До 128 символов."
+  },
+  "OrganizationsNameRequired": {
+    "One": "Укажите название организации."
+  },
+  "OrganizationsNameTooLong": {
+    "One": "Название организации должно быть не длиннее 128 символов."
+  },
+  "OrganizationsSeatLimit": {
+    "One": "Лимит мест"
+  },
+  "OrganizationsSeatLimitHelp": {
+    "One": "Максимальное число активных участников самостоятельной регистрации в этой организации. Укажите 0 для неограниченного количества."
+  },
+  "OrganizationsSeatLimitInvalid": {
+    "One": "Лимит мест должен быть целым числом не меньше 0."
+  },
+  "OrganizationsUnlimited": {
+    "One": "Неограниченно"
+  },
+  "OrganizationsStatusEnabled": {
+    "One": "Включена"
+  },
+  "OrganizationsStatusDisabled": {
+    "One": "Отключена"
+  },
+  "OrganizationsLoadFailed": {
+    "One": "Не удалось загрузить организации."
+  },
+  "OrganizationsRefreshFailed": {
+    "One": "Не удалось обновить список. Показаны последние загруженные организации."
+  },
+  "OrganizationsDetailLoadFailed": {
+    "One": "Не удалось загрузить данные организации."
+  },
+  "OrganizationsNotFound": {
+    "One": "Организация не найдена."
+  },
+  "OrganizationsSaveSuccess": {
+    "One": "Организация сохранена."
+  },
+  "OrganizationsCreateSuccess": {
+    "One": "Организация создана."
+  },
+  "OrganizationsNoChanges": {
+    "One": "Нет изменений для сохранения."
+  },
+  "OrganizationsDisableTitle": {
+    "One": "Отключение организации"
+  },
+  "OrganizationsDisableConfirm": {
+    "One": "Отключить {name} (#{id})? Участники этой организации будут немедленно разлогинены. Сеансы, токены входа, MFA-вызовы и активные API-токены устройств будут отозваны, а неиспользованные развёртывания устройств удалены. Новый вход и доступ к API будут отклоняться, пока глобальный администратор не включит организацию снова. Данные организации сохраняются, но повторное включение не восстанавливает отозванные сеансы, токены и развёртывания. Учётные записи глобального персонала не затрагиваются."
+  },
+  "OrganizationsDefaultOrgWarning": {
+    "One": "Если это организация с наименьшим ID (организация по умолчанию), её отключение также блокирует новое предоставление OAuth/LDAP и публичную регистрацию (если она включена) до повторного включения."
+  },
+  "OrganizationsDisableAction": {
+    "One": "Отключить организацию"
+  },
+  "OrganizationsDisableSuccess": {
+    "One": "Организация отключена."
+  },
+  "OrganizationsEnableTitle": {
+    "One": "Включение организации"
+  },
+  "OrganizationsEnableConfirm": {
+    "One": "Включить {name} (#{id})? Участники снова смогут входить. Ранее отозванные сеансы, токены и развёртывания останутся отозванными и не будут восстановлены; пользователям придётся войти заново."
+  },
+  "OrganizationsEnableAction": {
+    "One": "Включить организацию"
+  },
+  "OrganizationsEnableSuccess": {
+    "One": "Организация включена."
+  },
+  "OrganizationsDeleteTitle": {
+    "One": "Удаление организации"
+  },
+  "OrganizationsDeleteConfirm": {
+    "One": "Безвозвратно удалить {name} (#{id}) и её настройки? Удалять можно только отключённые неиспользуемые организации. Это действие нельзя отменить; перед продолжением убедитесь, что у вас есть актуальная резервная копия."
+  },
+  "OrganizationsDeleteTypeName": {
+    "One": "Введите {name} для подтверждения удаления"
+  },
+  "OrganizationsDeleteAction": {
+    "One": "Удалить организацию"
+  },
+  "OrganizationsDeleteSuccess": {
+    "One": "Организация удалена."
+  },
+  "OrganizationsSelectionCleared": {
+    "One": "Выбранная организация отключена или удалена и больше не выбрана."
+  },
+  "OrganizationsRequestFailed": {
+    "One": "Не удалось выполнить запрос по организации. Попробуйте снова."
+  },
+  "OrgErrorOrganizationNotEmpty": {
+    "One": "Организация не пуста, её нельзя удалить. В ней не должно быть участников, устройств, групп устройств, токенов устройств и развёртываний, а также только предустановленных групп."
+  },
+  "OrgErrorOrganizationDefault": {
+    "One": "Организацию по умолчанию (с наименьшим ID) нельзя удалить. Вместо этого отключите её."
+  },
+  "OrgErrorOrganizationDisabledFirst": {
+    "One": "Перед удалением отключите организацию."
   }
 }
