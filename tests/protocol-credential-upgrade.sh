@@ -32,7 +32,8 @@ go test -count=1 -v ./cmd -run '^TestProtocolCredentialUpgrade$'
 
 # Backup dump/restore needs the host client binaries it actually invokes:
 # mysqldump|mariadb-dump, mysql|mariadb, pg_dump and psql. It runs against
-# dedicated disposable databases, provisioned below. CI sets
+# dedicated disposable databases, provisioned below, and the integration tests
+# include the organization schema/MFA/session/audit fixture. CI sets
 # DESKFORGE_REQUIRE_DATABASE_CLIENTS=1: there a missing client fails the job.
 # Local runs skip this phase loudly and continue with the other suites.
 missing_clients=()
