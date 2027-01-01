@@ -52,8 +52,14 @@ lifecycle operations.
      "$API/api/admin/organization/list?page=1&page_size=100"
    ```
 
-3. Confirm the name and id. Disable in the UI (**Organizations → Disable**,
-   which warns when the target appears to be the default organization) or:
+3. Confirm the name and id. Disable in the UI (**Organizations → Disable**)
+   or with the API. The UI confirmation always shows a conditional warning:
+   if the target is the lowest-ID (default) organization, disabling it also
+   blocks new OAuth/LDAP provisioning and public registration (if enabled)
+   until it is re-enabled; the UI does not detect whether the target is the
+   default organization.
+
+   API example:
 
    ```sh
    curl -fsS -X POST "$API/api/admin/organization/disable" \
@@ -65,10 +71,12 @@ lifecycle operations.
    and a server audit entry `organization_disable` is recorded.
 
 4. Verify: the organization remains in the list as Disabled; the global
-   switcher stops offering it; organization routes return `403 NoAccess`; a
-   member with valid credentials gets login envelope `code: 101` message
-   `organization is disabled`; device API tokens of that organization fail
-   authentication. Global staff accounts are not revoked.
+   switcher stops offering it; organization routes return `403 NoAccess`; web
+   password login (`POST /api/admin/login`) with valid credentials for an
+   enabled account gets login envelope `code: 101` message `organization is
+   disabled`; device API tokens of that organization fail authentication.
+   OIDC completion, native `/api/login` and 2FA flows keep their generic
+   behavior. Global staff accounts are not revoked.
 
 ### Re-enable
 
@@ -196,8 +204,10 @@ operator drill on a clean staging host before relying on a production restore.
      are present with the expected organization attribution.
    - MFA enrollment works with the matching `SECRET_ENCRYPTION_KEY`: sign in
      with TOTP/recovery code; a restored disabled organization still rejects
-     login (`organization is disabled`) and its tokens; a token revoked after
-     the backup exists again (state is as-of-backup).
+     web password login by an enabled account (`organization is disabled`) and
+     its tokens; OIDC completion and native `/api/login` keep the generic login
+     failure; a token revoked after the backup exists again (state is
+     as-of-backup).
    - Restart the API once: startup is idempotent, schema stays 314 and no
      re-attribution occurs.
 5. **Limits and secrets.** Restored sessions/tokens and MFA state are as of the
@@ -428,7 +438,7 @@ license. Verify the documented
 
 | Symptom | Check and action |
 | --- | --- |
-| Login fails with `code: 101` message `organization is disabled` | Credentials were valid but the account's organization is disabled. Re-enable the organization as global administrator (`status: 1`), then have the user sign in again. Wrong passwords, disabled users, CAPTCHA and flag-off do not show this message. |
+| Web password login (`POST /api/admin/login`) fails with `code: 101` message `organization is disabled` | Credentials were valid for an enabled account in a disabled organization. Re-enable the organization as global administrator (`status: 1`), then have the user sign in again. OIDC completion and native `/api/login` return the generic login failure instead; wrong passwords, disabled users, CAPTCHA and flag-off do not show this message. |
 | A member is signed out or an API/device token is rejected after disable, role change, status change or password reset | Those actions revoke sessions/tokens (disable also revokes device API tokens and deletes unconsumed deployments). Re-enable does not restore them; sign in again and reissue/redeploy credentials. |
 | `/api/admin/org/*` returns `403 NoAccess` | Check the account's persisted `org_role` and `org_permissions` in `/api/admin/user/current`; `org_member`/unknown roles never enter the portal. A role change revokes tokens, so sign in again. Global administrators must select an enabled organization with `org_id`; injected requests cannot change scope. |
 | Delete returns `101` precondition error | Read the message: enabled → disable first; `default organization cannot be deleted` → the lowest-id organization is protected (disable only); `organization is not empty` → remove all users (any status), peers, device groups, device tokens and deployments and keep only the two provisioned groups, or use Disable; `organization id is required`/Item not found → check id. |

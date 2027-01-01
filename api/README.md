@@ -541,9 +541,10 @@ organization, `POST /api/admin/login` returns HTTP 200 envelope
 `{"code":101,"message":"organization is disabled","data":null}` with no
 organization or user detail. Wrong password keeps `UsernameOrPasswordError`
 (code `110` while CAPTCHA is required, otherwise `101`), a disabled user keeps
-`UserDisabled`, and flag-off ignores organization status. OIDC and 2FA flows
-are unchanged. The login UI recognizes only this bounded message and shows a
-localized inline alert that clears on edited resubmit.
+`UserDisabled`, and flag-off ignores organization status. OIDC completion
+(admin and native) and native `/api/login` keep the generic login failure, and
+2FA flows are unchanged. The login UI recognizes only this bounded message and
+shows a localized inline alert that clears on edited resubmit.
 
 Stage 5/6 add the additive organization portal reads, including
 `GET /api/admin/org/users/detail/{id}`, the read-only own-organization group
@@ -558,11 +559,20 @@ isolation (ACL evaluation and administration, log visibility and audit
 attribution, peer organization lifecycle and peer admin org_admin scoping,
 device groups, device API tokens, the device deploy/deploy-policy/CLI APIs, and
 device attribution on `peers.organization_id`) remains organization-isolated
-while the flag is on. Known residual gaps include OAuth existing-account email
-matching that can link a provider identity to an existing account in another
-organization and remaining `DefaultGroupIdFor`/group assignment paths; the
-existing OAuth email-match semantics are intentionally unchanged, and public
-registration is closed while organizations are enabled. Organization
+while the flag is on. Under the flag, OAuth existing-account email matching is
+limited to eligible self-service accounts in the lowest-id (default)
+organization: verified-email linking and existing provider-identity validation
+never search or link another organization, and an existing provider link to a
+non-default-organization account fails closed; eligible default-organization
+accounts can still be linked across providers (intentional). Legacy flag-off
+OAuth/LDAP provisioning keeps its single-tenant global matching and lookup, and
+legacy organization-0/first-default-group assignment (`DefaultGroupId()`) remains
+flag-off-only; flag-on provisioning and organization user create/update use the
+organization-scoped `DefaultGroupIdFor`/group validation with no
+cross-organization fallback; the legacy `/api/admin/user/*` account mutations
+(global-administrator only, including their form `group_id`) remain unchanged
+and outside the organization portal. Public registration is closed while
+organizations are enabled. Organization
 administrator MFA policy (`app.require-org-admin-mfa`) is described under
 [Account 2FA](#account-2fa); operations are in
 [Organization portal operations](../docs/runbooks/organization-portal.md) and

@@ -319,10 +319,12 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   Disabling the lowest-id (default) organization is allowed for remediation but
   blocks new OAuth/LDAP provisioning until it is re-enabled; public registration
   is closed while organizations are enabled. After valid credentials for an
-  enabled member of a disabled organization, admin login returns the bounded
-  response `code: 101` message `organization is disabled`; the UI shows a
-  localized inline alert, while wrong-password, disabled-user, CAPTCHA and
-  flag-off responses are unchanged.
+  enabled account in a disabled organization, web password login
+  (`POST /api/admin/login`) returns the bounded response `code: 101` message
+  `organization is disabled`; the Admin UI login shows a localized inline alert.
+  OIDC completion and native `/api/login` keep the generic login failure, and
+  wrong-password, disabled-user, CAPTCHA, 2FA and flag-off responses are
+  unchanged.
 - **Deleting an unused organization:** `POST /api/admin/organization/delete` is
   global-administrator-only and flag-on only; it accepts `{"id": <uint>}` and
   permanently deletes one disabled, unused, non-default organization. It
@@ -524,13 +526,24 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   organization only when its existing owner/group are absent or belong to that
   organization, and attribute their server audits to the token/deployment
   organization.
-- **Residual boundaries:** default-group assignment paths and OAuth
-  existing-account/email matching across organizations (intentionally
-  unchanged) remain separate; public registration is closed while organizations
-  are enabled. Stage 5/6 add the additive organization portal reads, including
-  `GET /api/admin/org/users/detail/{id}` and the read-only group directory; no
-  batch user mutation endpoint is added. The existing mixed-organization batch
-  helper tests and per-endpoint IDOR tests cover this boundary.
+- **Residual boundaries:** under the flag, OAuth verified-email linking and
+  existing provider-identity validation are limited to eligible self-service
+  accounts in the lowest-id (default) organization; other organizations are
+  never searched or linked, and an existing provider link to a non-default
+  organization fails closed. Default-organization accounts with eligible emails
+  can still be linked across providers (intentional). Legacy flag-off OAuth/LDAP
+  provisioning keeps its single-tenant global matching and lookup, and legacy
+  organization-0/first-default-group assignment (`DefaultGroupId()`) remains
+  flag-off-only; flag-on provisioning and organization user create/update use
+  the organization-scoped `DefaultGroupIdFor`/group validation with no
+  cross-organization fallback. The legacy `/api/admin/user/*` account mutations
+  (global-administrator only, including their form `group_id`) remain unchanged
+  and outside the organization portal. Public registration is closed while
+  organizations are enabled. Stage 5/6 add the additive organization portal
+  reads, including `GET /api/admin/org/users/detail/{id}` and the read-only
+  group directory; no batch user mutation endpoint is added. The existing
+  mixed-organization batch helper tests and per-endpoint IDOR tests cover this
+  boundary.
 
 ### License expiry and organization operations
 
