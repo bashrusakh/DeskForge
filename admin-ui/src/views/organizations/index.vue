@@ -51,7 +51,7 @@
           <cell-text :text="formatTime(row.updated_at)" />
         </template>
         <template #rowActions="{ row }">
-          <row-actions :actions="rowActions(row)" />
+          <row-actions :actions="organizationRowActions(row)" />
         </template>
         <template #empty>
           <empty-state
@@ -752,7 +752,7 @@
     }
   }
 
-  const rowActions = (row: OrganizationRow) => {
+  const organizationRowActions = (row: OrganizationRow) => {
     const id = organizationRowId(row)
     const pending = id !== null && pendingRowIds.has(id)
     const disabled = id === null || pending

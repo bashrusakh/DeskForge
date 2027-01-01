@@ -322,7 +322,7 @@ test('organizations view uses shared primitives, keeps management APIs org-free 
   assert.match(view, /if \(deleteDialog\.submitting \|\| !deleteConfirmMatch\.value\) return/)
   assert.match(view, /organizationDeleteNameMatches\(deleteDialog\.name, deleteDialog\.typedName\)/)
   assert.match(view, /:disabled="deleteDialog\.submitting \|\| !deleteConfirmMatch"/)
-  assert.match(view, /rowActions\(row\)/)
+  assert.match(view, /organizationRowActions\(row\)/)
   assert.match(view, /organizationRowActionIds\(row\)/)
   assert.match(view, /T\(ORGANIZATION_ACTION_LABEL_KEYS\[action\]\)/)
   assert.match(view, /row\.status !== ORGANIZATION_STATUS_DISABLED/)

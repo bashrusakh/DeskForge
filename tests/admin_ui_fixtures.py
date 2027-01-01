@@ -232,27 +232,36 @@ def metrics_fixture():
                          "error": "hbbr metrics unavailable"},
     })
 
-def product_fixture(id_server="old.example", generation="generation-1"):
+def product_fixture(id_server="old.example", generation="generation-1", organizations_enabled=False):
     def setting(name, value, locked=False):
         return {"name": name, "value": value, "desired": value, "source": "deployment" if locked else "env",
                 "desired_source": "deployment" if locked else "env", "fallback": value,
                 "fallback_source": "env", "locked": locked, "saved": False, "pending": False}
+    settings = [
+        setting("admin.title", "DeskForge"),
+        setting("app.web-client", 1),
+        setting("app.show-swagger", 1),
+        setting("rustdesk.id-server", id_server),
+        setting("rustdesk.ws-proxy", True),
+        setting("rustdesk.ws-host", ""),
+        setting("rustdesk.public-api-server", "https://desk.example", True),
+        setting("proxy.enable", False),
+        setting("proxy.host", "http://proxy.example:3128"),
+        setting("ldap.enable", False),
+        setting("ldap.bind-password", False),
+        setting("ldap.user.filter", "(objectClass=person)"),
+        setting("ldap.user.username", "uid"),
+    ]
+    # The flag-on server catalog exposes the organization-admin MFA switch and
+    # the registration row whose effective help becomes ProductRegistrationOrgClosed.
+    # Flag-off payloads stay byte-compatible with the historical fixture.
+    if organizations_enabled is True:
+        settings.extend([
+            setting("app.register", False),
+            setting("app.require-org-admin-mfa", False),
+        ])
     return {
-        "settings": [
-            setting("admin.title", "DeskForge"),
-            setting("app.web-client", 1),
-            setting("app.show-swagger", 1),
-            setting("rustdesk.id-server", id_server),
-            setting("rustdesk.ws-proxy", True),
-            setting("rustdesk.ws-host", ""),
-            setting("rustdesk.public-api-server", "https://desk.example", True),
-            setting("proxy.enable", False),
-            setting("proxy.host", "http://proxy.example:3128"),
-            setting("ldap.enable", False),
-            setting("ldap.bind-password", False),
-            setting("ldap.user.filter", "(objectClass=person)"),
-            setting("ldap.user.username", "uid"),
-        ],
+        "settings": settings,
         "generation": generation, "restart_available": True, "domain": "",
     }
 
@@ -297,7 +306,7 @@ def mock_sidebar_api(route, *, swagger=0, route_names=None, web_client=0, role=N
         "config/app": {"web_client": web_client, "show_swagger": swagger},
         "config/server": {},
         "config/all": {"id_server": "old.example", "key": "public-key"},
-        "config/product_settings": product_fixture(),
+        "config/product_settings": product_fixture(organizations_enabled=organizations_enabled is True),
         "user/2fa": {"enabled": True, "required": True, "configured": True},
         "dashboard/stats": dict.fromkeys(("total_peers", "online_peers", "offline_peers",
                                          "unknown_peers", "total_users", "total_groups",
@@ -534,7 +543,9 @@ ORG_DISABLED_ID = 5
 ORG_EXTRA_ID = 6
 ORG_ADMIN_USER_ID = 101
 ORG_MEMBER_USER_ID = 102
+ORG_OPERATOR_USER_ID = 105
 ORG_SECONDARY_ADMIN_ID = 106
+ORG_AUDITOR_USER_ID = 107
 GLOBAL_ADMIN_USER_ID = 1
 
 # Display locale tags and backend catalog filenames stay paired here.
@@ -546,13 +557,52 @@ ORG_PORTAL_ROUTE_NAMES = [
     "OrgLicense", "OrgAudit", "OrgDevices", "OrgDeviceGroups",
 ]
 ORG_ADMIN_ROUTE_NAMES = SELF_SERVICE_ROUTE_NAMES + ORG_PORTAL_ROUTE_NAMES
+ORG_OPERATOR_ROUTE_NAMES = SELF_SERVICE_ROUTE_NAMES + [
+    "OrgHome", "OrgUsers", "OrgLicense", "OrgDevices", "OrgDeviceGroups",
+]
+ORG_AUDITOR_ROUTE_NAMES = SELF_SERVICE_ROUTE_NAMES + [
+    "OrgHome", "OrgUsers", "OrgLicense", "OrgAudit", "OrgDevices", "OrgDeviceGroups",
+]
 ORG_MEMBER_ROUTE_NAMES = list(SELF_SERVICE_ROUTE_NAMES)
+
+# Mirrors api/model/organization_permissions.go canonical order.
+ORG_ALL_PERMISSIONS = [
+    "org.read", "org.license.read", "org.users.read", "org.users.create",
+    "org.users.update", "org.users.delete", "org.users.password_reset", "org.roles.assign",
+    "org.devices.read", "org.devices.update", "org.devices.assign", "org.devices.delete",
+    "org.groups.read", "org.groups.manage", "org.audit.read",
+]
+ORG_OPERATOR_PERMISSIONS = [
+    "org.read", "org.license.read", "org.users.read", "org.devices.read",
+    "org.devices.update", "org.devices.assign", "org.devices.delete",
+    "org.groups.read", "org.groups.manage",
+]
+ORG_AUDITOR_PERMISSIONS = [
+    "org.read", "org.license.read", "org.users.read", "org.devices.read",
+    "org.groups.read", "org.audit.read",
+]
+ORG_MEMBER_PERMISSIONS = []
+ORG_ROLES = ["org_admin", "org_operator", "org_auditor", "org_member"]
 
 ORG_ACTOR_DEFINITIONS = {
     "org_admin": {
         "id": ORG_ADMIN_USER_ID, "username": "org.admin", "role": "self-service",
         "route_names": ORG_ADMIN_ROUTE_NAMES, "organizations_enabled": True,
         "organization_id": ORG_DEFAULT_ID, "org_role": "org_admin",
+        "org_permissions": list(ORG_ALL_PERMISSIONS),
+        "org_assignable_roles": list(ORG_ROLES),
+    },
+    "org_operator": {
+        "id": ORG_OPERATOR_USER_ID, "username": "org.operator", "role": "self-service",
+        "route_names": ORG_OPERATOR_ROUTE_NAMES, "organizations_enabled": True,
+        "organization_id": ORG_DEFAULT_ID, "org_role": "org_operator",
+        "org_permissions": list(ORG_OPERATOR_PERMISSIONS),
+    },
+    "org_auditor": {
+        "id": ORG_AUDITOR_USER_ID, "username": "org.auditor", "role": "self-service",
+        "route_names": ORG_AUDITOR_ROUTE_NAMES, "organizations_enabled": True,
+        "organization_id": ORG_DEFAULT_ID, "org_role": "org_auditor",
+        "org_permissions": list(ORG_AUDITOR_PERMISSIONS),
     },
     "org_member": {
         "id": ORG_MEMBER_USER_ID, "username": "alice", "role": "self-service",
@@ -562,6 +612,7 @@ ORG_ACTOR_DEFINITIONS = {
     "global_admin": {
         "id": GLOBAL_ADMIN_USER_ID, "username": "global.admin", "role": "admin",
         "route_names": ["*"], "organizations_enabled": True,
+        "org_assignable_roles": list(ORG_ROLES),
     },
     "operator": {
         "id": 2, "username": "operator", "role": "operator",
@@ -601,6 +652,10 @@ def org_actor_principal(actor="org_admin", *, token=ORG_TEST_TOKEN, **overrides)
             principal["organization_id"] = definition["organization_id"]
         if definition.get("org_role"):
             principal["org_role"] = definition["org_role"]
+        if definition.get("org_permissions"):
+            principal["org_permissions"] = list(definition["org_permissions"])
+        if definition.get("org_assignable_roles"):
+            principal["org_assignable_roles"] = list(definition["org_assignable_roles"])
     principal.update(overrides)
     return principal
 
@@ -679,6 +734,20 @@ def org_organizations_fixture():
         {"id": ORG_EXTRA_ID, "name": "Gamma Labs", "status": 1, "seat_limit": 10,
          "created_at": "2026-01-01T09:20:00Z", "updated_at": "2026-01-01T09:20:00Z"},
     ])
+
+
+def org_management_organizations_fixture():
+    """Twelve organizations (enabled/disabled) for management-screen pagination."""
+    rows = org_organizations_fixture()
+    for index in range(7, 14):
+        rows.append({
+            "id": index, "name": f"Clinic Network {index:02d}",
+            "status": 0 if index in (8, 11, 13) else 1,
+            "seat_limit": 0 if index == 7 else index % 5,
+            "created_at": f"2026-01-01T09:{index:02d}:00Z",
+            "updated_at": f"2026-01-02T09:{index:02d}:00Z",
+        })
+    return copy.deepcopy(rows)
 
 
 def _org_member(org_id, user_id, username, nickname, org_role="org_member",
@@ -959,14 +1028,31 @@ class OrgMockAPI:
 
     def __init__(self, actor="org_admin", *, license_state="valid",
                  organizations=None, organization_page_cap=None,
-                 login_requires_mfa=False, mfa_code="123456",
+                 login_requires_mfa=False, login_enrollment_required=False,
+                 mfa_code="123456", mfa_status=None, disabled_login_users=None,
+                 login_password="fixture-password", need_captcha=False,
                  login_ops=None, allow_register=False, auto_oidc=False,
                  oidc_auth_url="https://idp.example.test/authorize?state=org-oidc-state",
                  oidc_auth_code="org-oidc-state", fail=None, override=None,
                  token=ORG_TEST_TOKEN):
         self.token = token
         self.principal = {}
+        self.mfa_statuses = {
+            "admin": {"enabled": True, "required": True, "configured": True},
+            "org_admin": {"enabled": True, "required": True, "configured": True},
+            "org_operator": {"enabled": False, "required": False, "configured": True},
+            "org_auditor": {"enabled": False, "required": False, "configured": True},
+            "org_member": {"enabled": False, "required": False, "configured": True},
+            "other": {"enabled": False, "required": False, "configured": True},
+        }
         self.set_actor(actor)
+        if isinstance(mfa_status, dict) and mfa_status:
+            if any(isinstance(value, dict) for value in mfa_status.values()):
+                for subject, value in mfa_status.items():
+                    if isinstance(value, dict):
+                        self.set_mfa_status(value, subject=subject)
+            else:
+                self.set_mfa_status(mfa_status)
         self.organizations = copy.deepcopy(
             organizations if organizations is not None else org_organizations_fixture())
         self.organization_page_cap = organization_page_cap
@@ -987,9 +1073,17 @@ class OrgMockAPI:
         self.audit_conns = org_audit_conns_fixture()
         self.audit_files = org_audit_files_fixture()
         self.server_audits = org_server_audit_fixture()
+        self.audit_events = []
         self.login_requires_mfa = login_requires_mfa
+        self.login_enrollment_required = login_enrollment_required
+        self.login_enrollment_completed = False
+        self.login_enrollment_challenge = "org-mfa-enrollment"
+        self.login_enrollment_proof = "org-enrollment-proof"
         self.mfa_code = mfa_code
         self.login_challenge = "org-mfa-challenge"
+        self.login_password = login_password
+        self.disabled_login_users = set(disabled_login_users or [])
+        self.need_captcha = need_captcha
         self.login_ops = list(login_ops or [])
         self.allow_register = allow_register
         self.auto_oidc = auto_oidc
@@ -1023,6 +1117,26 @@ class OrgMockAPI:
             if email_usage:
                 license_data["usage"]["users"] = email_usage
         return license_data
+
+    def _mfa_subject_key(self):
+        principal = self.principal
+        if principal.get("role") == "admin":
+            return "admin"
+        if principal.get("organizations_enabled") is True and principal.get("role") == "self-service":
+            role = principal.get("org_role")
+            if role in ("org_admin", "org_operator", "org_auditor", "org_member"):
+                return role
+        return "other"
+
+    def set_mfa_status(self, status, *, subject=None):
+        key = subject if subject is not None else self._mfa_subject_key()
+        current = dict(self.mfa_statuses.get(key, self.mfa_statuses["other"]))
+        current.update(status or {})
+        self.mfa_statuses[key] = current
+
+    def _mfa_status_for_current(self):
+        key = self._mfa_subject_key()
+        return copy.deepcopy(self.mfa_statuses.get(key, self.mfa_statuses["other"]))
 
     def set_actor(self, actor, *, token=None):
         if token is not None:
@@ -1059,19 +1173,212 @@ class OrgMockAPI:
         return (self.principal.get("role") == "admin" and
                 self.principal.get("organizations_enabled") is True)
 
-    def _is_org_admin(self):
-        return (self.principal.get("role") == "self-service" and
-                self.principal.get("org_role") == "org_admin" and
-                self.principal.get("organizations_enabled") is True)
-
     def _organizations_enabled(self):
         return self.principal.get("organizations_enabled") is True
+
+    def _org_permissions(self):
+        if not self._organizations_enabled():
+            return []
+        principal = self.principal
+        if isinstance(principal.get("org_permissions"), list):
+            return [value for value in principal["org_permissions"] if isinstance(value, str)]
+        role = principal.get("org_role")
+        if role == "org_admin":
+            return list(ORG_ALL_PERMISSIONS)
+        if role == "org_operator":
+            return list(ORG_OPERATOR_PERMISSIONS)
+        if role == "org_auditor":
+            return list(ORG_AUDITOR_PERMISSIONS)
+        return []
+
+    def _is_org_principal(self):
+        return (self._organizations_enabled() and
+                self.principal.get("role") == "self-service" and
+                self.principal.get("org_role") in ORG_ROLES and
+                _positive_int(self.principal.get("organization_id")) is not None and
+                bool(self._org_permissions()))
+
+    def _can_org_permission(self, permission):
+        if self._is_global_admin():
+            return True
+        return self._organizations_enabled() and permission in self._org_permissions()
+
+    @staticmethod
+    def _required_org_permission(rel, method):
+        if rel in ("org/current", "org/dashboard"):
+            return "org.read"
+        if rel == "org/license":
+            return "org.license.read"
+        if rel == "org/users":
+            return "org.users.read"
+        if rel.startswith("org/users/detail/"):
+            return "org.users.read"
+        if rel == "org/users/create":
+            return "org.users.create"
+        if rel in ("org/users/update", "org/users/status"):
+            return "org.users.update"
+        if rel == "org/users/delete":
+            return "org.users.delete"
+        if rel == "org/users/changePwd":
+            return "org.users.password_reset"
+        if rel in ("org/group/list", "org/device_group/list") or rel.startswith("org/device_group/detail/"):
+            return "org.groups.read"
+        if rel in ("org/device_group/create", "org/device_group/update", "org/device_group/delete"):
+            return "org.groups.manage"
+        if rel == "org/peer/list" or rel.startswith("org/peer/detail/"):
+            return "org.devices.read"
+        if rel == "org/peer/status":
+            return "org.devices.update"
+        if rel == "org/peer/assign":
+            return "org.devices.assign"
+        if rel == "org/peer/delete":
+            return "org.devices.delete"
+        if rel in ("org/login_log/list", "org/audit_conn/list",
+                   "org/audit_file/list", "org/server_audit/list"):
+            return "org.audit.read"
+        return None
 
     def _find_org(self, org_id):
         for org in self.organizations:
             if int(org["id"]) == int(org_id):
                 return org
         return None
+
+    @staticmethod
+    def _trimmed_org_name(value):
+        return value.strip() if isinstance(value, str) else ""
+
+    @staticmethod
+    def _is_valid_seat_limit(value):
+        return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+    def _record_organization_audit(self, action, org_id, object_id, context=""):
+        now = "2026-01-10T10:00:00Z"
+        entry = {
+            "id": max([int(row.get("id") or 0) for row in self.server_audits] + [0]) + 1,
+            "organization_id": int(org_id),
+            "operator_user_id": self.principal.get("id") or GLOBAL_ADMIN_USER_ID,
+            "operator_name": self.principal.get("username") or "global.admin",
+            "action": action,
+            "object_id": str(object_id),
+            "result": "success",
+            "context": context,
+            "created_at": now,
+            "updated_at": now,
+        }
+        self.server_audits.append(entry)
+        self.audit_events.append({
+            "action": action,
+            "organization_id": int(org_id),
+            "object_id": str(object_id),
+            "context": context,
+        })
+
+    def _dispatch_organization_management(self, route, method, rel, query, body):
+        if not self._is_global_admin():
+            self.violations.append(
+                f"{rel} called by non-global {self.principal.get('role')}/{self.principal.get('org_role')}")
+            return self._error(route, 403, "NoAccess")
+        if rel == "organization/list" and method == "GET":
+            return self._success(route, self._list_organizations(query))
+        if rel.startswith("organization/detail/") and method == "GET":
+            org_id = _positive_int(rel.rsplit("/", 1)[-1])
+            org = self._find_org(org_id) if org_id is not None else None
+            if org is None:
+                return self._error(route, 101, "Item not found.")
+            return self._success(route, copy.deepcopy(org))
+        if rel == "organization/create" and method == "POST":
+            data = body if isinstance(body, dict) else {}
+            name = self._trimmed_org_name(data.get("name"))
+            if not name:
+                return self._error(route, 101, "organization name is required")
+            if len(name) > 128:
+                return self._error(route, 101, "organization name must be at most 128 characters")
+            seat_limit = data.get("seat_limit", 0)
+            if not self._is_valid_seat_limit(seat_limit):
+                return self._error(route, 101, "seat_limit must not be negative")
+            now = "2026-01-10T10:00:00Z"
+            new_id = max([int(org["id"]) for org in self.organizations] + [1]) + 1
+            created = {
+                "id": new_id, "name": name, "status": 1, "seat_limit": seat_limit,
+                "created_at": now, "updated_at": now,
+            }
+            self.organizations.append(created)
+            self.members[new_id] = []
+            self.groups[new_id] = []
+            self.device_groups[new_id] = []
+            self.peers[new_id] = []
+            self.licenses[new_id] = self._license_for_org(created, "valid")
+            self._record_organization_audit(
+                "organization_create", new_id, new_id, f"seat_limit={seat_limit}")
+            return self._success(route, copy.deepcopy(created))
+        if rel == "organization/update" and method == "POST":
+            data = body if isinstance(body, dict) else {}
+            org_id = data.get("id")
+            if isinstance(org_id, bool) or not isinstance(org_id, int) or org_id <= 0:
+                return self._error(route, 101, "organization id is required")
+            org = self._find_org(org_id)
+            if org is None:
+                return self._error(route, 101, "Item not found.")
+            updates = {}
+            if "name" in data and data.get("name") is not None:
+                name = self._trimmed_org_name(data.get("name"))
+                if not name:
+                    return self._error(route, 101, "organization name is required")
+                if len(name) > 128:
+                    return self._error(route, 101, "organization name must be at most 128 characters")
+                updates["name"] = name
+            if "seat_limit" in data and data.get("seat_limit") is not None:
+                seat_limit = data.get("seat_limit")
+                if not self._is_valid_seat_limit(seat_limit):
+                    return self._error(route, 101, "seat_limit must not be negative")
+                updates["seat_limit"] = seat_limit
+            if "status" in data and data.get("status") is not None:
+                status = data.get("status")
+                if isinstance(status, bool) or status not in (0, 1):
+                    return self._error(route, 101, "organization status must be 0 or 1")
+                updates["status"] = int(status)
+            if not updates:
+                return self._error(route, 101, "no organization fields to update")
+            org.update(updates)
+            org["updated_at"] = "2026-01-10T10:00:00Z"
+            summary = " ".join(f"{key}={value}" for key, value in sorted(updates.items()))
+            self._record_organization_audit("organization_update", org_id, org_id, summary)
+            return self._success(route, copy.deepcopy(org))
+        if rel == "organization/disable" and method == "POST":
+            data = body if isinstance(body, dict) else {}
+            org_id = data.get("id")
+            if isinstance(org_id, bool) or not isinstance(org_id, int) or org_id <= 0:
+                return self._error(route, 101, "organization id is required")
+            org = self._find_org(org_id)
+            if org is None:
+                return self._error(route, 101, "Item not found.")
+            org["status"] = 0
+            org["updated_at"] = "2026-01-10T10:00:00Z"
+            self._record_organization_audit("organization_disable", org_id, org_id, "status=disabled")
+            return self._success(route, copy.deepcopy(org))
+        if rel == "organization/delete" and method == "POST":
+            data = body if isinstance(body, dict) else {}
+            org_id = data.get("id")
+            if isinstance(org_id, bool) or not isinstance(org_id, int) or org_id <= 0:
+                return self._error(route, 101, "organization id is required")
+            org = self._find_org(org_id)
+            if org is None:
+                return self._error(route, 101, "Item not found.")
+            if org.get("status") != 0:
+                return self._error(route, 101, "organization must be disabled before deletion")
+            lowest_id = min(int(entry["id"]) for entry in self.organizations)
+            if int(org["id"]) == lowest_id:
+                return self._error(route, 101, "default organization cannot be deleted")
+            if (self.members.get(org_id) or self.peers.get(org_id) or
+                    self.device_groups.get(org_id) or self.groups.get(org_id)):
+                return self._error(route, 101, "organization is not empty")
+            self.organizations = [entry for entry in self.organizations if int(entry["id"]) != org_id]
+            for store in (self.members, self.groups, self.device_groups, self.peers, self.licenses):
+                store.pop(org_id, None)
+            self._record_organization_audit("organization_delete", 0, org_id)
+            return self._success(route, None)
+        return self._error(route, 404, "Unexpected test API", status=404)
 
     def _success(self, route, data):
         route.fulfill(json={"code": 0, "data": data})
@@ -1141,16 +1448,17 @@ class OrgMockAPI:
                 self._error(route, 403, "NoAccess")
                 return None
             return org_id
-        if self._is_org_admin():
+        if self._is_org_principal():
             if "org_id" in query:
-                self.violations.append(f"org_admin {rel} sent org_id")
+                self.violations.append(f"{self.principal.get('org_role')} {rel} sent org_id")
             org_id = _positive_int(self.principal.get("organization_id"))
             org = self._find_org(org_id) if org_id is not None else None
             if not org or org.get("status") != 1:
                 self._error(route, 403, "NoAccess")
                 return None
             return org_id
-        self.violations.append(f"unexpected organization request {rel} for role {self.principal.get('role')}")
+        self.violations.append(
+            f"unexpected organization request {rel} for role {self.principal.get('role')}/{self.principal.get('org_role')}")
         self._error(route, 403, "NoAccess")
         return None
 
@@ -1482,11 +1790,66 @@ class OrgMockAPI:
             })
         return self._error(route, 404, "Unexpected test API", status=404)
 
+    def _license_mutation_blocked(self, org_id, rel, method):
+        if method != "POST":
+            return False
+        # Mirrors api/http/router/admin.go and peer_assignment.go under the
+        # approved Q10-A expiry scope: user mutations, device-group create and
+        # peer assign reject with 402 while reads and remediation stay open.
+        gated = {
+            "org/users/create", "org/users/update", "org/users/status",
+            "org/users/delete", "org/users/changePwd", "org/device_group/create",
+            "org/peer/assign",
+        }
+        if rel not in gated:
+            return False
+        license_data = self.licenses.get(org_id) or {}
+        return license_data.get("enforced") is True and license_data.get("state") == "expired"
+
     def _dispatch_org(self, route, method, rel, query, body):
         org_id = self._resolve_org_scope(route, rel, query)
         if org_id is None:
             return
+        permission = self._required_org_permission(rel, method)
+        if permission is not None and not self._can_org_permission(permission):
+            self.violations.append(
+                f"{self.principal.get('org_role') or self.principal.get('role')} {rel} missing {permission}")
+            self._error(route, 403, "NoAccess")
+            return
+        if self._license_mutation_blocked(org_id, rel, method):
+            self._error(route, 402, "license expired")
+            return
         self._org_dispatch(route, method, rel, query, body, org_id)
+
+    def _login_actor(self, username):
+        if self.principal.get("username") == username:
+            return None, self.principal
+        for name, definition in ORG_ACTOR_DEFINITIONS.items():
+            if definition.get("username") == username:
+                return name, definition
+        return None, None
+
+    def _login_success_payload(self, actor_name, definition):
+        if actor_name is None:
+            return copy.deepcopy(definition)
+        return org_actor_principal(actor_name, token=self.token)
+
+    def _login_failure(self, route, username, password):
+        actor_name, actor_def = self._login_actor(username)
+        if actor_def is None or password != self.login_password:
+            self._error(route, 101, "UsernameOrPasswordError")
+            return True
+        if username in self.disabled_login_users:
+            self._error(route, 101, "UserDisabled")
+            return True
+        if actor_def.get("organizations_enabled") is True:
+            org_id = _positive_int(actor_def.get("organization_id"))
+            if org_id is not None:
+                org = self._find_org(org_id)
+                if org is None or org.get("status") != 1:
+                    self._error(route, 101, "organization is disabled")
+                    return True
+        return False
 
     def __call__(self, route):
         request = route.request
@@ -1511,32 +1874,61 @@ class OrgMockAPI:
             return
         if rel in self.override:
             return self._success(route, copy.deepcopy(self.override[rel]))
-        if rel == "organization/list":
-            if not self._is_global_admin():
-                self.violations.append(f"organization/list called by {self.principal.get('role')}")
-                return self._error(route, 403, "NoAccess")
-            return self._success(route, self._list_organizations(query))
+        if rel in ("organization/list",) or rel.startswith("organization/"):
+            return self._dispatch_organization_management(route, method, rel, query, body)
         if rel.startswith("org/"):
             return self._dispatch_org(route, method, rel, query, body)
         if rel == "user/current":
             return self._success(route, self._login_payload())
+        if rel == "user/2fa" and method == "GET":
+            return self._success(route, self._mfa_status_for_current())
         if rel == "user/myOauth":
             return self._success(route, [])
         if rel == "login-options":
             return self._success(route, {
                 "ops": list(self.login_ops), "disable_pwd": False,
-                "register": self.allow_register, "need_captcha": False,
+                "register": bool(self.allow_register and not self._organizations_enabled()),
+                "need_captcha": self.need_captcha,
                 "auto_oidc": self.auto_oidc,
             })
         if rel == "login" and method == "POST":
-            if self.login_requires_mfa:
+            data = body if isinstance(body, dict) else {}
+            username = str(data.get("username") or "")
+            password = str(data.get("password") or "")
+            if self.need_captcha and not str(data.get("captcha") or "").strip():
+                return self._error(route, 101, "CaptchaError")
+            if self._login_failure(route, username, password):
+                return
+            if self.login_enrollment_required and not self.login_enrollment_completed:
+                return self._success(route, {
+                    "mfa_required": True,
+                    "challenge": self.login_enrollment_challenge,
+                    "enrollment": {
+                        "qr": "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
+                        "secret": "JBSWY3DPEHPK3PXP",
+                        "proof": self.login_enrollment_proof,
+                    },
+                })
+            if self.login_requires_mfa or self.login_enrollment_required:
                 return self._success(route, {
                     "mfa_required": True, "challenge": self.login_challenge,
                 })
-            return self._success(route, self._login_payload())
+            actor_name, actor_def = self._login_actor(username)
+            return self._success(route, self._login_success_payload(actor_name, actor_def))
         if rel == "login/2fa" and method == "POST":
-            data = body or {}
+            data = body if isinstance(body, dict) else {}
+            if (self.login_enrollment_required and
+                    data.get("challenge") == self.login_enrollment_challenge):
+                if (data.get("code") == self.mfa_code and
+                        data.get("proof") == self.login_enrollment_proof):
+                    self.login_enrollment_completed = True
+                    return self._success(route, {
+                        "recovery_codes": [f"recovery-code-{index:02d}" for index in range(1, 11)],
+                    })
+                return self._error(route, 101, "Invalid or expired setup; sign in again if necessary")
             if data.get("challenge") == self.login_challenge and data.get("code") == self.mfa_code:
+                if self.login_enrollment_required and not self.login_enrollment_completed:
+                    return self._error(route, 101, "Invalid verification")
                 return self._success(route, self._login_payload())
             return self._error(route, 400, "Invalid authentication code")
         if rel == "oidc/auth" and method == "POST":
