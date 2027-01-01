@@ -2315,6 +2315,15 @@
   "MFAAdminRequired": {
     "One": "管理员必须启用双重身份验证。"
   },
+  "MFAEnrollmentRequired": {
+    "One": "您的账户需要启用双重身份验证。"
+  },
+  "MFAOrgAdminRequired": {
+    "One": "组织管理员必须启用双重身份验证，且在此策略生效期间无法禁用。"
+  },
+  "MFAOrgAdminEnrollmentUnavailable": {
+    "One": "双重身份验证注册不可用：服务器未配置加密密钥。"
+  },
   "MFAManualSecret": {
     "One": "手动输入验证器密钥"
   },
@@ -2323,6 +2332,9 @@
   },
   "MFAAdminPolicyOff": {
     "One": "管理员强制双重身份验证已关闭。若要对所有管理员强制启用，请配置 HTTPS 和加密密钥，然后在服务器上设置 RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true。"
+  },
+  "MFAOrgAdminPolicyOff": {
+    "One": "组织管理员强制双重身份验证已关闭。若要在启用组织功能时为所有组织管理员强制启用，请配置 HTTPS 和加密密钥，然后在服务器上设置 RUSTDESK_API_APP_REQUIRE_ORG_ADMIN_MFA=true。"
   },
   "MFAAccountNotEnabled": {
     "One": "您的管理员账户尚未启用双重身份验证。请在个人资料中设置。"
@@ -2618,11 +2630,20 @@
   "ProductRegistrationHelp": {
     "One": "允许用户自行创建账户。"
   },
+  "ProductRegistrationOrgClosed": {
+    "One": "启用组织功能时，公开自助注册已关闭。新账户由组织管理员创建，或通过 LDAP 或 OAuth 预配到默认组织。"
+  },
   "ProductAdminMFA": {
     "One": "强制管理员双重验证"
   },
   "ProductAdminMFAHelp": {
     "One": "管理员须注册第二因素；请确保已配置 HTTPS 和加密密钥。"
+  },
+  "ProductOrgAdminMFA": {
+    "One": "强制组织管理员双重验证"
+  },
+  "ProductOrgAdminMFAHelp": {
+    "One": "启用组织功能时，组织管理员必须注册第二因素；请确保已配置 HTTPS 和加密密钥。"
   },
   "ProductCaptcha": {
     "One": "验证码阈值"

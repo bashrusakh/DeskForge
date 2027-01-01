@@ -6,15 +6,16 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import vm from 'node:vm'
+import { mfaPolicySubject } from '../src/utils/mfaPolicy.ts'
 
 const source = readFileSync(new URL('../src/components/MfaSettings.vue', import.meta.url), 'utf8')
 const script = new Bun.Transpiler({ loader: 'ts' })
   .transformSync(source.match(/<script setup[^>]*>([\s\S]*?)<\/script>/)[1])
   .replace(/^import .*$/gm, '')
 
-const EXPORTED = '({ setup, enable, regenerate, disable, status, enrollment, code, recovery, recoveryDialog, enrollDialog })'
+const EXPORTED = '({ setup, enable, regenerate, disable, status, enrollment, code, recovery, recoveryDialog, enrollDialog, requiredAlertKey })'
 
-function fixture (responses = {}) {
+function fixture (responses = {}, identity = { id: 1, role: 'admin', organizations_enabled: false, org_role: '' }) {
   const calls = []
   const mounted = []
   const record = name => async (...args) => {
@@ -24,9 +25,12 @@ function fixture (responses = {}) {
   }
   const context = {
     ref: value => ({ value }),
+    computed: getter => ({ get value() { return getter() } }),
     onMounted: fn => mounted.push(fn),
     onBeforeUnmount: () => {},
     onBeforeRouteLeave: () => {},
+    useUserStore: () => identity,
+    mfaPolicySubject,
     T: value => value,
     window: {
       addEventListener: () => {},
@@ -44,7 +48,7 @@ function fixture (responses = {}) {
   }
   vm.createContext(context)
   const api = vm.runInContext(script + '\n;' + EXPORTED, context)
-  return { api, calls, mounted }
+  return { api, calls, mounted, identity }
 }
 
 const named = (calls, name) => calls.filter(call => call.name === name)
@@ -110,4 +114,18 @@ test('disabling the factor signs the account out', async () => {
   assert.equal(named(calls, 'userMfaDisable').length, 1)
   assert.equal(named(calls, 'removeToken').length, 1)
   assert.equal(named(calls, 'reload').length, 1)
+})
+
+test('required policy message follows the account role', () => {
+  const admin = fixture({}, { id: 1, role: 'admin', organizations_enabled: false, org_role: '' })
+  const orgAdmin = fixture({}, { id: 2, role: 'self-service', organizations_enabled: true, org_role: 'org_admin' })
+  assert.equal(admin.api.requiredAlertKey.value, 'MFAAdminRequired')
+  assert.equal(orgAdmin.api.requiredAlertKey.value, 'MFAOrgAdminRequired')
+})
+
+test('required policy shows the role alert and hides the disable control', () => {
+  const template = source.slice(0, source.indexOf('<script'))
+  assert.match(template, /<el-alert v-if="status\.required" :title="T\(requiredAlertKey\)" type="info" :closable="false" \/>/)
+  assert.match(template, /<el-button v-if="!status\.required"[^>]*>\{\{ T\('MFADisable'\) \}\}<\/el-button>/)
+  assert.match(template, /<el-button v-if="!status\.enabled"[^>]*>\{\{ T\('MFAEnable'\) \}\}<\/el-button>/)
 })

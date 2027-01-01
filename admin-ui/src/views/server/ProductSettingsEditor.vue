@@ -38,12 +38,12 @@
                     <div class="setting-heading">
                       <label :for="'product-' + field.name" class="setting-label">{{ T(field.label) }}</label>
                       <info-hint :label="T(field.label) + ': ' + T('ProductFieldDetails')">
-                        <span v-if="!criticalHelp.has(field.name)">{{ T(field.help) }}</span>
+                        <span v-if="!criticalHelp.has(field.name)">{{ T(helpKey(field)) }}</span>
                         <span>{{ T('ProductDesiredSource', { value: T(sourceLabels[rows[field.name].desired_source || ''] || 'ProductSourceDefault') }) }}</span>
                         <span v-if="rows[field.name].pending">{{ T('ProductActiveSource', { value: T(sourceLabels[rows[field.name].source || ''] || 'ProductSourceDefault') }) }}</span>
                       </info-hint>
                     </div>
-                    <span v-if="criticalHelp.has(field.name)" class="setting-hint">{{ T(field.help) }}</span>
+                    <span v-if="criticalHelp.has(field.name)" class="setting-hint">{{ T(helpKey(field)) }}</span>
                     <span v-if="rows[field.name].locked" class="setting-hint">{{ T('ProductSourceLocked') }}</span>
                     <span v-else-if="rows[field.name].saved" class="setting-hint">{{ T('ProductSourceOverride') }}</span>
                     <span v-if="isDirty(field, rows[field.name], drafts)" class="setting-hint">{{ T('ProductDraftField') }}</span>
@@ -151,7 +151,7 @@ import PageSection from '@/components/ui/PageSection.vue'
 import InfoHint from '@/components/ui/InfoHint.vue'
 import AppTabs from '@/components/ui/AppTabs.vue'
 import CellText from '@/components/ui/CellText.vue'
-import { settingTabs, settingFields, sourceLabels, draftValue, requestValue, isDirty, validDraft, visibleField, attentionCount, attentionLabel, type SettingDrafts, type SettingField, type SettingGroup, type SettingRow, type SettingTab } from './productSettings.ts'
+import { settingTabs, settingFields, sourceLabels, draftValue, requestValue, isDirty, validDraft, visibleField, fieldHelpKey, attentionCount, attentionLabel, type SettingDrafts, type SettingField, type SettingGroup, type SettingRow, type SettingTab } from './productSettings.ts'
 
 import { keepFocusIn, restoreFocusWhenLost, triggeredWithFocus, type FocusElement } from '@/utils/focus.ts'
 
@@ -198,11 +198,13 @@ const tabs = settingTabs
 const activeGroup = ref(tabs[0].title)
 const criticalHelp = new Set([
   'rustdesk.id-server', 'rustdesk.api-server', 'rustdesk.ws-host', 'gin.trust-proxy', 'app.show-swagger', 'app.register',
-  'app.require-admin-mfa', 'app.captcha-threshold', 'app.ban-threshold', 'proxy.host',
+  'app.require-admin-mfa', 'app.require-org-admin-mfa', 'app.captcha-threshold', 'app.ban-threshold', 'proxy.host',
   'ldap.enable', 'ldap.url', 'ldap.base-dn', 'ldap.bind-dn', 'ldap.bind-password', 'ldap.user.allow-group',
   'ldap.user.admin-group', 'ldap.user.sync', 'ldap.user.enable-attr-value',
   'rustdesk.public-relay-server',
 ])
+const userStore = useUserStore()
+const helpKey = (field: SettingField): string => fieldHelpKey(field, userStore.organizations_enabled)
 const display = useDisplayTime()
 const formatTlsExpiry = (value: string): string => display.formatDateTime(value, { fallback: '—' })
 const snapshot = ref<SettingsSnapshot | null>(null)
@@ -392,7 +394,7 @@ async function signInAgain () {
     } catch (_) { return }
   }
   busy.value = true
-  await useUserStore().logout()
+  await userStore.logout()
   window.location.reload()
 }
 

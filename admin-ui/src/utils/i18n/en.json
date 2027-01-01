@@ -2431,6 +2431,15 @@
   "MFAAdminRequired": {
     "One": "Two-factor authentication is required for administrators."
   },
+  "MFAEnrollmentRequired": {
+    "One": "Two-factor authentication is required for your account."
+  },
+  "MFAOrgAdminRequired": {
+    "One": "Two-factor authentication is required for organization administrators and cannot be disabled while this policy applies."
+  },
+  "MFAOrgAdminEnrollmentUnavailable": {
+    "One": "Two-factor enrollment is unavailable because the server encryption key is not configured."
+  },
   "MFAManualSecret": {
     "One": "Manual authenticator secret"
   },
@@ -2439,6 +2448,9 @@
   },
   "MFAAdminPolicyOff": {
     "One": "Administrator 2FA enforcement is disabled. To require it for every administrator, configure HTTPS and the encryption key, then set RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true on the server."
+  },
+  "MFAOrgAdminPolicyOff": {
+    "One": "Organization administrator 2FA enforcement is disabled. To require it for every organization administrator while organizations are enabled, configure HTTPS and the encryption key, then set RUSTDESK_API_APP_REQUIRE_ORG_ADMIN_MFA=true on the server."
   },
   "MFAAccountNotEnabled": {
     "One": "Your administrator account does not have 2FA enabled. Set it up in your profile."
@@ -2632,11 +2644,20 @@
   "ProductRegistrationHelp": {
     "One": "Allow new accounts to register without manual creation."
   },
+  "ProductRegistrationOrgClosed": {
+    "One": "Public self-registration is closed while organizations are enabled. New accounts are created by an organization administrator or provisioned by LDAP or OAuth into the default organization."
+  },
   "ProductAdminMFA": {
     "One": "Require administrator 2FA"
   },
   "ProductAdminMFAHelp": {
     "One": "Administrators must enroll a second factor; ensure HTTPS and the encryption key are configured."
+  },
+  "ProductOrgAdminMFA": {
+    "One": "Require organization administrator 2FA"
+  },
+  "ProductOrgAdminMFAHelp": {
+    "One": "Organization administrators must enroll a second factor while organizations are enabled. Ensure HTTPS and the encryption key are configured."
   },
   "ProductCaptcha": {
     "One": "CAPTCHA threshold"

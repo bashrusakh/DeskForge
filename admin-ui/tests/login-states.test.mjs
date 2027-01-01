@@ -2,12 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
-import { isOrganizationDisabledLoginError, loginFailureMessage } from '../src/views/login/loginErrors.ts'
+import { isOrganizationDisabledLoginError, loginFailureMessage, loginPolicyMessageKey } from '../src/views/login/loginErrors.ts'
 
 const source = readFileSync(new URL('../src/views/login/login.vue', import.meta.url), 'utf8')
 // The view is TypeScript; strip types before evaluating its slices as plain JS.
 const ts = code => new Bun.Transpiler({ loader: 'ts' }).transformSync(code)
-const disabledOrgError = (message = 'organization is disabled', code = 101) => ({
+const loginError = (message = 'organization is disabled', code = 101) => ({
   code,
   message,
   response: { status: 200, data: { code, message, data: null } },
@@ -23,7 +23,8 @@ function setup() {
     captchaCode: ref(null), captchaRequired: ref(false), captchaState: ref('idle'),
     loginBusy: ref(false), mfaChallenge: ref(''), captchaGeneration: 0,
     organizationDisabled: ref(false),
-    ElMessage, isOrganizationDisabledLoginError, loginFailureMessage,
+    ElMessage, isOrganizationDisabledLoginError, loginFailureMessage, loginPolicyMessageKey,
+    T: value => 'T:' + value,
     toasts,
     loginOptions: async () => ({ code: 0, data: { ops: [], disable_pwd: false, register: false, need_captcha: false, auto_oidc: false } }),
     captcha: async () => ({ code: 0, data: { captcha: { id: 'new-id', b64: 'data:image/png;base64,abc' } } }),
@@ -37,7 +38,7 @@ function setup() {
   )
   const login = source.slice(source.indexOf('  const login = async '), source.indexOf('  const handleOIDCLogin = async '))
   const options = source.slice(source.indexOf('  const allowRegister = '), source.indexOf('  onMounted(async '))
-  vm.runInContext(ts(notifications + login + options + '\n globalThis.api = { login, loadCaptcha, retryCaptcha, loadLoginOptions, loginOptionsState, disablePwd, organizationDisabled, clearOrganizationDisabled };'), ctx)
+  vm.runInContext(ts(notifications + login + options + '\n globalThis.api = { login, loadCaptcha, retryCaptcha, loadLoginOptions, loginOptionsState, disablePwd, allowRegister, organizationDisabled, clearOrganizationDisabled };'), ctx)
   return ctx
 }
 
@@ -111,20 +112,33 @@ test('concurrent password submits issue one request and release pending state', 
   assert.equal(c.loginBusy.value, false)
 })
 
+test('login options drive register visibility without client-side policy guesses', async () => {
+  const c = setup()
+  const options = register => ({ code: 0, data: { ops: [], disable_pwd: false, register, need_captcha: false, auto_oidc: false } })
+  c.loginOptions = async () => options(false)
+  await c.api.loadLoginOptions()
+  assert.equal(c.api.allowRegister.value, false)
+  c.loginOptions = async () => options(true)
+  await c.api.loadLoginOptions()
+  assert.equal(c.api.allowRegister.value, true)
+  assert.match(source, /<el-button v-if="allowRegister"[^>]*@click="register"/)
+  assert.match(source, /const register = \(\) => \{[\s\S]*?!allowRegister\.value\) return/)
+})
+
 test('disabled-organization login mapping requires exact envelope text and code 101', () => {
-  assert.equal(isOrganizationDisabledLoginError(disabledOrgError()), true)
+  assert.equal(isOrganizationDisabledLoginError(loginError()), true)
   assert.equal(isOrganizationDisabledLoginError({ code: 101, message: 'organization is disabled' }), true)
   assert.equal(isOrganizationDisabledLoginError({
     response: { status: 200, data: { code: 101, message: 'organization is disabled' } },
   }), true)
   for (const error of [
-    disabledOrgError(' organization is disabled'),
-    disabledOrgError('organization is disabled.'),
-    disabledOrgError('Organization is disabled'),
-    disabledOrgError('UsernameOrPasswordError'),
-    disabledOrgError('UserDisabled'),
-    disabledOrgError('organization is disabled', 110),
-    disabledOrgError('organization is disabled', 402),
+    loginError(' organization is disabled'),
+    loginError('organization is disabled.'),
+    loginError('Organization is disabled'),
+    loginError('UsernameOrPasswordError'),
+    loginError('UserDisabled'),
+    loginError('organization is disabled', 110),
+    loginError('organization is disabled', 402),
     null,
     undefined,
     'organization is disabled',
@@ -132,7 +146,7 @@ test('disabled-organization login mapping requires exact envelope text and code 
   ]) {
     assert.equal(isOrganizationDisabledLoginError(error), false, JSON.stringify(error))
   }
-  assert.equal(loginFailureMessage(disabledOrgError('UsernameOrPasswordError')), 'UsernameOrPasswordError')
+  assert.equal(loginFailureMessage(loginError('UsernameOrPasswordError')), 'UsernameOrPasswordError')
   assert.equal(loginFailureMessage({ code: 101, message: 'UserDisabled' }), 'UserDisabled')
   assert.equal(loginFailureMessage({ isAdminApiError: true, code: 'ERR_NETWORK', message: 'Network Error' }), 'Network Error')
   assert.equal(loginFailureMessage({ isAdminApiError: true, code: 'ERR_NETWORK', message: '' }), 'error')
@@ -144,7 +158,7 @@ test('exact disabled-organization login rejection shows the inline alert without
   const c = setup()
   await c.api.loadLoginOptions()
   let loginCalls = 0
-  c.userStore.login = async () => { loginCalls++; throw disabledOrgError() }
+  c.userStore.login = async () => { loginCalls++; throw loginError() }
   let captchaCalls = 0
   c.captcha = async () => { captchaCalls++; throw new Error('unexpected CAPTCHA request') }
   await c.api.login()
@@ -168,7 +182,7 @@ test('disabled-organization rejection refreshes CAPTCHA when CAPTCHA is required
     captchaCalls += 1
     return { code: 0, data: { captcha: { id: 'new-captcha', b64: 'image' } } }
   }
-  c.userStore.login = async () => { throw disabledOrgError() }
+  c.userStore.login = async () => { throw loginError() }
   await c.api.login()
   assert.equal(c.api.organizationDisabled.value, true)
   assert.equal(captchaCalls, 1)
@@ -178,10 +192,79 @@ test('disabled-organization rejection refreshes CAPTCHA when CAPTCHA is required
   assert.deepEqual(c.toasts, [])
 })
 
+test('MFA enrollment login rejections map only the exact bounded texts', () => {
+  const requiredMessage = 'administrator must enroll two-factor authentication in the web admin panel'
+  const unavailableMessage = 'administrator two-factor enrollment requires SECRET_ENCRYPTION_KEY'
+  const required = loginError(requiredMessage)
+  assert.equal(loginPolicyMessageKey(required), 'MFAEnrollmentRequired')
+  assert.equal(loginPolicyMessageKey({ code: 101, message: requiredMessage }), 'MFAEnrollmentRequired')
+  assert.equal(loginPolicyMessageKey({
+    response: { status: 200, data: { code: 101, message: requiredMessage } },
+  }), 'MFAEnrollmentRequired')
+  assert.equal(loginPolicyMessageKey(loginError(unavailableMessage)), 'MFAOrgAdminEnrollmentUnavailable')
+  for (const error of [
+    loginError(requiredMessage, 110),
+    loginError(requiredMessage, 403),
+    loginError(' ' + requiredMessage),
+    loginError('Administrator must enroll two-factor authentication in the web admin panel'),
+    loginError(unavailableMessage, 110),
+    loginError('organization is disabled'),
+    loginError('UsernameOrPasswordError'),
+    null,
+    undefined,
+    requiredMessage,
+    {},
+  ]) {
+    assert.equal(loginPolicyMessageKey(error), null, JSON.stringify(error))
+  }
+  assert.equal(isOrganizationDisabledLoginError(required), false)
+})
+
+test('MFA enrollment rejections surface localized feedback without suppressing CAPTCHA or alerts', async () => {
+  const c = setup()
+  await c.api.loadLoginOptions()
+  let captchaCalls = 0
+  c.captcha = async () => {
+    captchaCalls++
+    return { code: 0, data: { captcha: { id: 'new-enroll', b64: 'image' } } }
+  }
+  c.userStore.login = async () => {
+    throw loginError('administrator must enroll two-factor authentication in the web admin panel')
+  }
+  await c.api.login()
+  assert.equal(c.api.organizationDisabled.value, false)
+  assert.equal(c.toasts.length, 1)
+  assert.equal(c.toasts[0].message, 'T:MFAEnrollmentRequired')
+  assert.equal(c.toasts[0].type, 'error')
+  assert.equal(c.toasts[0].duration, 5000)
+  assert.equal(c.captchaRequired.value, false)
+
+  c.captchaRequired.value = true
+  c.captchaState.value = 'ready'
+  c.form.captcha = '1234'
+  c.form.captcha_id = 'old'
+  c.toasts.length = 0
+  await c.api.login()
+  assert.equal(captchaCalls, 1)
+  assert.equal(c.form.captcha_id, 'new-enroll')
+  assert.equal(c.toasts.length, 1)
+  assert.equal(c.toasts[0].message, 'T:MFAEnrollmentRequired')
+
+  c.captchaRequired.value = false
+  c.toasts.length = 0
+  c.userStore.login = async () => {
+    throw loginError('administrator two-factor enrollment requires SECRET_ENCRYPTION_KEY')
+  }
+  await c.api.login()
+  assert.equal(c.toasts.length, 1)
+  assert.equal(c.toasts[0].message, 'T:MFAOrgAdminEnrollmentUnavailable')
+  assert.equal(c.api.organizationDisabled.value, false)
+})
+
 test('other login failures keep server feedback and never show the disabled-organization alert', async () => {
   const c = setup()
   await c.api.loadLoginOptions()
-  c.userStore.login = async () => { throw disabledOrgError() }
+  c.userStore.login = async () => { throw loginError() }
   await c.api.login()
   assert.equal(c.api.organizationDisabled.value, true)
   for (const message of [
@@ -189,7 +272,7 @@ test('other login failures keep server feedback and never show the disabled-orga
     'Неверный логин или пароль',
   ]) {
     c.toasts.length = 0
-    c.userStore.login = async () => { throw disabledOrgError(message) }
+    c.userStore.login = async () => { throw loginError(message) }
     await c.api.login()
     assert.equal(c.api.organizationDisabled.value, false, message)
     assert.equal(c.toasts.length, 1, message)
@@ -213,7 +296,7 @@ test('captcha code 110 still refreshes CAPTCHA and keeps toast feedback without 
     return { code: 0, data: { captcha: { id: 'new-captcha', b64: 'image' } } }
   }
   c.userStore.login = async () => {
-    throw disabledOrgError('UsernameOrPasswordError', 110)
+    throw loginError('UsernameOrPasswordError', 110)
   }
   await c.api.login()
   assert.equal(c.captchaRequired.value, true)

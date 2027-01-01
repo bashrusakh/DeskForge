@@ -19,7 +19,7 @@
       </div>
       <el-form v-else-if="mfaChallenge" label-position="top" class="login-form" @submit.prevent="completeMFA">
         <template v-if="mfaEnrollment">
-          <el-alert :title="T('MFAAdminRequired')" type="info" :closable="false" />
+          <el-alert :title="T('MFAEnrollmentRequired')" type="info" :closable="false" />
           <p>{{ T('MFAScan') }}</p>
           <img :src="mfaEnrollment.qr" alt="TOTP QR" width="200" height="200" />
           <el-form-item :label="T('MFAManualSecret')">
@@ -100,7 +100,7 @@
   import { loginOptions, captcha } from '@/api/client'
   import { consumeOidcRedirect, getCode, removeCode } from '@/utils/auth'
   import { defaultLandingRoute, readAuthRedirect } from '@/utils/orgContext'
-  import { isOrganizationDisabledLoginError, loginFailureMessage } from './loginErrors'
+  import { isOrganizationDisabledLoginError, loginFailureMessage, loginPolicyMessageKey } from './loginErrors'
 
   interface LoginForm {
     username: string
@@ -241,7 +241,8 @@
         organizationDisabled.value = true
         if (captchaRequired.value) await loadCaptcha()
       } else {
-        const message = loginFailureMessage(res)
+        const policyKey = loginPolicyMessageKey(res)
+        const message = policyKey ? T(policyKey) : loginFailureMessage(res)
         if (message) ElMessage({ message, type: 'error', duration: 5 * 1000 })
         if (res?.code === 110 || captchaRequired.value) {
           captchaRequired.value = true

@@ -7,7 +7,7 @@
         <el-button :disabled="busy" @click="regenerateDialog = true">{{ T('MFARegenerate') }}</el-button>
         <el-button v-if="!status.required" type="danger" :disabled="busy" @click="disableDialog = true">{{ T('MFADisable') }}</el-button>
       </template>
-      <el-alert v-if="status.required" :title="T('MFAAdminRequired')" type="info" :closable="false" />
+      <el-alert v-if="status.required" :title="T(requiredAlertKey)" type="info" :closable="false" />
       <el-alert v-if="!status.configured" :title="T('MFAKeyRequired')" type="warning" :closable="false" />
     </div>
     <el-dialog v-model="enrollDialog" :title="T('MFAEnable')" width="min(480px, 95vw)" @closed="clearEnrollment">
@@ -43,9 +43,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { T } from '@/utils/i18n'
+import { useUserStore } from '@/store/user'
+import { mfaPolicySubject } from '@/utils/mfaPolicy.ts'
 import { userMfaStatus, userMfaSetup, userMfaEnable, userMfaRecovery, userMfaDisable } from '@/api/client'
 import { removeToken, removeCode } from '@/utils/auth'
 import PageSection from '@/components/ui/PageSection.vue'
@@ -54,6 +56,9 @@ import type { Schema } from '@/types/api'
 type MfaStatus = Schema<'admin.MFAStatusPayload'>
 type MfaEnrollment = Schema<'service.MFAEnrollment'>
 
+const userStore = useUserStore()
+const requiredAlertKey = computed(() =>
+  mfaPolicySubject(userStore) === 'org_admin' ? 'MFAOrgAdminRequired' : 'MFAAdminRequired')
 const status = ref<MfaStatus | null>(null)
 const enrollment = ref<MfaEnrollment | null>(null)
 const recovery = ref<string[]>([])
