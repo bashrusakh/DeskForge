@@ -76,8 +76,10 @@ if command -v google-chrome >/dev/null 2>&1; then
 fi
 
 DESKFORGE_TEST_URL="http://127.0.0.1:$port" "$python" tests/admin_ui_browser.py
+DESKFORGE_TEST_URL="http://127.0.0.1:$port" "$python" tests/admin_ui_org_browser.py
 DESKFORGE_TEST_URL="http://127.0.0.1:$port" "$python" tests/swagger_ui_browser.py
 DESKFORGE_TEST_URL="http://127.0.0.1:$port" "$python" tests/admin_ui_server_visual.py
 DESKFORGE_TEST_URL="http://127.0.0.1:$port" "$python" tests/admin_ui_list_visual.py
 DESKFORGE_TEST_URL="http://127.0.0.1:$port" "$python" tests/admin_ui_access_visual.py
 DESKFORGE_TEST_URL="http://127.0.0.1:$port" "$python" tests/admin_ui_table_visual.py
+DESKFORGE_TEST_URL="http://127.0.0.1:$port" "$python" tests/admin_ui_org_visual.py

@@ -91,6 +91,11 @@ var auditorRouteNames = []string{
 	"DashboardHome", "LoginLog", "AuditConn", "AuditFile", "ShareRecord", "ServerMetrics",
 }
 
+var orgPortalRouteNames = []string{
+	"OrgHome", "OrgUsers", "OrgUserAdd", "OrgUserEdit",
+	"OrgLicense", "OrgAudit", "OrgDevices", "OrgDeviceGroups",
+}
+
 // RouteNamesForRole returns the admin-console routes a role may open. An
 // unknown or empty role falls back to the self-service surface (fail closed),
 // and every call returns an independent slice the caller may mutate.
@@ -102,6 +107,33 @@ func RouteNamesForRole(role Role) []string {
 		return append(append([]string{}, selfServiceRouteNames...), operatorRouteNames...)
 	case RoleAuditor:
 		return append(append([]string{}, selfServiceRouteNames...), auditorRouteNames...)
+	default:
+		return append([]string{}, selfServiceRouteNames...)
+	}
+}
+
+// RouteNamesForPrincipal returns the admin-console route projection for a
+// principal. With organizations disabled it matches RouteNamesForRole. With
+// organizations enabled, only a self-service organization administrator gains
+// the organization portal routes; global staff and other principals keep their
+// existing projections. Every call returns an independent slice.
+func RouteNamesForPrincipal(role Role, orgRole string, organizationsEnabled bool) []string {
+	if !organizationsEnabled {
+		return RouteNamesForRole(role)
+	}
+	switch role {
+	case RoleAdmin:
+		return []string{"*"}
+	case RoleOperator, RoleAuditor:
+		return RouteNamesForRole(role)
+	case RoleSelfService:
+		if orgRole != OrgRoleAdmin {
+			return append([]string{}, selfServiceRouteNames...)
+		}
+		routes := make([]string, 0, len(selfServiceRouteNames)+len(orgPortalRouteNames))
+		routes = append(routes, selfServiceRouteNames...)
+		routes = append(routes, orgPortalRouteNames...)
+		return routes
 	default:
 		return append([]string{}, selfServiceRouteNames...)
 	}

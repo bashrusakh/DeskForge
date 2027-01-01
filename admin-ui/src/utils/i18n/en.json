@@ -4470,5 +4470,701 @@
   },
   "AddressBookDeviceDeleted": {
     "One": "Deleted"
+  },
+  "OrgPortal": {
+    "One": "Organization portal"
+  },
+  "Organization": {
+    "One": "Organization"
+  },
+  "OrgHome": {
+    "One": "Organization overview"
+  },
+  "OrgUsers": {
+    "One": "Organization users"
+  },
+  "OrgUserAdd": {
+    "One": "Add organization user"
+  },
+  "OrgUserEdit": {
+    "One": "Edit organization user"
+  },
+  "OrgLicense": {
+    "One": "Organization license"
+  },
+  "OrgAudit": {
+    "One": "Organization audit"
+  },
+  "OrgDevices": {
+    "One": "Organization devices"
+  },
+  "OrgDeviceGroups": {
+    "One": "Organization device groups"
+  },
+  "OrgHomeHelp": {
+    "One": "Organization totals, seats and license status."
+  },
+  "OrgHomePlaceholder": {
+    "One": "Organization overview data will appear here."
+  },
+  "OrgUsersHelp": {
+    "One": "Manage members of this organization."
+  },
+  "OrgUsersPlaceholder": {
+    "One": "Organization users will appear here."
+  },
+  "OrgUserFormHelp": {
+    "One": "Add or update an organization member."
+  },
+  "OrgUserFormPlaceholder": {
+    "One": "Organization member form will appear here."
+  },
+  "OrgLicenseHelp": {
+    "One": "Read-only license state for this organization."
+  },
+  "OrgLicensePlaceholder": {
+    "One": "Organization license details will appear here."
+  },
+  "OrgAuditHelp": {
+    "One": "Read-only login, connection, file and server audit history for this organization."
+  },
+  "OrgAuditPlaceholder": {
+    "One": "Organization audit history will appear here."
+  },
+  "OrgDevicesHelp": {
+    "One": "Devices attributed to this organization."
+  },
+  "OrgDevicesPlaceholder": {
+    "One": "Organization devices will appear here."
+  },
+  "OrgDeviceGroupsHelp": {
+    "One": "Device groups belonging to this organization."
+  },
+  "OrgDeviceGroupsPlaceholder": {
+    "One": "Organization device groups will appear here."
+  },
+  "OrgRoleAdmin": {
+    "One": "Organization administrator"
+  },
+  "OrgRoleAdminHelp": {
+    "One": "Manages members, devices and audit history for this organization."
+  },
+  "OrgRoleMember": {
+    "One": "Organization member"
+  },
+  "OrgRoleMemberHelp": {
+    "One": "Can sign in to their own devices and personal resources."
+  },
+  "OrgSwitcherLabel": {
+    "One": "Organization"
+  },
+  "OrgSwitcherLoading": {
+    "One": "Loading organizations…"
+  },
+  "OrgSwitcherLoadFailed": {
+    "One": "Organizations could not be loaded."
+  },
+  "OrgSwitcherStale": {
+    "One": "Showing the last loaded organizations."
+  },
+  "OrgSwitcherEmpty": {
+    "One": "No enabled organizations."
+  },
+  "OrgCurrentOrganization": {
+    "One": "Current organization"
+  },
+  "OrgContextLoading": {
+    "One": "Loading organization context"
+  },
+  "OrgContextLoadingHelp": {
+    "One": "Checking the selected organization before showing its portal."
+  },
+  "OrgContextTitle": {
+    "One": "Organization context"
+  },
+  "OrgContextSelectTitle": {
+    "One": "Select an organization"
+  },
+  "OrgContextSelectHelp": {
+    "One": "Choose an enabled organization to open its portal."
+  },
+  "OrgContextInvalidTitle": {
+    "One": "Organization unavailable"
+  },
+  "OrgContextInvalidHelp": {
+    "One": "The selected organization is invalid, disabled or no longer available. Choose an enabled organization."
+  },
+  "OrgContextForbiddenTitle": {
+    "One": "Organization access denied"
+  },
+  "OrgContextForbiddenHelp": {
+    "One": "You do not have access to this organization or it is disabled."
+  },
+  "OrgContextErrorTitle": {
+    "One": "Organization context unavailable"
+  },
+  "OrgContextErrorHelp": {
+    "One": "The organization context could not be loaded. Retry or sign out."
+  },
+  "OrgHomeAddMember": {
+    "One": "Add member"
+  },
+  "OrgHomeOverviewTitle": {
+    "One": "Overview"
+  },
+  "OrgHomeOverviewHelp": {
+    "One": "Members, groups and devices in this organization."
+  },
+  "OrgStatTotalUsers": {
+    "One": "Total users"
+  },
+  "OrgStatEnabledUsers": {
+    "One": "Enabled users"
+  },
+  "OrgStatDisabledUsers": {
+    "One": "Disabled users"
+  },
+  "OrgStatGroups": {
+    "One": "User groups"
+  },
+  "OrgStatDeviceGroups": {
+    "One": "Device groups"
+  },
+  "OrgStatDevices": {
+    "One": "Devices"
+  },
+  "OrgHomeLicenseTitle": {
+    "One": "Seats and license"
+  },
+  "OrgHomeLicenseHelp": {
+    "One": "Seat usage and the current license summary."
+  },
+  "OrgSeatUsage": {
+    "One": "{used} / {limit}"
+  },
+  "OrgSeatLabel": {
+    "One": "Seats"
+  },
+  "OrgSeatsHelp": {
+    "One": "Seats count enabled organization members. A limit of 0 means unlimited."
+  },
+  "OrgUnlimited": {
+    "One": "Unlimited"
+  },
+  "OrgQuotaOver": {
+    "One": "Over limit"
+  },
+  "OrgQuotaWithin": {
+    "One": "Within limit"
+  },
+  "OrgSeatLimitExceeded": {
+    "One": "Seats in use exceed the organization seat limit."
+  },
+  "OrgHomeLicenseExpiredAlert": {
+    "One": "The license has expired. Organization changes may be blocked until the license is renewed or extended."
+  },
+  "OrgHomeLicenseGraceAlert": {
+    "One": "The license is in its grace period. {count} day(s) left before changes are blocked."
+  },
+  "OrgHomeOpenLicense": {
+    "One": "Open license details"
+  },
+  "OrgHomeLinksTitle": {
+    "One": "Organization links"
+  },
+  "OrgHomeLinkUsers": {
+    "One": "Manage users"
+  },
+  "OrgHomeLinkDevices": {
+    "One": "Manage devices"
+  },
+  "OrgHomeLinkAudit": {
+    "One": "View audit history"
+  },
+  "OrgHomeLoading": {
+    "One": "Loading organization overview…"
+  },
+  "OrgHomeCurrentLoadFailed": {
+    "One": "Organization details could not be refreshed."
+  },
+  "OrgHomeDashboardFailed": {
+    "One": "Organization totals could not be loaded."
+  },
+  "OrgHomeLicenseFailed": {
+    "One": "The license summary could not be loaded."
+  },
+  "OrgRefreshFailedPrevious": {
+    "One": "Refresh failed. Showing the last loaded data, not current data."
+  },
+  "OrgRefreshing": {
+    "One": "Refreshing…"
+  },
+  "OrgLicenseReadOnlyNotice": {
+    "One": "This organization license view is read-only. License activation and changes are managed by a server administrator."
+  },
+  "OrgLicenseLoading": {
+    "One": "Loading organization license…"
+  },
+  "OrgLicenseLoadFailed": {
+    "One": "The organization license could not be loaded."
+  },
+  "OrgLicenseEnforcedLabel": {
+    "One": "Enforcement"
+  },
+  "OrgLicenseEnforced": {
+    "One": "Enforced"
+  },
+  "OrgLicenseNotEnforced": {
+    "One": "Not enforced"
+  },
+  "OrgLicenseFeaturesTitle": {
+    "One": "License features"
+  },
+  "OrgLicenseLimitsTitle": {
+    "One": "Limits and usage"
+  },
+  "OrgLicenseLimitsHelp": {
+    "One": "Seat usage and organization usage against license quotas."
+  },
+  "OrgLicenseQuotaColumn": {
+    "One": "Quota"
+  },
+  "OrgLicenseLimitColumn": {
+    "One": "Limit"
+  },
+  "OrgLicenseUsedColumn": {
+    "One": "Used"
+  },
+  "OrgLicenseRemainingColumn": {
+    "One": "Remaining"
+  },
+  "OrgLicenseStatusColumn": {
+    "One": "Status"
+  },
+  "OrgRequestFailed": {
+    "One": "The request failed. Try again."
+  },
+  "OrgErrorLicenseExpired": {
+    "One": "The license has expired. This action is blocked until the license is renewed."
+  },
+  "OrgErrorFeatureNotIncluded": {
+    "One": "This feature is not included in the current license."
+  },
+  "OrgErrorSeatLimit": {
+    "One": "The organization seat limit has been reached."
+  },
+  "OrgErrorUsersQuota": {
+    "One": "The server user quota has been reached."
+  },
+  "OrgErrorQuotaExceeded": {
+    "One": "A license quota has been reached."
+  },
+  "OrgErrorLastAdmin": {
+    "One": "The last active organization administrator cannot be demoted, disabled or deleted."
+  },
+  "OrgErrorSelfRole": {
+    "One": "You cannot change your own organization role."
+  },
+  "OrgErrorSelfStatus": {
+    "One": "You cannot change your own account status."
+  },
+  "OrgErrorSelfDelete": {
+    "One": "You cannot delete your own account."
+  },
+  "OrgErrorVerifiedAssignment": {
+    "One": "This account still has verified device assignments. Reassign those devices before permanently deleting it."
+  },
+  "OrgErrorGroupInvalid": {
+    "One": "The selected group does not belong to this organization."
+  },
+  "OrgErrorUsernameExists": {
+    "One": "That username is already in use."
+  },
+  "OrgErrorEmailExists": {
+    "One": "That email is already in use."
+  },
+  "OrgUsersAddMember": {
+    "One": "Add member"
+  },
+  "OrgUsersLoadFailed": {
+    "One": "Organization users could not be loaded."
+  },
+  "OrgUsersGroupDirectoryUnavailable": {
+    "One": "The organization group directory is unavailable. Group names fall back to #ID."
+  },
+  "OrgUsersGroupDirectoryFallback": {
+    "One": "You can still create a member in the default group or keep the current group when editing. Use a group ID only if it belongs to this organization."
+  },
+  "OrgUserRoleColumn": {
+    "One": "Organization role"
+  },
+  "OrgUserGroupDefault": {
+    "One": "Organization default group"
+  },
+  "OrgUserGroupHelp": {
+    "One": "Only groups belonging to this organization can be assigned. New members use the organization default group when no group is selected."
+  },
+  "OrgUserGroupIdFallback": {
+    "One": "Group ID fallback"
+  },
+  "OrgUserGroupIdFallbackHelp": {
+    "One": "Used instead of the group selector when the directory is unavailable. Leave empty to use the default group on create or keep the current group on edit, or enter an explicit group ID from this organization."
+  },
+  "OrgUserGroupIdInvalid": {
+    "One": "Enter a positive numeric group ID."
+  },
+  "OrgUserGroupInvalid": {
+    "One": "Select a valid group for this organization."
+  },
+  "OrgUserSelfRoleHint": {
+    "One": "You cannot change your own organization role."
+  },
+  "OrgUserStatusChangeInList": {
+    "One": "Change this account's status from the organization users list."
+  },
+  "OrgUserListProtectionTitle": {
+    "One": "Account protections"
+  },
+  "OrgUserListProtectionHint": {
+    "One": "You cannot disable or delete your own account. The server also prevents demoting, disabling or deleting the last active organization administrator, and permanent deletion is blocked while verified device assignments exist."
+  },
+  "OrgUserNotFound": {
+    "One": "The organization user was not found or is no longer available."
+  },
+  "OrgUserLoading": {
+    "One": "Loading organization user…"
+  },
+  "OrgUserLoadFailed": {
+    "One": "The organization user could not be loaded."
+  },
+  "OrgUserNoChanges": {
+    "One": "No changes to save."
+  },
+  "OrgUserFormInvalid": {
+    "One": "Check the highlighted fields and try again."
+  },
+  "BackToOrgUsers": {
+    "One": "Back to organization users"
+  },
+  "OrgUserDisable": {
+    "One": "Disable"
+  },
+  "OrgUserEnable": {
+    "One": "Enable"
+  },
+  "OrgUserDisableConfirm": {
+    "One": "Disable the account “{username}” and revoke its active sessions?"
+  },
+  "OrgUserResetPasswordTarget": {
+    "One": "Reset password for {username} (#{id})"
+  },
+  "OrgUserResetPasswordRevoke": {
+    "One": "The new password takes effect immediately and revokes all active sessions and tokens for this user."
+  },
+  "OrgUserDeleteTitle": {
+    "One": "Remove organization user"
+  },
+  "OrgUserDeleteMode": {
+    "One": "Action"
+  },
+  "OrgUserDeleteTarget": {
+    "One": "Choose what happens to {username} (#{id})."
+  },
+  "OrgUserDeleteDisable": {
+    "One": "Disable account"
+  },
+  "OrgUserDeleteDisableHelp": {
+    "One": "Keeps the account and its data, blocks sign-in and revokes all active sessions and tokens."
+  },
+  "OrgUserDeletePermanent": {
+    "One": "Delete permanently"
+  },
+  "OrgUserDeletePermanentHelp": {
+    "One": "Deletes the account and owned data. Verified device assignments block permanent deletion; reassign them first."
+  },
+  "OrgErrorItemNotFound": {
+    "One": "The item was not found or is not available in this organization."
+  },
+  "OrgErrorParamsInvalid": {
+    "One": "The request parameters are invalid."
+  },
+  "OrgErrorOperationFailed": {
+    "One": "The operation could not be completed. Try again."
+  },
+  "OrgDevicesLoadFailed": {
+    "One": "Organization devices could not be loaded."
+  },
+  "OrgDevicesOwnerDirectoryUnavailable": {
+    "One": "The organization user directory is unavailable. Owner names fall back to #ID."
+  },
+  "OrgDevicesGroupDirectoryUnavailable": {
+    "One": "The organization device group directory is unavailable. Group names fall back to #ID."
+  },
+  "OrgDevicesOwnerDirectoryFallback": {
+    "One": "You can still assign or clear the owner when the owner directory is unavailable, or enter an explicit member ID from this organization."
+  },
+  "OrgDevicesGroupDirectoryFallback": {
+    "One": "You can still keep the current group or clear it when the group directory is unavailable, or enter an explicit device group ID from this organization."
+  },
+  "OrgDeviceDetails": {
+    "One": "Details"
+  },
+  "OrgDeviceDetailTitle": {
+    "One": "Device details"
+  },
+  "OrgDeviceLoading": {
+    "One": "Loading device details…"
+  },
+  "OrgDeviceDetailLoadFailed": {
+    "One": "The device details could not be loaded."
+  },
+  "OrgDeviceNotFound": {
+    "One": "The device was not found in this organization or is no longer available."
+  },
+  "OrgDeviceOwnerIdFallback": {
+    "One": "Owner ID fallback"
+  },
+  "OrgDeviceOwnerIdFallbackHelp": {
+    "One": "Used instead of the owner selector when the directory is unavailable. Leave empty to keep the current owner or clear it with the selector, or enter an explicit member ID from this organization."
+  },
+  "OrgDeviceGroupIdFallback": {
+    "One": "Device group ID fallback"
+  },
+  "OrgDeviceGroupIdFallbackHelp": {
+    "One": "Used instead of the group selector when the directory is unavailable. Leave empty to keep the current group or clear it with the selector, or enter an explicit device group ID from this organization."
+  },
+  "OrgDeviceOwnerIdInvalid": {
+    "One": "Enter a positive numeric owner ID."
+  },
+  "OrgDeviceGroupIdInvalid": {
+    "One": "Enter a positive numeric device group ID."
+  },
+  "OrgDeviceOwnerInvalid": {
+    "One": "Select a valid owner."
+  },
+  "OrgDeviceGroupInvalid": {
+    "One": "Select a valid device group."
+  },
+  "OrgDeviceOwnerChangedWithoutDirectory": {
+    "One": "The owner directory is unavailable. Keep the current owner, clear it, or enter an explicit owner ID."
+  },
+  "OrgDeviceGroupChangedWithoutDirectory": {
+    "One": "The device group directory is unavailable. Keep the current group, clear it, or enter an explicit group ID."
+  },
+  "OrgDeviceOwnerBlockedOption": {
+    "One": "{username} (disabled)"
+  },
+  "OrgDeviceDeleteTitle": {
+    "One": "Delete device registration"
+  },
+  "OrgDeviceGroupsLoadFailed": {
+    "One": "Organization device groups could not be loaded."
+  },
+  "OrgDeviceGroupsEmptyTitle": {
+    "One": "No device groups yet"
+  },
+  "OrgDeviceGroupsEmptyHelp": {
+    "One": "Create a device group to organize devices in this organization."
+  },
+  "OrgDeviceGroupCreateTitle": {
+    "One": "Create device group"
+  },
+  "OrgDeviceGroupEditTitle": {
+    "One": "Edit device group"
+  },
+  "OrgDeviceGroupNameRequired": {
+    "One": "Enter a device group name."
+  },
+  "OrgDeviceGroupNameTooLong": {
+    "One": "The device group name must be 128 characters or fewer."
+  },
+  "OrgDeviceGroupNameDuplicate": {
+    "One": "A device group with this name is already in the list."
+  },
+  "OrgDeviceGroupNotFound": {
+    "One": "The device group was not found or is no longer available."
+  },
+  "OrgDeviceGroupLoading": {
+    "One": "Loading device group…"
+  },
+  "OrgDeviceGroupDetailLoadFailed": {
+    "One": "The device group could not be loaded."
+  },
+  "OrgDeviceGroupDeleteTitle": {
+    "One": "Delete device group"
+  },
+  "OrgDeviceGroupDeleteConfirm": {
+    "One": "Delete the device group “{name}”?"
+  },
+  "OrgDeviceGroupDeleteHelp": {
+    "One": "Devices in this organization that use this group become ungrouped and the group is removed permanently. Devices and their history are not deleted."
+  },
+  "OrgAuditTabsLabel": {
+    "One": "Organization audit sections"
+  },
+  "OrgAuditReadOnlyNotice": {
+    "One": "Audit history is read-only. Records cannot be edited or deleted here."
+  },
+  "OrgAuditTabLogin": {
+    "One": "Login history"
+  },
+  "OrgAuditTabConnections": {
+    "One": "Connections"
+  },
+  "OrgAuditTabFiles": {
+    "One": "Files"
+  },
+  "OrgAuditTabServer": {
+    "One": "Server audit"
+  },
+  "OrgAuditLoading": {
+    "One": "Loading audit history…"
+  },
+  "OrgAuditLoadFailed": {
+    "One": "Audit history could not be loaded."
+  },
+  "OrgAuditEmptyTitle": {
+    "One": "No audit records"
+  },
+  "OrgAuditEmptyHelp": {
+    "One": "No records match the selected filters."
+  },
+  "OrgAuditUserDirectoryUnavailable": {
+    "One": "The organization user list could not be loaded."
+  },
+  "OrgAuditUserDirectoryFallback": {
+    "One": "The list still works. Filter by user ID using the fallback field, or leave it empty."
+  },
+  "OrgAuditUserIdFallback": {
+    "One": "User ID fallback"
+  },
+  "OrgAuditUserIdFallbackPlaceholder": {
+    "One": "#ID"
+  },
+  "OrgAuditUserIdInvalid": {
+    "One": "Enter a positive numeric user ID."
+  },
+  "OrgAuditColumnTime": {
+    "One": "Time"
+  },
+  "OrgAuditColumnAction": {
+    "One": "Action"
+  },
+  "OrgAuditColumnOperator": {
+    "One": "Operator"
+  },
+  "OrgAuditColumnObject": {
+    "One": "Object"
+  },
+  "OrgAuditColumnResult": {
+    "One": "Result"
+  },
+  "OrgAuditColumnContext": {
+    "One": "Context"
+  },
+  "OrgAuditFilterObjectId": {
+    "One": "Object ID"
+  },
+  "OrgAuditFilterObjectGuid": {
+    "One": "Object GUID"
+  },
+  "OrgAuditOperatorSystem": {
+    "One": "System"
+  },
+  "OrgAuditResultSuccess": {
+    "One": "Success"
+  },
+  "OrgAuditResultFailure": {
+    "One": "Failure"
+  },
+  "OrgAuditResultUnknown": {
+    "One": "Unknown"
+  },
+  "OrgAuditResultPartial": {
+    "One": "Partial"
+  },
+  "OrgAuditActionPeerDelete": {
+    "One": "Device deleted"
+  },
+  "OrgAuditActionPeerStatus": {
+    "One": "Device status changed"
+  },
+  "OrgAuditActionPeerAssign": {
+    "One": "Device assignment changed"
+  },
+  "OrgAuditActionPeerMetadataUpdate": {
+    "One": "Device details updated"
+  },
+  "OrgAuditActionMySessionRevoke": {
+    "One": "Session revoked"
+  },
+  "OrgAuditActionUserDelete": {
+    "One": "User deleted"
+  },
+  "OrgAuditActionAccessPolicyUpdate": {
+    "One": "Access policy updated"
+  },
+  "OrgAuditActionAccessGroupDelete": {
+    "One": "Access group deleted"
+  },
+  "OrgAuditActionDeviceGroupDelete": {
+    "One": "Device group deleted"
+  },
+  "OrgAuditActionUserGroupRuleCreate": {
+    "One": "Access rule created"
+  },
+  "OrgAuditActionUserGroupRuleDelete": {
+    "One": "Access rule deleted"
+  },
+  "OrgAuditActionDeviceGroupGrantCreate": {
+    "One": "Device group grant created"
+  },
+  "OrgAuditActionDeviceGroupGrantDelete": {
+    "One": "Device group grant deleted"
+  },
+  "OrgAuditActionDeviceTokenCreate": {
+    "One": "Device token created"
+  },
+  "OrgAuditActionDeviceTokenRevoke": {
+    "One": "Device token revoked"
+  },
+  "OrgAuditActionDeviceDeploy": {
+    "One": "Device deployment requested"
+  },
+  "OrgAuditActionDeviceDeployConsume": {
+    "One": "Device deployment consumed"
+  },
+  "OrgAuditActionDeviceCli": {
+    "One": "Device CLI assignment"
+  },
+  "OrgAuditActionBackupExport": {
+    "One": "Backup exported"
+  },
+  "OrgAuditActionOrganizationCreate": {
+    "One": "Organization created"
+  },
+  "OrgAuditActionOrganizationUpdate": {
+    "One": "Organization updated"
+  },
+  "OrgAuditActionOrganizationDisable": {
+    "One": "Organization disabled"
+  },
+  "OrgAuditActionOrganizationSelect": {
+    "One": "Organization selected"
+  },
+  "OrgAuditActionOrganizationUserCreate": {
+    "One": "Organization user added"
+  },
+  "OrgAuditActionOrganizationUserUpdate": {
+    "One": "Organization user updated"
+  },
+  "OrgAuditActionOrganizationUserStatus": {
+    "One": "Organization user status changed"
+  },
+  "OrgAuditActionOrganizationUserDelete": {
+    "One": "Organization user deleted"
+  },
+  "OrgAuditActionOrganizationUserPasswordReset": {
+    "One": "Organization user password reset"
   }
 }

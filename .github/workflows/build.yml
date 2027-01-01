@@ -300,7 +300,7 @@ jobs:
           sudo sh tests/install_test.sh
 
   admin-ui:
-    timeout-minutes: 25
+    timeout-minutes: 50
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.ui == 'true' }}
     name: Admin UI build
@@ -384,9 +384,11 @@ jobs:
           fc-match 'sans-serif:lang=zh-cn'
       - name: Admin UI browser smoke test
         working-directory: .
-        # Includes behavioral checks and both base/head visual matrices.
-        # Full required coverage can reach the previous 10-minute limit.
-        timeout-minutes: 15
+        # Includes behavioral checks and base/head visual matrices for existing
+        # views plus the org portal visual matrix (head org views and base/head
+        # flag-off/global comparisons). Full required coverage exceeded the
+        # previous 15-minute limit.
+        timeout-minutes: 40
         run: bash tests/admin_ui_browser.sh
       - name: Upload Admin UI visual comparison
         if: ${{ !cancelled() && steps.visual-base.outputs.enabled == 'true' }}

@@ -277,6 +277,14 @@ func responseLoginSuccess(c *gin.Context, u *model.User, token string) {
 	lp.FromUser(u)
 	lp.Token = token
 	lp.RouteNames = service.AllService.UserService.RouteNames(u)
+	if service.OrganizationsFeatureEnabled() {
+		lp.OrganizationsEnabled = true
+		if u != nil && u.Role == model.RoleSelfService &&
+			(u.OrgRole == model.OrgRoleAdmin || u.OrgRole == model.OrgRoleMember) {
+			lp.OrganizationId = u.OrganizationId
+			lp.OrgRole = u.OrgRole
+		}
+	}
 	response.Success(c, lp)
 }
 

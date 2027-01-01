@@ -51,6 +51,7 @@
   import { useAppStore } from '@/store/app'
   import ConnectionPulse from '@/components/ui/ConnectionPulse.vue'
   import ThemeSwitch from '@/components/ui/ThemeSwitch.vue'
+  import { defaultLandingRoute, readAuthRedirect } from '@/utils/orgContext'
   import type { CurrentUser } from '@/types/api'
 
   interface RegisterForm {
@@ -61,6 +62,7 @@
   }
 
   const router = useRouter()
+  const route = useRoute()
   const userStore = useUserStore()
   const form = reactive<RegisterForm>({
     username: '',
@@ -104,11 +106,17 @@
     userStore.saveUserData(res.data as CurrentUser)
     useAppStore().loadConfig()
     ElMessage.success('Submit')
-    router.push('/')
+    const target = defaultLandingRoute({
+      role: userStore.role,
+      orgRole: userStore.org_role,
+      organizationsEnabled: userStore.organizations_enabled,
+      routeNames: userStore.route_names,
+    }, readAuthRedirect(route.query))
+    router.push(target)
   }
   const toLogin = () => {
-    router.push('/login')
-
+    const redirect = readAuthRedirect(route.query)
+    router.push(redirect ? { path: '/login', query: { redirect } } : '/login')
   }
 </script>
 

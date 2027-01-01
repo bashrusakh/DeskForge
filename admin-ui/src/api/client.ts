@@ -7,9 +7,11 @@ import { adminClient, type ApiEnvelopeError } from '@deskforge/api-client/runtim
 import type { operations } from '@deskforge/api-client/admin/api-schema'
 import { getToken, removeToken } from '@/utils/auth'
 import { useUserStore } from '@/store/user'
+import { useOrgStore } from '@/store/org'
 import { pinia } from '@/store'
 import { useAppStore } from '@/store/app'
 import { historyRangeParams } from '@/utils/historyRange'
+import { OrgAdminRequiredError, orgScopeQueryFor } from '@/utils/orgContext'
 
 // VITE_SERVER_API is the API origin (/api); every generated admin path already
 // starts with /admin. The production build is served at /admin/ by the same API.
@@ -1044,3 +1046,290 @@ export const licenseResetClock = () =>
 // not consumed by the admin UI.
 export const serverMetrics = (query?: MetricsQuery) =>
   adminRequest(signal => adminApi.GET('/admin/metrics', { params: { query }, signal }), licenseRequestOptions)
+
+// --- organization portal (U1 context/cache reads) ---------------------------
+// OrgGuard 403 responses are context outcomes, not an invalid admin session:
+// skip the login reload and let the org context gate or caller localize errors.
+// Only a global administrator sends ?org_id=N; org_admin always omits it.
+
+type OrgCurrentQuery = NonNullable<operations['AdminOrgCurrent']['parameters']['query']>
+type OrgDashboardQuery = NonNullable<operations['AdminOrgDashboard']['parameters']['query']>
+type OrgLicenseQuery = NonNullable<operations['AdminOrgLicense']['parameters']['query']>
+type OrganizationListQuery = NonNullable<operations['AdminOrganizationList']['parameters']['query']>
+
+const orgRequestOptions: AdminRequestOptions = {
+  skipAuthRedirect: true,
+  skipErrorMessage: true,
+}
+
+const orgScopeQuery = (): OrgCurrentQuery => {
+  const orgStore = useOrgStore(pinia)
+  return orgScopeQueryFor(orgStore.isGlobalAdmin, orgStore.selectedOrgId)
+}
+
+export const orgCurrent = async (options: AdminRequestOptions = {}) => {
+  const query: OrgCurrentQuery = orgScopeQuery()
+  return adminRequest(signal => adminApi.GET('/admin/org/current', {
+    params: { query },
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgDashboard = async (options: AdminRequestOptions = {}) => {
+  const query: OrgDashboardQuery = orgScopeQuery()
+  return adminRequest(signal => adminApi.GET('/admin/org/dashboard', {
+    params: { query },
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgLicense = async (options: AdminRequestOptions = {}) => {
+  const query: OrgLicenseQuery = orgScopeQuery()
+  return adminRequest(signal => adminApi.GET('/admin/org/license', {
+    params: { query },
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const organizationList = async (
+  query: OrganizationListQuery = {},
+  options: AdminRequestOptions = {},
+) => {
+  const orgStore = useOrgStore(pinia)
+  if (!orgStore.isGlobalAdmin) throw new OrgAdminRequiredError()
+  return adminRequest(signal => adminApi.GET('/admin/organization/list', {
+    params: { query },
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+// --- organization portal (U3 user management + group directory) ------------
+// Every org wrapper uses the same scoped query policy as the U1 reads: only a
+// global administrator sends ?org_id=N, org_admin always omits it, and org 403
+// responses stay local so the org context gate owns the session decision.
+
+type OrgUsersQuery = NonNullable<operations['AdminOrgUsers']['parameters']['query']>
+type OrgUserDetailQuery = NonNullable<operations['AdminOrgUsersDetail']['parameters']['query']>
+type OrgGroupListQuery = NonNullable<operations['AdminOrgGroupList']['parameters']['query']>
+type OrgUserCreateBody = operations['AdminOrgUsersCreate']['requestBody']['content']['application/json']
+type OrgUserUpdateBody = operations['AdminOrgUsersUpdate']['requestBody']['content']['application/json']
+type OrgUserStatusBody = operations['AdminOrgUsersStatus']['requestBody']['content']['application/json']
+type OrgUserDeleteBody = operations['AdminOrgUsersDelete']['requestBody']['content']['application/json']
+type OrgUserPasswordBody = operations['AdminOrgUsersChangePwd']['requestBody']['content']['application/json']
+
+const orgScopedQuery = <T extends object>(extra?: T) => {
+  const orgStore = useOrgStore(pinia)
+  return orgScopeQueryFor(orgStore.isGlobalAdmin, orgStore.selectedOrgId, extra)
+}
+
+export const orgUsers = async (query: OrgUsersQuery = {}, options: AdminRequestOptions = {}) => {
+  const scoped = orgScopedQuery(query)
+  return adminRequest(signal => adminApi.GET('/admin/org/users', {
+    params: { query: scoped },
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgUserDetail = async (id: number, options: AdminRequestOptions = {}) => {
+  const query: OrgUserDetailQuery = orgScopedQuery()
+  return adminRequest(signal => adminApi.GET('/admin/org/users/detail/{id}', {
+    params: { path: { id }, query },
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgUserCreate = async (body: OrgUserCreateBody, options: AdminRequestOptions = {}) => {
+  const query = orgScopedQuery()
+  return adminRequest(signal => adminApi.POST('/admin/org/users/create', {
+    params: { query },
+    body,
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgUserUpdate = async (body: OrgUserUpdateBody, options: AdminRequestOptions = {}) => {
+  const query = orgScopedQuery()
+  return adminRequest(signal => adminApi.POST('/admin/org/users/update', {
+    params: { query },
+    body,
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgUserUpdateStatus = async (body: OrgUserStatusBody, options: AdminRequestOptions = {}) => {
+  const query = orgScopedQuery()
+  return adminRequest(signal => adminApi.POST('/admin/org/users/status', {
+    params: { query },
+    body,
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgUserDelete = async (body: OrgUserDeleteBody, options: AdminRequestOptions = {}) => {
+  const query = orgScopedQuery()
+  return adminRequest(signal => adminApi.POST('/admin/org/users/delete', {
+    params: { query },
+    body,
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgUserChangePwd = async (body: OrgUserPasswordBody, options: AdminRequestOptions = {}) => {
+  const query = orgScopedQuery()
+  return adminRequest(signal => adminApi.POST('/admin/org/users/changePwd', {
+    params: { query },
+    body,
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgGroupList = async (query: OrgGroupListQuery = {}, options: AdminRequestOptions = {}) => {
+  const scoped = orgScopedQuery(query)
+  return adminRequest(signal => adminApi.GET('/admin/org/group/list', {
+    params: { query: scoped },
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+// --- organization portal (U4 devices + device groups) -----------------------
+// Same scoped query policy as the U3 wrappers: only a global administrator
+// sends ?org_id=N, org_admin always omits it, and org errors stay local so the
+// org context gate owns the session decision.
+
+type OrgPeerListQuery = NonNullable<operations['AdminOrgPeerList']['parameters']['query']>
+type OrgPeerDetailQuery = NonNullable<operations['AdminOrgPeerDetail']['parameters']['query']>
+type OrgPeerStatusBody = operations['AdminOrgPeerStatus']['requestBody']['content']['application/json']
+type OrgPeerAssignBody = operations['AdminOrgPeerAssign']['requestBody']['content']['application/json']
+type OrgPeerDeleteBody = operations['AdminOrgPeerDelete']['requestBody']['content']['application/json']
+type OrgDeviceGroupListQuery = NonNullable<operations['AdminOrgDeviceGroupList']['parameters']['query']>
+type OrgDeviceGroupDetailQuery = NonNullable<operations['AdminOrgDeviceGroupDetail']['parameters']['query']>
+type OrgDeviceGroupCreateBody = operations['AdminOrgDeviceGroupCreate']['requestBody']['content']['application/json']
+type OrgDeviceGroupUpdateBody = operations['AdminOrgDeviceGroupUpdate']['requestBody']['content']['application/json']
+type OrgDeviceGroupDeleteBody = operations['AdminOrgDeviceGroupDelete']['requestBody']['content']['application/json']
+
+export const orgPeerList = async (query: OrgPeerListQuery = {}, options: AdminRequestOptions = {}) => {
+  const scoped = orgScopedQuery(query)
+  return adminRequest(signal => adminApi.GET('/admin/org/peer/list', {
+    params: { query: scoped },
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgPeerDetail = async (id: number, options: AdminRequestOptions = {}) => {
+  const query: OrgPeerDetailQuery = orgScopedQuery()
+  return adminRequest(signal => adminApi.GET('/admin/org/peer/detail/{id}', {
+    params: { path: { id }, query },
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgPeerStatus = async (body: OrgPeerStatusBody, options: AdminRequestOptions = {}) => {
+  const query = orgScopedQuery()
+  return adminRequest(signal => adminApi.POST('/admin/org/peer/status', {
+    params: { query },
+    body,
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgPeerAssign = async (body: OrgPeerAssignBody, options: AdminRequestOptions = {}) => {
+  const query = orgScopedQuery()
+  return adminRequest(signal => adminApi.POST('/admin/org/peer/assign', {
+    params: { query },
+    body,
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgPeerDelete = async (body: OrgPeerDeleteBody, options: AdminRequestOptions = {}) => {
+  const query = orgScopedQuery()
+  return adminRequest(signal => adminApi.POST('/admin/org/peer/delete', {
+    params: { query },
+    body,
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgDeviceGroupList = async (query: OrgDeviceGroupListQuery = {}, options: AdminRequestOptions = {}) => {
+  const scoped = orgScopedQuery(query)
+  return adminRequest(signal => adminApi.GET('/admin/org/device_group/list', {
+    params: { query: scoped },
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgDeviceGroupDetail = async (id: number, options: AdminRequestOptions = {}) => {
+  const query: OrgDeviceGroupDetailQuery = orgScopedQuery()
+  return adminRequest(signal => adminApi.GET('/admin/org/device_group/detail/{id}', {
+    params: { path: { id }, query },
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgDeviceGroupCreate = async (body: OrgDeviceGroupCreateBody, options: AdminRequestOptions = {}) => {
+  const query = orgScopedQuery()
+  return adminRequest(signal => adminApi.POST('/admin/org/device_group/create', {
+    params: { query },
+    body,
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgDeviceGroupUpdate = async (body: OrgDeviceGroupUpdateBody, options: AdminRequestOptions = {}) => {
+  const query = orgScopedQuery()
+  return adminRequest(signal => adminApi.POST('/admin/org/device_group/update', {
+    params: { query },
+    body,
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgDeviceGroupDelete = async (body: OrgDeviceGroupDeleteBody, options: AdminRequestOptions = {}) => {
+  const query = orgScopedQuery()
+  return adminRequest(signal => adminApi.POST('/admin/org/device_group/delete', {
+    params: { query },
+    body,
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+// --- organization portal (U5 read-only audit) -------------------------------
+// Read-only wrappers reuse the same scoped query policy: only a global
+// administrator sends ?org_id=N, org_admin omits it, and failures stay local.
+
+type OrgLoginLogListQuery = NonNullable<operations['AdminOrgLoginLogList']['parameters']['query']>
+type OrgAuditConnListQuery = NonNullable<operations['AdminOrgAuditConnList']['parameters']['query']>
+type OrgAuditFileListQuery = NonNullable<operations['AdminOrgAuditFileList']['parameters']['query']>
+type OrgServerAuditListQuery = NonNullable<operations['AdminOrgServerAuditList']['parameters']['query']>
+
+export const orgLoginLogList = async (query: OrgLoginLogListQuery = {}, options: AdminRequestOptions = {}) => {
+  const scoped = orgScopedQuery(query)
+  return adminRequest(signal => adminApi.GET('/admin/org/login_log/list', {
+    params: { query: scoped },
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgAuditConnList = async (query: OrgAuditConnListQuery = {}, options: AdminRequestOptions = {}) => {
+  const scoped = orgScopedQuery(query)
+  return adminRequest(signal => adminApi.GET('/admin/org/audit_conn/list', {
+    params: { query: scoped },
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgAuditFileList = async (query: OrgAuditFileListQuery = {}, options: AdminRequestOptions = {}) => {
+  const scoped = orgScopedQuery(query)
+  return adminRequest(signal => adminApi.GET('/admin/org/audit_file/list', {
+    params: { query: scoped },
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}
+
+export const orgServerAuditList = async (query: OrgServerAuditListQuery = {}, options: AdminRequestOptions = {}) => {
+  const scoped = orgScopedQuery(query)
+  return adminRequest(signal => adminApi.GET('/admin/org/server_audit/list', {
+    params: { query: scoped },
+    signal,
+  }), { ...orgRequestOptions, ...options })
+}

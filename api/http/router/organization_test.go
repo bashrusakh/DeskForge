@@ -323,7 +323,11 @@ func TestOrganizationGuardAccessMatrix(t *testing.T) {
 	unscoped := h.createUser("unscoped", model.RoleSelfService, 0, "", model.COMMON_STATUS_ENABLE)
 	h.grantToken(unscoped, "unscoped-token")
 
-	orgRoutes := []string{"/api/admin/org/current", "/api/admin/org/license", "/api/admin/org/users", "/api/admin/org/dashboard"}
+	orgRoutes := []string{
+		"/api/admin/org/current", "/api/admin/org/license", "/api/admin/org/users",
+		"/api/admin/org/group/list", "/api/admin/org/dashboard",
+		"/api/admin/org/peer/list", "/api/admin/org/device_group/list",
+	}
 	assertCode := func(token, path string, want int) {
 		t.Helper()
 		status, env, raw := h.request(token, http.MethodGet, path, "", nil)

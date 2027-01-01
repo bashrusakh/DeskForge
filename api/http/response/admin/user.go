@@ -1,17 +1,20 @@
-﻿package admin
+package admin
 
 import "rustdesk-server/api/model"
 
 type LoginPayload struct {
-	Id               uint     `json:"id"`
-	Username         string   `json:"username"`
-	Email            string   `json:"email"`
-	Avatar           string   `json:"avatar"`
-	Token            string   `json:"token"`
-	RouteNames       []string `json:"route_names"`
-	Nickname         string   `json:"nickname"`
-	Role             model.Role `json:"role"`
-	HasLocalPassword bool     `json:"has_local_password"`
+	Id                   uint       `json:"id"`
+	Username             string     `json:"username"`
+	Email                string     `json:"email"`
+	Avatar               string     `json:"avatar"`
+	Token                string     `json:"token"`
+	RouteNames           []string   `json:"route_names"`
+	Nickname             string     `json:"nickname"`
+	Role                 model.Role `json:"role"`
+	HasLocalPassword     bool       `json:"has_local_password"`
+	OrganizationId       uint       `json:"organization_id,omitempty"`
+	OrgRole              string     `json:"org_role,omitempty"`
+	OrganizationsEnabled bool       `json:"organizations_enabled,omitempty"`
 }
 
 func (lp *LoginPayload) FromUser(user *model.User) {
@@ -30,9 +33,9 @@ type UserOauthItem struct {
 }
 
 type ShareUserItem struct {
-	Id      uint   `json:"id"`
+	Id       uint   `json:"id"`
 	Username string `json:"username"`
-	GroupId uint   `json:"group_id"`
+	GroupId  uint   `json:"group_id"`
 }
 
 type ShareGroupItem struct {

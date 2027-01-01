@@ -21,7 +21,8 @@ type FeatureGate struct {
 //
 //	| Feature               | Existing route groups                                            |
 //	| sso                   | /api/admin/oauth/* (provider management only)                    |
-//	| audit                 | /api/admin/audit_conn/*, /api/admin/audit_file/*                  |
+//	| audit                 | /api/admin/audit_conn/*, /api/admin/audit_file/*,                 |
+//	|                       | /api/admin/org/audit_conn/*, /api/admin/org/audit_file/*          |
 //	| web_client            | /webclient/*, /webclient-config/index.js, /ws/id, /ws/relay,      |
 //	|                       | /api/shared-peer, /api/server-config,                            |
 //	|                       | /api/admin/address_book/shareByWebClient                         |
@@ -31,7 +32,8 @@ type FeatureGate struct {
 //	|                       | /api/admin/address_book_collection_rule/*,                       |
 //	|                       | /api/admin/my/address_book_collection/*,                         |
 //	|                       | /api/admin/my/address_book_collection_rule/*                     |
-//	| device_groups         | /api/admin/group/*, /api/admin/device_group/*                     |
+//	| device_groups         | /api/admin/group/*, /api/admin/device_group/*,                    |
+//	|                       | /api/admin/org/group/*, /api/admin/org/device_group/*             |
 //	| api_tokens            | /api/admin/user_token/*                                          |
 //	| multi_user            | /api/admin/user/* (directory and account administration),        |
 //	|                       | /api/admin/org/users/* mutations (read /api/admin/org/users is not gated) |
@@ -62,9 +64,19 @@ type FeatureGate struct {
 // limited, with server-audit reads for administrator/auditor (deletes
 // administrator-only), metrics for administrator, operator and auditor, and
 // device tokens for administrator/operator.
+//
+// Inside the organization portal the same split applies: /api/admin/org/
+// {current,license,dashboard,users,users/detail/*,peer/*,login_log/list,
+// server_audit/list} stay ungated, while /api/admin/org/group/list and
+// /api/admin/org/device_group/* use device_groups, /api/admin/org/users/*
+// mutations use multi_user, and /api/admin/org/audit_conn/list and
+// /api/admin/org/audit_file/list use audit.
 var FeatureGatePolicy = []FeatureGate{
 	{Feature: model.LicenseFeatureSSO, RouteGroups: []string{"/api/admin/oauth/* (provider management only)"}},
-	{Feature: model.LicenseFeatureAudit, RouteGroups: []string{"/api/admin/audit_conn/*", "/api/admin/audit_file/*"}},
+	{Feature: model.LicenseFeatureAudit, RouteGroups: []string{
+		"/api/admin/audit_conn/*", "/api/admin/audit_file/*",
+		"/api/admin/org/audit_conn/*", "/api/admin/org/audit_file/*",
+	}},
 	{Feature: model.LicenseFeatureWebClient, RouteGroups: []string{
 		"/webclient/*", "/webclient-config/index.js", "/ws/id", "/ws/relay",
 		"/api/shared-peer", "/api/server-config",
@@ -77,7 +89,10 @@ var FeatureGatePolicy = []FeatureGate{
 		"/api/admin/address_book_collection/*", "/api/admin/address_book_collection_rule/*",
 		"/api/admin/my/address_book_collection/*", "/api/admin/my/address_book_collection_rule/*",
 	}},
-	{Feature: model.LicenseFeatureDeviceGroups, RouteGroups: []string{"/api/admin/group/*", "/api/admin/device_group/*"}},
+	{Feature: model.LicenseFeatureDeviceGroups, RouteGroups: []string{
+		"/api/admin/group/*", "/api/admin/device_group/*", "/api/admin/org/group/*",
+		"/api/admin/org/device_group/*",
+	}},
 	{Feature: model.LicenseFeatureAPITokens, RouteGroups: []string{"/api/admin/user_token/*"}},
 	{Feature: model.LicenseFeatureMultiUser, RouteGroups: []string{
 		"/api/admin/user/* (directory and account administration)",

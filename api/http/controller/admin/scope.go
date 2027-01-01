@@ -27,6 +27,19 @@ func adminRequestScope(c *gin.Context) (service.Scope, bool) {
 	return principal.Scope, true
 }
 
+// orgPortalRequestContext returns the organization context resolved by
+// OrgGuard without re-checking authorization. A missing or malformed context
+// writes the standard 403 NoAccess envelope and reports ok=false.
+func orgPortalRequestContext(c *gin.Context) (*service.OrgContext, bool) {
+	ctx := middleware.OrgContext(c)
+	if ctx == nil || ctx.Organization == nil ||
+		ctx.Scope.RequireOrg() != nil || ctx.Scope.OrgId != ctx.Organization.Id {
+		response.Fail(c, 403, response.TranslateMsg(c, "NoAccess"))
+		return nil, false
+	}
+	return ctx, true
+}
+
 // adminTenantCreateOrganization resolves the target organization of a tenant
 // object created without an owner (device group, device token) while
 // organizations are enabled. An organization principal always targets its own

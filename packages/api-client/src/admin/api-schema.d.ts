@@ -2528,6 +2528,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/org/audit_conn/list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List organization connection audit
+         * @description Read-only paginated connection audit history of the selected organization only. Foreign-organization and organization-0 rows are excluded. Requires the audit feature unless the activation profile is off.
+         */
+        get: operations["AdminOrgAuditConnList"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/org/audit_file/list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List organization file audit
+         * @description Read-only paginated file audit history of the selected organization only. Foreign-organization and organization-0 rows are excluded. Requires the audit feature unless the activation profile is off.
+         */
+        get: operations["AdminOrgAuditFileList"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/org/current": {
         parameters: {
             query?: never;
@@ -2568,6 +2608,126 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/org/device_group/create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create an organization device group
+         * @description Creates a device group in the selected organization. The organization is forced from the resolved organization context; an enforced expired license is rejected before the feature check.
+         */
+        post: operations["AdminOrgDeviceGroupCreate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/org/device_group/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete an organization device group
+         * @description Deletes one device group of the selected organization, clears matching peers of the organization, removes device-group grants and writes the device_group_delete audit entry.
+         */
+        post: operations["AdminOrgDeviceGroupDelete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/org/device_group/detail/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Organization device group detail
+         * @description One device group of the selected organization. Foreign-organization, organization-0, missing and invalid ids return the indistinguishable not-found result.
+         */
+        get: operations["AdminOrgDeviceGroupDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/org/device_group/list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List organization device groups
+         * @description Device groups of the selected organization only. Foreign-organization and organization-0 groups are excluded.
+         */
+        get: operations["AdminOrgDeviceGroupList"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/org/device_group/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Update an organization device group
+         * @description Renames one device group of the selected organization. The organization id is not writable; foreign and missing groups return the indistinguishable not-found result.
+         */
+        post: operations["AdminOrgDeviceGroupUpdate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/org/group/list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List organization user groups
+         * @description Read-only directory of user groups belonging to the selected organization only. Foreign-organization and organization-0 groups are excluded; no user-group mutations are exposed.
+         */
+        get: operations["AdminOrgGroupList"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/org/license": {
         parameters: {
             query?: never;
@@ -2580,6 +2740,146 @@ export interface paths {
          * @description Read-only license state, expiry, granted and denied license features, quotas and only this organization's usage. Excludes artifact, hash, license id, scope, public key material and other organizations' usage.
          */
         get: operations["AdminOrgLicense"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/org/login_log/list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List organization login history
+         * @description Read-only paginated login history of the selected organization only. Foreign-organization and organization-0 rows are excluded; soft-deleted rows stay hidden.
+         */
+        get: operations["AdminOrgLoginLogList"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/org/peer/assign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Assign an organization device
+         * @description Sets or clears the administrative owner and device group of one matched device of the selected organization. The target user must be an enabled self-service member and the device group must belong to the same organization.
+         */
+        post: operations["AdminOrgPeerAssign"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/org/peer/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete an organization device
+         * @description Removes one device registration of the selected organization through HBBS and reconciles its projection row as history. Foreign and missing rows return the identical not-found result.
+         */
+        post: operations["AdminOrgPeerDelete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/org/peer/detail/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Organization device detail
+         * @description One device row of the selected organization with computed presence and snapshot time. Foreign-organization, organization-0, missing and invalid ids return the indistinguishable not-found result.
+         */
+        get: operations["AdminOrgPeerDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/org/peer/list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List organization devices
+         * @description Catalog devices of the selected organization only with the shared presence overlay, snapshot time and presence window. Foreign-organization and organization-0 devices are excluded.
+         */
+        get: operations["AdminOrgPeerList"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/org/peer/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enable or disable an organization device
+         * @description Applies the HBBS status command and read-back for one matched device of the selected organization and stores the confirmed projection with its success audit entry.
+         */
+        post: operations["AdminOrgPeerStatus"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/org/server_audit/list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List organization server audit
+         * @description Read-only paginated server-observed audit history of the selected organization only. Foreign-organization and organization-0 rows are excluded; there is no delete or export surface under the organization portal.
+         */
+        get: operations["AdminOrgServerAuditList"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2662,6 +2962,26 @@ export interface paths {
          * @description Disables the account and revokes its sessions/tokens by default. permanent=true deletes the account and owned rows transactionally, refuses while verified device assignments exist, and clears non-verified peer owners while preserving assignment_state.
          */
         post: operations["AdminOrgUsersDelete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/org/users/detail/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Organization user detail
+         * @description Read-only detail of one member of the selected organization. Global staff accounts, organization 0 accounts, foreign-organization accounts and missing or invalid ids all return the indistinguishable not-found result.
+         */
+        get: operations["AdminOrgUsersDetail"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3786,6 +4106,9 @@ export interface components {
             has_local_password?: boolean;
             id?: number;
             nickname?: string;
+            org_role?: string;
+            organization_id?: number;
+            organizations_enabled?: boolean;
             role?: components["schemas"]["model.Role"];
             route_names?: string[];
             token?: string;
@@ -3800,6 +4123,9 @@ export interface components {
             id?: number;
             mfa_required?: boolean;
             nickname?: string;
+            org_role?: string;
+            organization_id?: number;
+            organizations_enabled?: boolean;
             role?: components["schemas"]["model.Role"];
             route_names?: string[];
             token?: string;
@@ -3833,6 +4159,9 @@ export interface components {
             has_local_password?: boolean;
             id?: number;
             nickname?: string;
+            org_role?: string;
+            organization_id?: number;
+            organizations_enabled?: boolean;
             recovery_codes?: string[];
             role?: components["schemas"]["model.Role"];
             route_names?: string[];
@@ -4424,6 +4753,12 @@ export interface components {
         };
         "model.DeviceGroupGrantList": {
             list?: components["schemas"]["model.DeviceGroupGrant"][];
+            page?: number;
+            page_size?: number;
+            total?: number;
+        };
+        "model.DeviceGroupList": {
+            list?: components["schemas"]["model.DeviceGroup"][];
             page?: number;
             page_size?: number;
             total?: number;
@@ -5163,6 +5498,12 @@ export interface components {
             group_id?: number;
             row_id?: number;
             user_id?: number;
+        };
+        "service.PeerDeleteOutcome": {
+            id?: string;
+            reason?: string;
+            result?: string;
+            row_id?: number;
         };
         "service.PeerImportResult": {
             id?: string;
@@ -10553,6 +10894,150 @@ export interface operations {
             };
         };
     };
+    AdminOrgAuditConnList: {
+        parameters: {
+            query?: {
+                /** @description Organization id selected by a global administrator */
+                org_id?: number;
+                /** @description Page number for audit connection records */
+                page?: number;
+                /** @description Number of audit connection records per page */
+                page_size?: number;
+                /** @description Peer ID substring filter for audit connections */
+                peer_id?: string;
+                /** @description Source peer ID substring filter for audit connections */
+                from_peer?: string;
+                /** @description Exact registration GUID filter for audit connections */
+                guid?: string;
+                /** @description Exact reporter source filter (client) for audit connections */
+                source?: string;
+                /** @description Inclusive creation time (RFC3339) */
+                created_from?: string;
+                /** @description Exclusive creation time (RFC3339) */
+                created_to?: string;
+                /** @description Sort field: created_at, close_time */
+                sort_by?: string;
+                /** @description Sort direction: asc, desc (default with no sort field) */
+                sort_order?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["model.AuditConnHistoryList"];
+                    };
+                };
+            };
+            /** @description Payment Required */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminOrgAuditFileList: {
+        parameters: {
+            query?: {
+                /** @description Organization id selected by a global administrator */
+                org_id?: number;
+                /** @description Page number for audit file records */
+                page?: number;
+                /** @description Number of audit file records per page */
+                page_size?: number;
+                /** @description Peer ID substring filter for audit file records */
+                peer_id?: string;
+                /** @description Source peer ID substring filter for audit file records */
+                from_peer?: string;
+                /** @description Exact registration GUID filter for audit file records */
+                guid?: string;
+                /** @description Exact reporter source filter (client) for audit file records */
+                source?: string;
+                /** @description Inclusive creation time (RFC3339) */
+                created_from?: string;
+                /** @description Exclusive creation time (RFC3339) */
+                created_to?: string;
+                /** @description Sort field: created_at */
+                sort_by?: string;
+                /** @description Sort direction: asc, desc (default with no sort field) */
+                sort_order?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["model.AuditFileList"];
+                    };
+                };
+            };
+            /** @description Payment Required */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
     AdminOrgCurrent: {
         parameters: {
             query?: {
@@ -10630,6 +11115,377 @@ export interface operations {
             };
         };
     };
+    AdminOrgDeviceGroupCreate: {
+        parameters: {
+            query?: {
+                /** @description Organization id selected by a global administrator */
+                org_id?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Device group create payload */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["admin.DeviceGroupForm"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Payment Required */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminOrgDeviceGroupDelete: {
+        parameters: {
+            query?: {
+                /** @description Organization id selected by a global administrator */
+                org_id?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Device group deletion payload */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["admin.DeviceGroupForm"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Payment Required */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminOrgDeviceGroupDetail: {
+        parameters: {
+            query?: {
+                /** @description Organization id selected by a global administrator */
+                org_id?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Device group id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["model.DeviceGroup"];
+                    };
+                };
+            };
+            /** @description Payment Required */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminOrgDeviceGroupList: {
+        parameters: {
+            query?: {
+                /** @description Organization id selected by a global administrator */
+                org_id?: number;
+                /** @description Page number for the device-group list */
+                page?: number;
+                /** @description Number of device groups per page */
+                page_size?: number;
+                /** @description Group name filter */
+                name?: string;
+                /** @description Sort field: name */
+                sort_by?: string;
+                /** @description Sort direction: asc (default), desc */
+                sort_order?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["model.DeviceGroupList"];
+                    };
+                };
+            };
+            /** @description Payment Required */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminOrgDeviceGroupUpdate: {
+        parameters: {
+            query?: {
+                /** @description Organization id selected by a global administrator */
+                org_id?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Device group update payload */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["admin.DeviceGroupForm"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Payment Required */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminOrgGroupList: {
+        parameters: {
+            query?: {
+                /** @description Organization id selected by a global administrator */
+                org_id?: number;
+                /** @description Page number for the group list */
+                page?: number;
+                /** @description Number of groups per page */
+                page_size?: number;
+                /** @description Group name filter */
+                name?: string;
+                /** @description Sort field: name */
+                sort_by?: string;
+                /** @description Sort direction: asc (default), desc */
+                sort_order?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["model.GroupList"];
+                    };
+                };
+            };
+            /** @description Payment Required */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
     AdminOrgLicense: {
         parameters: {
             query?: {
@@ -10650,6 +11506,423 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["response.Response"] & {
                         data?: components["schemas"]["service.OrgLicenseStatus"];
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminOrgLoginLogList: {
+        parameters: {
+            query?: {
+                /** @description Organization id selected by a global administrator */
+                org_id?: number;
+                /** @description Page number for the login-log list */
+                page?: number;
+                /** @description Number of login-log records per page */
+                page_size?: number;
+                /** @description Organization user id filter */
+                user_id?: number;
+                /** @description Inclusive creation time (RFC3339) */
+                created_from?: string;
+                /** @description Exclusive creation time (RFC3339) */
+                created_to?: string;
+                /** @description Sort field: created_at */
+                sort_by?: string;
+                /** @description Sort direction: asc, desc (default with no sort field) */
+                sort_order?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["model.LoginLogList"];
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminOrgPeerAssign: {
+        parameters: {
+            query?: {
+                /** @description Organization id selected by a global administrator */
+                org_id?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Peer assignment form payload */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["admin.PeerAssignForm"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["service.PeerAssignResult"];
+                    };
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Payment Required */
+            402: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminOrgPeerDelete: {
+        parameters: {
+            query?: {
+                /** @description Organization id selected by a global administrator */
+                org_id?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Peer deletion form payload */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["admin.PeerForm"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["service.PeerDeleteOutcome"];
+                    };
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminOrgPeerDetail: {
+        parameters: {
+            query?: {
+                /** @description Organization id selected by a global administrator */
+                org_id?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Device row id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["model.Peer"];
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminOrgPeerList: {
+        parameters: {
+            query?: {
+                /** @description Organization id selected by a global administrator */
+                org_id?: number;
+                /** @description Page number for the peer list */
+                page?: number;
+                /** @description Number of peers per page */
+                page_size?: number;
+                /** @description Last-online time offset filter */
+                time_ago?: number;
+                /** @description HBBS presence state: online, offline, unknown */
+                presence?: string;
+                /** @description ID */
+                id?: string;
+                /** @description Hostname filter */
+                hostname?: string;
+                /** @description Last-online IP filter */
+                ip?: string;
+                /** @description Username filter */
+                username?: string;
+                /** @description Alias filter */
+                alias?: string;
+                /** @description Device group ID; 0 means ungrouped */
+                group_id?: number;
+                /** @description Projection match state: 0 unreconciled, 1 matched, 2 quarantined, 3 registration_gone */
+                match_state?: number;
+                /** @description Assignment state: 0 none, 1 unverified legacy assignment, 2 verified */
+                assignment_state?: number;
+                /** @description Exact device UUID; only one value is accepted */
+                uuids?: string;
+                /** @description Sort field: id, hostname, last_online_time, created_at */
+                sort_by?: string;
+                /** @description Sort direction: asc (default), desc */
+                sort_order?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["model.PeerList"];
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminOrgPeerStatus: {
+        parameters: {
+            query?: {
+                /** @description Organization id selected by a global administrator */
+                org_id?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Peer status form payload */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["admin.PeerStatusForm"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminOrgServerAuditList: {
+        parameters: {
+            query?: {
+                /** @description Organization id selected by a global administrator */
+                org_id?: number;
+                /** @description Page number */
+                page?: number;
+                /** @description Rows per page */
+                page_size?: number;
+                /** @description Exact operator account id; 0 selects system actions */
+                operator_user_id?: number;
+                /** @description Exact action, for example peer_delete */
+                action?: string;
+                /** @description Exact object registration GUID */
+                object_guid?: string;
+                /** @description Object id substring */
+                object_id?: string;
+                /** @description Exact result: success, failure, unknown, partial */
+                result?: string;
+                /** @description Inclusive creation time (RFC3339) */
+                created_from?: string;
+                /** @description Exclusive creation time (RFC3339) */
+                created_to?: string;
+                /** @description created_at sort direction: asc, desc (default desc) */
+                sort_order?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["model.ServerAuditList"];
                     };
                 };
             };
@@ -10931,6 +12204,52 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"];
+                };
+            };
+        };
+    };
+    AdminOrgUsersDetail: {
+        parameters: {
+            query?: {
+                /** @description Organization id selected by a global administrator */
+                org_id?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Organization user id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["response.Response"] & {
+                        data?: components["schemas"]["model.User"];
+                    };
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

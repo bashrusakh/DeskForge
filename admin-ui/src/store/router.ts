@@ -1,32 +1,44 @@
 import { defineStore, acceptHMRUpdate } from 'pinia'
 import { lastRoutes, asyncRoutes, router } from '@/router'
 import type { AppRouteRecord } from '@/router'
+import { routeRecordsForPrincipal } from '@/utils/orgContext'
 import type { RouteRecordNameGeneric, RouteRecordRaw } from 'vue-router'
 
-function filterRoute (routes: AppRouteRecord[], enableNames: RouteRecordNameGeneric[]): AppRouteRecord[] {
-  return routes.filter(route => {
-    if (route.children && route.children.length) {
-      return enableNames.includes(route.name) || route.children.some(r => enableNames.includes(r.name))
-    } else {
-      return enableNames.includes(route.name)
-    }
-  }).map(route => {
-    if (route.children && route.children.length) {
-      return {
-        ...route,
-        children: filterRoute(route.children as AppRouteRecord[], enableNames),
-      }
-    } else {
-      return { ...route }
-    }
-  })
+export type AddRoutesOptions = boolean | {
+  organizationsEnabled?: boolean
+  organizations_enabled?: boolean
 }
+
+export const resolveOrganizationsEnabled = (options?: AddRoutesOptions): boolean => {
+  if (typeof options === 'boolean') return options
+  if (!options) return false
+  return options.organizationsEnabled === true || options.organizations_enabled === true
+}
+
+export const filterRoute = (
+  routes: AppRouteRecord[],
+  enableNames: string[],
+  organizationsEnabled = true,
+): AppRouteRecord[] => routeRecordsForPrincipal(routes, enableNames, organizationsEnabled)
 
 interface RouteState {
   routes: RouteRecordRaw[]
   activeRoute: string
   loaded: number
   keepAlive: RouteRecordNameGeneric[]
+}
+
+let removeAddedRoutes: Array<() => void> = []
+
+function clearAddedRoutes () {
+  for (const remove of removeAddedRoutes) {
+    try {
+      remove()
+    } catch (_) {
+      // The route was already removed by a previous reset.
+    }
+  }
+  removeAddedRoutes = []
 }
 
 export const useRouteStore = defineStore('router', {
@@ -37,23 +49,29 @@ export const useRouteStore = defineStore('router', {
     keepAlive: [],
   }),
   actions: {
-    addRoutes (accessRouteNames: string[]) {
-      if (accessRouteNames.includes('*')) {
-        this.routes = asyncRoutes
-      } else {
-        this.routes = filterRoute(asyncRoutes, accessRouteNames)
-      }
+    addRoutes (accessRouteNames: string[], options: AddRoutesOptions = {}) {
+      const organizationsEnabled = resolveOrganizationsEnabled(options)
+      clearAddedRoutes()
+      this.routes = routeRecordsForPrincipal(asyncRoutes, accessRouteNames, organizationsEnabled) as RouteRecordRaw[]
+      this.keepAlive = []
 
       this.routes.forEach(route => {
-        router.addRoute(route)
+        removeAddedRoutes.push(router.addRoute(route))
       })
       lastRoutes.forEach(route => {
-        router.addRoute(route)
+        removeAddedRoutes.push(router.addRoute(route))
       })
       this.addKeepAlive(this.routes)
     },
+    resetRoutes () {
+      clearAddedRoutes()
+      this.routes = []
+      this.activeRoute = ''
+      this.loaded = 0
+      this.keepAlive = []
+    },
     addKeepAlive (route: RouteRecordRaw | RouteRecordRaw[]) {
-      if (route instanceof Array) {
+      if (Array.isArray(route)) {
         route.forEach(r => {
           this.addKeepAlive(r)
         })
@@ -63,7 +81,6 @@ export const useRouteStore = defineStore('router', {
         this.keepAlive.push(route.name)
       }
     },
-
   },
 })
 

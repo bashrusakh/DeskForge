@@ -122,7 +122,7 @@
                 <span v-if="daysLeft !== null && status.state === 'grace'" class="license-hint">
                   ({{ T('LicenseDaysLeft', { count: daysLeft }, daysLeft) }})
                 </span>
-                <span class="license-hint">({{ T('LicenseGracePeriod', { days: Math.round((status.grace_period_seconds || 0) / 86400) }) }})</span>
+                <span class="license-hint">({{ T('LicenseGracePeriod', { days: licenseGracePeriodDays(status.grace_period_seconds) }) }})</span>
               </template>
             </div>
           </el-descriptions-item>
@@ -239,6 +239,24 @@ import { Refresh } from '@element-plus/icons-vue'
 import { T } from '@/utils/i18n'
 import { useDisplayTime } from '@/composables/useDisplayTime.ts'
 import { licenseStatus as getStatus, licenseImport as importLicense, licenseProfileUpdate as updateProfile, licenseRevoke as revokeLicense, licenseResetClock as resetClock } from '@/api/client'
+import {
+  formatLicenseTime as formatLicenseTimeText,
+  licenseCapOrNone,
+  licenseDaysLeft,
+  licenseFeatureLabel,
+  licenseGracePeriodDays,
+  licenseProfileLabel,
+  licenseProfileTagType,
+  licenseQuotaLabel,
+  licenseQuotaUsageText,
+  licenseSourceLabel,
+  licenseStateLabel,
+  licenseStateReasonLabel,
+  licenseStateTagType,
+  licenseWarningText,
+  licenseWarningType,
+  type LicenseTranslate,
+} from '@/views/license/licenseLabels'
 import type { Schema } from '@/types/api'
 import PageHeader from '@/components/ui/PageHeader.vue'
 import PageSection from '@/components/ui/PageSection.vue'
@@ -337,60 +355,8 @@ const STATUS_DEFAULTS: LicenseStatus = {
   relay_caps: null,
 }
 
-const FEATURE_LABELS: Record<string, string> = {
-  sso: 'LicenseFeatureSSO',
-  ldap: 'LicenseFeatureLDAP',
-  audit: 'LicenseFeatureAudit',
-  web_client: 'LicenseFeatureWebClient',
-  custom_client_builder: 'LicenseFeatureCustomClientBuilder',
-  address_book: 'LicenseFeatureAddressBook',
-  device_groups: 'LicenseFeatureDeviceGroups',
-  api_tokens: 'LicenseFeatureAPITokens',
-  multi_user: 'LicenseFeatureMultiUser',
-  concurrent_relay_limit: 'LicenseFeatureConcurrentRelayLimit',
-  relay_bandwidth_limit: 'LicenseFeatureRelayBandwidthLimit',
-}
-
-const QUOTA_LABELS: Record<string, string> = {
-  users: 'LicenseQuotaUsers',
-  managed_devices: 'LicenseQuotaManagedDevices',
-  relay_channels: 'LicenseQuotaRelayChannels',
-  address_book_entries: 'LicenseQuotaAddressBookEntries',
-  assignments: 'LicenseQuotaAssignments',
-}
-
-const STATE_LABELS: Record<string, string> = {
-  not_activated: 'LicenseStateNotActivated',
-  valid: 'LicenseStateValid',
-  grace: 'LicenseStateGrace',
-  expired: 'LicenseStateExpired',
-  invalid: 'LicenseStateInvalid',
-  revoked: 'LicenseStateRevoked',
-  clock_rollback: 'LicenseStateClockRollback',
-}
-
-// Bounded reasons produced by the server evaluator; an unknown reason is
-// shown verbatim so a newer server never renders blank.
-const STATE_REASON_LABELS: Record<string, string> = {
-  no_license: 'LicenseStateReasonNoLicense',
-  license_valid: 'LicenseStateReasonValid',
-  grace_period: 'LicenseStateReasonGrace',
-  license_expired: 'LicenseStateReasonExpired',
-  revoked: 'LicenseStateReasonRevoked',
-  clock_rollback: 'LicenseStateReasonClockRollback',
-  scope_mismatch: 'LicenseStateReasonScopeMismatch',
-  invalid_claims: 'LicenseStateReasonInvalidClaims',
-  not_yet_valid: 'LicenseStateReasonNotYetValid',
-  unknown_profile: 'LicenseStateReasonUnknownProfile',
-  invalid_quotas: 'LicenseStateReasonInvalidQuotas',
-}
-
-const SOURCE_LABELS: Record<string, string> = {
-  offline_file: 'LicenseSourceOfflineFile',
-  cloud: 'LicenseSourceCloud',
-}
-
 const display = useDisplayTime()
+const translate: LicenseTranslate = (key, params, num) => T(key, params, num)
 const status = ref<LicenseStatus>({ ...STATUS_DEFAULTS })
 const profileDraft = ref<string>('off')
 const artifact = ref<string>('')
@@ -413,16 +379,7 @@ const overQuotaEntries = computed(() =>
     }),
   })),
 )
-const daysLeft = computed(() => {
-  if (!status.value.expires_at) return null
-  const target = status.value.state === 'grace' ? status.value.grace_until : status.value.expires_at
-  if (!target) return null
-  // The server clock is authoritative; the browser clock is only a fallback
-  // when an older server omits it. An expired target never shows negative
-  // days.
-  const now = status.value.now || Math.floor(Date.now() / 1000)
-  return Math.max(0, Math.ceil((target - now) / 86400))
-})
+const daysLeft = computed(() => licenseDaysLeft(status.value, Math.floor(Date.now() / 1000)))
 
 // Normalizes the all-optional API payload into the view's complete shape.
 const applyStatus = (data: ApiLicenseStatus | null | undefined, preserveDraft = false): void => {
@@ -645,65 +602,23 @@ const doRevoke = async (): Promise<void> => {
   }
 }
 
-const formatLicenseTime = (unix: number): string => (unix
-  ? display.formatDateTime(unix, { fallback: '—' })
-  : '—')
-const PROFILE_LABELS: Record<string, string> = {
-  off: 'LicenseProfileOff',
-  self_hosted: 'LicenseProfileSelfHosted',
-  cloud: 'LicenseProfileCloud',
-}
-const profileLabel = (profile: string): string => T(PROFILE_LABELS[profile] || 'LicenseProfileUnknown')
-const stateLabel = (state: string): string => T(STATE_LABELS[state] || 'LicenseStateUnknown')
-const stateReasonLabel = (reason: string): string => {
-  const key = STATE_REASON_LABELS[reason]
-  return key ? T(key) : reason
-}
-const featureLabel = (id: string): string => T(FEATURE_LABELS[id] || id)
-const quotaLabel = (name: string): string => (QUOTA_LABELS[name] ? T(QUOTA_LABELS[name]) : name)
+const formatLicenseTime = (value: number): string =>
+  formatLicenseTimeText(value, (unix, options) => display.formatDateTime(unix, options))
+const profileLabel = (profile: string): string => licenseProfileLabel(profile, translate)
+const stateLabel = (state: string): string => licenseStateLabel(state, translate)
+const stateReasonLabel = (reason: string): string => licenseStateReasonLabel(reason, translate)
+const featureLabel = (id: string): string => licenseFeatureLabel(id, translate)
+const quotaLabel = (name: string): string => licenseQuotaLabel(name, translate)
 // A stored source outside the bounded set is shown verbatim, never hidden.
-const sourceLabel = (source: string): string => (SOURCE_LABELS[source] ? T(SOURCE_LABELS[source]) : source || '—')
+const sourceLabel = (source: string): string => licenseSourceLabel(source, translate)
 // Zero means "no cap" in the relay context; say it instead of showing 0.
-const capOrNone = (value: number): string | number => (value ? value : T('LicenseNoCap'))
-const quotaText = (name: string, limit: number): string => {
-  const used = status.value.usage?.[name]
-  // An absent usage counter is unknown, never zero.
-  return T('LicenseQuotaUsage', { used: used === undefined ? '—' : used, limit })
-}
-
-type TagType = 'success' | 'warning' | 'danger' | 'info'
-
-const PROFILE_TAG_TYPES: Record<string, TagType> = { off: 'info', self_hosted: 'success', cloud: 'warning' }
-const profileTagType = (profile: string): TagType => PROFILE_TAG_TYPES[profile] || 'info'
-const STATE_TAG_TYPES: Record<string, TagType> = {
-  valid: 'success',
-  grace: 'warning',
-  not_activated: 'info',
-  expired: 'danger',
-  invalid: 'danger',
-  revoked: 'danger',
-  clock_rollback: 'danger',
-}
-const stateTagType = (state: string): TagType => STATE_TAG_TYPES[state] || 'info'
-
-const warningType = (warning: LicenseWarning): 'error' | 'warning' | 'info' =>
-  (warning.severity === 'error' ? 'error' : warning.severity === 'warning' ? 'warning' : 'info')
-const WARNING_KEYS: Record<string, string> = {
-  license_expiring: 'LicenseWarningExpiring',
-  license_grace: 'LicenseWarningGrace',
-  license_expired: 'LicenseWarningExpired',
-  license_revoked: 'LicenseWarningRevoked',
-  clock_rollback: 'LicenseWarningClockRollback',
-  license_invalid: 'LicenseWarningInvalid',
-  license_quotas_invalid: 'LicenseWarningQuotasInvalid',
-  license_not_activated: 'LicenseWarningNotActivated',
-  license_profile_unknown: 'LicenseWarningProfileUnknown',
-  sso_login_entry: 'LicenseWarningSSOLoginEntry',
-}
-const warningText = (warning: LicenseWarning): string => {
-  const key = WARNING_KEYS[warning.code]
-  return key ? T(key, { count: warning.days_left ?? 0 }) : warning.code
-}
+const capOrNone = (value: number): string | number => licenseCapOrNone(value, translate)
+const quotaText = (name: string, limit: number): string =>
+  licenseQuotaUsageText(name, limit, status.value.usage, translate)
+const profileTagType = (profile: string) => licenseProfileTagType(profile)
+const stateTagType = (state: string) => licenseStateTagType(state)
+const warningType = (warning: LicenseWarning) => licenseWarningType(warning)
+const warningText = (warning: LicenseWarning) => licenseWarningText(warning, translate)
 
 onMounted(loadStatus)
 </script>

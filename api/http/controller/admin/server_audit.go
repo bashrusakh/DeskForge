@@ -42,6 +42,12 @@ func (ct *ServerAudit) List(c *gin.Context) {
 	if !ok {
 		return
 	}
+	serverAuditListInScope(c, scope)
+}
+
+// serverAuditListInScope renders server-observed audit history visible in
+// scope with the shared query fields.
+func serverAuditListInScope(c *gin.Context, scope service.Scope) {
 	query := &admin.ServerAuditQuery{}
 	if err := c.ShouldBindQuery(query); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())

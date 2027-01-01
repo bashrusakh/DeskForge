@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"rustdesk-server/api/config"
+	"rustdesk-server/api/global"
 	"rustdesk-server/api/model"
 )
 
@@ -100,5 +102,87 @@ func TestRouteNamesForRole(t *testing.T) {
 	first[0] = "mutated"
 	if second[0] == "mutated" || model.RouteNamesForRole(model.RoleSelfService)[0] == "mutated" {
 		t.Fatal("route-name lists share backing storage")
+	}
+}
+
+func TestRouteNamesForPrincipal(t *testing.T) {
+	selfService := model.RouteNamesForRole(model.RoleSelfService)
+	orgPortal := []string{"OrgHome", "OrgUsers", "OrgUserAdd", "OrgUserEdit", "OrgLicense", "OrgAudit", "OrgDevices", "OrgDeviceGroups"}
+	wantOrgAdmin := append(append([]string{}, selfService...), orgPortal...)
+	for _, role := range []model.Role{"", "owner", model.RoleSelfService, model.RoleAdmin, model.RoleOperator, model.RoleAuditor} {
+		for _, orgRole := range []string{"", model.OrgRoleAdmin, model.OrgRoleMember, "owner"} {
+			if got, want := model.RouteNamesForPrincipal(role, orgRole, false), model.RouteNamesForRole(role); !slices.Equal(got, want) {
+				t.Fatalf("flag off role=%q orgRole=%q routes=%v, want legacy %v", role, orgRole, got, want)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		role    model.Role
+		orgRole string
+		want    []string
+	}{
+		{model.RoleAdmin, model.OrgRoleAdmin, []string{"*"}},
+		{model.RoleOperator, model.OrgRoleAdmin, model.RouteNamesForRole(model.RoleOperator)},
+		{model.RoleAuditor, model.OrgRoleAdmin, model.RouteNamesForRole(model.RoleAuditor)},
+		{model.RoleSelfService, model.OrgRoleAdmin, wantOrgAdmin},
+		{model.RoleSelfService, model.OrgRoleMember, selfService},
+		{model.RoleSelfService, "", selfService},
+		{model.RoleSelfService, "owner", selfService},
+		{"", model.OrgRoleAdmin, selfService},
+		{"owner", model.OrgRoleAdmin, selfService},
+	} {
+		if got := model.RouteNamesForPrincipal(tc.role, tc.orgRole, true); !slices.Equal(got, tc.want) {
+			t.Fatalf("flag on role=%q orgRole=%q routes=%v, want %v", tc.role, tc.orgRole, got, tc.want)
+		}
+	}
+	if slices.ContainsFunc(wantOrgAdmin, func(name string) bool {
+		return !strings.HasPrefix(name, "My") && !strings.HasPrefix(name, "Org")
+	}) {
+		t.Fatalf("org_admin routes include a global route: %v", wantOrgAdmin)
+	}
+	for _, role := range []model.Role{model.RoleOperator, model.RoleAuditor} {
+		if slices.ContainsFunc(model.RouteNamesForPrincipal(role, model.OrgRoleAdmin, true), func(name string) bool {
+			return strings.HasPrefix(name, "Org")
+		}) {
+			t.Fatalf("%s routes include an organization route", role)
+		}
+	}
+	first := model.RouteNamesForPrincipal(model.RoleSelfService, model.OrgRoleAdmin, true)
+	second := model.RouteNamesForPrincipal(model.RoleSelfService, model.OrgRoleAdmin, true)
+	member := model.RouteNamesForPrincipal(model.RoleSelfService, model.OrgRoleMember, true)
+	first[0], first[len(first)-1], member[0] = "mutated", "mutated-org", "mutated-member"
+	again := model.RouteNamesForPrincipal(model.RoleSelfService, model.OrgRoleAdmin, true)
+	if second[0] == "mutated" || slices.Contains(second, "mutated-org") || again[0] == "mutated" || slices.Contains(again, "mutated-org") {
+		t.Fatal("principal route-name lists share backing storage")
+	}
+	if model.RouteNamesForPrincipal(model.RoleSelfService, model.OrgRoleMember, true)[0] == "mutated-member" ||
+		slices.Contains(model.RouteNamesForRole(model.RoleSelfService), "mutated-member") {
+		t.Fatal("self-service principal route-name lists share backing storage")
+	}
+}
+
+func TestUserServiceRouteNamesUsesPrincipalProjection(t *testing.T) {
+	previousConfig, previousGlobal := Config, global.Config
+	t.Cleanup(func() { Config, global.Config = previousConfig, previousGlobal })
+	us := &UserService{}
+	selfService := model.RouteNamesForRole(model.RoleSelfService)
+	orgAdmin := &model.User{Role: model.RoleSelfService, OrganizationId: 7, OrgRole: model.OrgRoleAdmin}
+	orgAdminRoutes := append(append([]string{}, selfService...), "OrgHome", "OrgUsers", "OrgUserAdd", "OrgUserEdit", "OrgLicense", "OrgAudit", "OrgDevices", "OrgDeviceGroups")
+	for _, tc := range []struct {
+		enabled bool
+		user    *model.User
+		want    []string
+	}{
+		{false, nil, selfService},
+		{false, orgAdmin, selfService},
+		{true, nil, selfService},
+		{true, orgAdmin, orgAdminRoutes},
+		{true, &model.User{Role: model.RoleAdmin}, []string{"*"}},
+	} {
+		Config = &config.Config{App: config.App{OrganizationsEnabled: tc.enabled}}
+		global.Config = config.Config{App: config.App{OrganizationsEnabled: tc.enabled}}
+		if got := us.RouteNames(tc.user); !slices.Equal(got, tc.want) {
+			t.Fatalf("enabled=%v user=%+v routes=%v, want %v", tc.enabled, tc.user, got, tc.want)
+		}
 	}
 }

@@ -60,3 +60,49 @@ export type ServerIdentity = {
   beta: boolean
   state: ServerIdentityState
 }
+
+// --- organization portal ----------------------------------------------------
+export type Organization = Schema<'model.Organization'>
+export type OrganizationList = Schema<'model.OrganizationList'>
+export type OrgDashboardStats = Schema<'service.OrgDashboardStats'>
+export type OrgLicenseStatus = Schema<'service.OrgLicenseStatus'>
+export type OrgUser = Schema<'model.User'>
+export type OrgUserList = Schema<'model.UserList'>
+export type OrgUserQuery = NonNullable<Operations['AdminOrgUsers']['parameters']['query']>
+export type OrgUserDetailQuery = NonNullable<Operations['AdminOrgUsersDetail']['parameters']['query']>
+export type OrgUserCreateBody = OperationBody<'AdminOrgUsersCreate'>
+export type OrgUserUpdateBody = OperationBody<'AdminOrgUsersUpdate'>
+export type OrgUserStatusBody = OperationBody<'AdminOrgUsersStatus'>
+export type OrgUserDeleteBody = OperationBody<'AdminOrgUsersDelete'>
+export type OrgUserPasswordBody = OperationBody<'AdminOrgUsersChangePwd'>
+export type OrgGroup = Schema<'model.Group'>
+export type OrgGroupList = Schema<'model.GroupList'>
+export type OrgGroupListQuery = NonNullable<Operations['AdminOrgGroupList']['parameters']['query']>
+export type OrgPeer = Schema<'model.Peer'>
+export type OrgPeerList = Schema<'model.PeerList'>
+export type OrgPeerQuery = NonNullable<Operations['AdminOrgPeerList']['parameters']['query']>
+export type OrgPeerDetailQuery = NonNullable<Operations['AdminOrgPeerDetail']['parameters']['query']>
+export type OrgPeerStatusBody = OperationBody<'AdminOrgPeerStatus'>
+export type OrgPeerAssignBody = OperationBody<'AdminOrgPeerAssign'>
+export type OrgPeerDeleteBody = OperationBody<'AdminOrgPeerDelete'>
+export type OrgPeerAssignResult = Schema<'service.PeerAssignResult'>
+export type OrgPeerDeleteOutcome = Schema<'service.PeerDeleteOutcome'>
+export type OrgDeviceGroup = Schema<'model.DeviceGroup'>
+export type OrgDeviceGroupList = Schema<'model.DeviceGroupList'>
+export type OrgDeviceGroupListQuery = NonNullable<Operations['AdminOrgDeviceGroupList']['parameters']['query']>
+export type OrgDeviceGroupDetailQuery = NonNullable<Operations['AdminOrgDeviceGroupDetail']['parameters']['query']>
+export type OrgDeviceGroupCreateBody = OperationBody<'AdminOrgDeviceGroupCreate'>
+export type OrgDeviceGroupUpdateBody = OperationBody<'AdminOrgDeviceGroupUpdate'>
+export type OrgDeviceGroupDeleteBody = OperationBody<'AdminOrgDeviceGroupDelete'>
+export type OrgLoginLogRow = Schema<'model.LoginLog'>
+export type OrgLoginLogList = Schema<'model.LoginLogList'>
+export type OrgLoginLogQuery = NonNullable<Operations['AdminOrgLoginLogList']['parameters']['query']>
+export type OrgAuditConnRow = Schema<'model.AuditConnHistoryRow'>
+export type OrgAuditConnList = Schema<'model.AuditConnHistoryList'>
+export type OrgAuditConnQuery = NonNullable<Operations['AdminOrgAuditConnList']['parameters']['query']>
+export type OrgAuditFileRow = Schema<'model.AuditFile'>
+export type OrgAuditFileList = Schema<'model.AuditFileList'>
+export type OrgAuditFileQuery = NonNullable<Operations['AdminOrgAuditFileList']['parameters']['query']>
+export type OrgServerAuditRow = Schema<'model.ServerAudit'>
+export type OrgServerAuditList = Schema<'model.ServerAuditList'>
+export type OrgServerAuditQuery = NonNullable<Operations['AdminOrgServerAuditList']['parameters']['query']>

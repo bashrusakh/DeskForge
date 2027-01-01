@@ -10,19 +10,28 @@ export interface DirectoryResponse {
   data?: { total?: unknown; list?: unknown }
 }
 
+export interface DirectoryPageOptions {
+  pageSize?: number
+  sortBy?: string
+  sortOrder?: string
+}
+
 // Load every reported page instead of silently limiting selectors to the
 // first page. Reject detectable inconsistencies; offset pagination does not
 // guarantee a snapshot if records change concurrently.
-export async function loadDirectoryRows<T extends { id: number }> (
+export async function loadDirectoryPages<T extends { id: number }> (
   fetchPage: (params: DirectoryPageParams) => Promise<DirectoryResponse>,
-  pageSize = 1000,
+  options: DirectoryPageOptions = {},
 ): Promise<T[]> {
+  const pageSize = options.pageSize ?? 1000
+  const sortBy = options.sortBy ?? 'name'
+  const sortOrder = options.sortOrder ?? 'asc'
   if (!Number.isSafeInteger(pageSize) || pageSize <= 0) throw Error('Invalid directory page size')
   const rows: T[] = []
   const ids = new Set<number>()
   let expected: number | undefined
   for (let page = 1; ; page++) {
-    const response = await fetchPage({ page, page_size: pageSize, sort_by: 'name', sort_order: 'asc' })
+    const response = await fetchPage({ page, page_size: pageSize, sort_by: sortBy, sort_order: sortOrder })
     const data = response?.data
     const total = data?.total
     if (response?.code !== 0 || !Number.isSafeInteger(total) || (total as number) < 0 ||
@@ -38,4 +47,11 @@ export async function loadDirectoryRows<T extends { id: number }> (
     }
     if (rows.length === expected) return rows
   }
+}
+
+export function loadDirectoryRows<T extends { id: number }> (
+  fetchPage: (params: DirectoryPageParams) => Promise<DirectoryResponse>,
+  pageSize = 1000,
+): Promise<T[]> {
+  return loadDirectoryPages<T>(fetchPage, { pageSize, sortBy: 'name', sortOrder: 'asc' })
 }

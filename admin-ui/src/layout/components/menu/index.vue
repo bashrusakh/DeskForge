@@ -6,8 +6,8 @@
              class="menus"
              :collapse="isCollapse"
              :default-active="activeIndex"
-             router
              unique-opened
+             @select="handleSelect"
     >
       <menu-item v-for="route in routes" :key="route.name" :route="route" />
     </el-menu>
@@ -18,9 +18,11 @@
   import { defineComponent, computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
   import { buildSidebarRoutes } from './sidebarRoutes.ts'
   import { useRouteStore } from '@/store/router'
+  import { useOrgStore } from '@/store/org'
   import MenuItem from '@/layout/components/menu/item.vue'
-  import { useRoute } from 'vue-router'
+  import { useRoute, useRouter } from 'vue-router'
   import { useAppStore } from '@/store/app'
+  import { orgLocation, parseOrgId } from '@/utils/orgContext'
 
   export default defineComponent({
     name: 'Menu',
@@ -29,9 +31,16 @@
     components: { MenuItem },
     setup () {
       const routeStore = useRouteStore()
+      const orgStore = useOrgStore()
       const routes = computed(() => buildSidebarRoutes(routeStore.routes))
       const route = useRoute()
+      const router = useRouter()
       const app = useAppStore()
+      const handleSelect = (index: string) => {
+        if (!index) return
+        const contextOrgId = orgStore.selectedOrgId ?? parseOrgId(route.query.org_id)
+        void router.push(orgLocation(index, orgStore.isGlobalAdmin, contextOrgId))
+      }
       const isCollapse = computed(() => app.setting.sideIsCollapse && !app.setting.isMobile)
       const activeIndex = computed<string | undefined>(() => {
         const activeMenu = route.meta?.activeMenu
@@ -95,6 +104,7 @@
         routes,
         activeIndex,
         isCollapse,
+        handleSelect,
       }
     },
 

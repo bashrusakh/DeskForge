@@ -28,6 +28,9 @@ const filteredListPages = [
   'views/my/peer/index.vue',
   'views/my/tag/index.vue',
   'views/user/token.vue',
+  'views/org/users.vue',
+  'views/org/devices.vue',
+  'views/org/deviceGroups.vue',
 ]
 const unfilteredListPages = [
   'views/my/address_book/collection.vue',

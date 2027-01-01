@@ -40,6 +40,12 @@ func (a *Audit) ConnList(c *gin.Context) {
 	if !ok {
 		return
 	}
+	auditConnListInScope(c, scope)
+}
+
+// auditConnListInScope renders connection audit history visible in scope with
+// the shared peer, GUID, source and range filters.
+func auditConnListInScope(c *gin.Context, scope service.Scope) {
 	query := &admin.AuditQuery{}
 	if err := c.ShouldBindQuery(query); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -182,6 +188,12 @@ func (a *Audit) FileList(c *gin.Context) {
 	if !ok {
 		return
 	}
+	auditFileListInScope(c, scope)
+}
+
+// auditFileListInScope renders file audit history visible in scope with the
+// shared peer, GUID, source and range filters.
+func auditFileListInScope(c *gin.Context, scope service.Scope) {
 	query := &admin.AuditQuery{}
 	if err := c.ShouldBindQuery(query); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())

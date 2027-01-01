@@ -17,27 +17,11 @@ import (
 
 type Peer struct{}
 
-// Detail returns one device row with its computed presence state and the HBBS
-// snapshot time used to classify it.
-// @Tags
-// @Summary
-// @Description
-// @Accept  json
-// @Produce  json
-// @Param id path int true "ID"
-// @Success 200 {object} response.Response{data=model.Peer}
-// @Failure 500 {object} response.Response
-// @Router /admin/peer/detail/{id} [get]
-// @Security token
-func (ct *Peer) Detail(c *gin.Context) {
-	id := c.Param("id")
-	iid, _ := strconv.Atoi(id)
-	scope, ok := adminRequestScope(c)
-	if !ok {
-		return
-	}
+// peerDetailInScope renders one peer row with its computed presence state and
+// the HBBS snapshot time used to classify it.
+func peerDetailInScope(c *gin.Context, scope service.Scope, rowId uint) {
 	peerService := service.AllService.PeerService
-	u, err := peerService.FindByRowIdInScope(scope, uint(iid))
+	u, err := peerService.FindByRowIdInScope(scope, rowId)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
@@ -66,6 +50,28 @@ func (ct *Peer) Detail(c *gin.Context) {
 	u.Presence = model.PeerPresenceAt(*u, snapshot, model.PeerPresenceNow())
 	u.PresenceSnapshotAt = snapshot
 	response.Success(c, u)
+}
+
+// Detail returns one device row with its computed presence state and the HBBS
+// snapshot time used to classify it.
+// @Tags
+// @Summary
+// @Description
+// @Accept  json
+// @Produce  json
+// @Param id path int true "ID"
+// @Success 200 {object} response.Response{data=model.Peer}
+// @Failure 500 {object} response.Response
+// @Router /admin/peer/detail/{id} [get]
+// @Security token
+func (ct *Peer) Detail(c *gin.Context) {
+	id := c.Param("id")
+	iid, _ := strconv.Atoi(id)
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
+	peerDetailInScope(c, scope, uint(iid))
 }
 
 // Create is deprecated: it is the single-row, update-only alias of Import for
@@ -146,6 +152,16 @@ func (ct *Peer) Create(c *gin.Context) {
 // @Router /admin/peer/list [get]
 // @Security token
 func (ct *Peer) List(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
+	peerListInScope(c, scope)
+}
+
+// peerListInScope renders the catalog devices inside scope with the shared
+// filter, presence and snapshot contract.
+func peerListInScope(c *gin.Context, scope service.Scope) {
 	query := &admin.PeerQuery{}
 	if err := c.ShouldBindQuery(query); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -162,10 +178,6 @@ func (ct *Peer) List(c *gin.Context) {
 		return
 	}
 	now := model.PeerPresenceNow()
-	scope, ok := adminRequestScope(c)
-	if !ok {
-		return
-	}
 	res, err := service.AllService.PeerService.ListInScope(scope, query.Page, query.PageSize, func(tx *gorm.DB) {
 		// All Devices is the catalog: only matched registrations, unless an
 		// operator asks for one explicit match state to resolve rows.
@@ -281,6 +293,15 @@ func (ct *Peer) Update(c *gin.Context) {
 // @Router /admin/peer/assign [post]
 // @Security token
 func (ct *Peer) Assign(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
+	peerAssignInScope(c, scope, service.AllService.UserService.CurUser(c))
+}
+
+// peerAssignInScope assigns or clears one device inside scope.
+func peerAssignInScope(c *gin.Context, scope service.Scope, operator *model.User) {
 	f := &admin.PeerAssignForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -290,12 +311,8 @@ func (ct *Peer) Assign(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
-	scope, ok := adminRequestScope(c)
-	if !ok {
-		return
-	}
 	result, err := service.AllService.PeerService.AssignDeviceInScope(
-		scope, f.RowId, f.UserId, f.GroupId, service.AllService.UserService.CurUser(c),
+		scope, f.RowId, f.UserId, f.GroupId, operator,
 	)
 	if err != nil {
 		switch {
@@ -385,6 +402,15 @@ func importFailed(c *gin.Context, err error) {
 // @Router /admin/peer/status [post]
 // @Security token
 func (ct *Peer) Status(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
+	peerStatusInScope(c, scope, service.AllService.UserService.CurUser(c))
+}
+
+// peerStatusInScope enables or disables one matched device inside scope.
+func peerStatusInScope(c *gin.Context, scope service.Scope, operator *model.User) {
 	f := &admin.PeerStatusForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -394,11 +420,6 @@ func (ct *Peer) Status(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError"))
 		return
 	}
-	scope, ok := adminRequestScope(c)
-	if !ok {
-		return
-	}
-	operator := service.AllService.UserService.CurUser(c)
 	if err := service.AllService.PeerService.SetHbbsStatusInScope(scope, f.RowId, *f.Status, operator); err != nil {
 		if errors.Is(err, service.ErrPeerNotMatched) || errors.Is(err, gorm.ErrRecordNotFound) {
 			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))
@@ -425,6 +446,15 @@ func (ct *Peer) Status(c *gin.Context) {
 // @Router /admin/peer/delete [post]
 // @Security token
 func (ct *Peer) Delete(c *gin.Context) {
+	scope, ok := adminRequestScope(c)
+	if !ok {
+		return
+	}
+	peerDeleteInScope(c, scope, service.AllService.UserService.CurUser(c))
+}
+
+// peerDeleteInScope removes one device registration inside scope.
+func peerDeleteInScope(c *gin.Context, scope service.Scope, operator *model.User) {
 	f := &admin.PeerForm{}
 	if err := c.ShouldBindJSON(f); err != nil {
 		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
@@ -436,11 +466,7 @@ func (ct *Peer) Delete(c *gin.Context) {
 		response.Fail(c, 101, errList[0])
 		return
 	}
-	scope, ok := adminRequestScope(c)
-	if !ok {
-		return
-	}
-	outcome, err := service.AllService.PeerService.DeleteDeviceInScope(scope, f.RowId, service.AllService.UserService.CurUser(c))
+	outcome, err := service.AllService.PeerService.DeleteDeviceInScope(scope, f.RowId, operator)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			response.Fail(c, 101, response.TranslateMsg(c, "ItemNotFound"))

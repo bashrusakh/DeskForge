@@ -572,7 +572,15 @@ func OrganizationBind(rg *gin.RouterGroup) {
 // persisted organization context (or a global administrator's validated
 // org_id query selection) and denies every other role. The five user mutation
 // routes reject an enforced expired license before requiring the multi_user
-// feature; the read directory stays available without either.
+// feature; the read directory and user detail stay available without either.
+// The read-only group directory carries the same device_groups feature gate as
+// the global /admin/group/* routes and exposes no mutation paths. Peer routes
+// are ungated and scoped like the existing peer services; device-group routes
+// use the device_groups feature, and device-group creation checks the
+// enforced-expiry gate before the feature guard. The four organization audit
+// reads are GET-only and scope-filtered; connection and file audit carry the
+// audit feature gate while login history and server audit stay ungated like
+// their legacy reads.
 func OrgPortalBind(rg *gin.RouterGroup) {
 	cont := &admin.OrgPortal{}
 	org := rg.Group("/org")
@@ -580,7 +588,30 @@ func OrgPortalBind(rg *gin.RouterGroup) {
 	org.GET("/current", cont.Current)
 	org.GET("/license", cont.License)
 	org.GET("/users", cont.Users)
+	org.GET("/users/detail/:id", cont.UserDetail)
 	org.GET("/dashboard", cont.Dashboard)
+	org.GET("/peer/list", cont.PeerList)
+	org.GET("/peer/detail/:id", cont.PeerDetail)
+	org.POST("/peer/status", cont.PeerStatus)
+	org.POST("/peer/assign", cont.PeerAssign)
+	org.POST("/peer/delete", cont.PeerDelete)
+	org.GET("/login_log/list", cont.LoginLogList)
+	org.GET("/server_audit/list", cont.ServerAuditList)
+	auditConn := org.Group("/audit_conn").Use(featureGuard(model.LicenseFeatureAudit))
+	auditConn.GET("/list", cont.AuditConnList)
+	auditFile := org.Group("/audit_file").Use(featureGuard(model.LicenseFeatureAudit))
+	auditFile.GET("/list", cont.AuditFileList)
+	groups := org.Group("/group").Use(featureGuard(model.LicenseFeatureDeviceGroups))
+	groups.GET("/list", cont.GroupList)
+	deviceGroups := org.Group("/device_group").Use(featureGuard(model.LicenseFeatureDeviceGroups))
+	deviceGroups.GET("/list", cont.DeviceGroupList)
+	deviceGroups.GET("/detail/:id", cont.DeviceGroupDetail)
+	deviceGroups.POST("/update", cont.DeviceGroupUpdate)
+	deviceGroups.POST("/delete", cont.DeviceGroupDelete)
+	deviceGroupCreate := org.Group("/device_group")
+	deviceGroupCreate.Use(orgExpiredLicenseGate())
+	deviceGroupCreate.Use(featureGuard(model.LicenseFeatureDeviceGroups))
+	deviceGroupCreate.POST("/create", cont.DeviceGroupCreate)
 	mutations := org.Group("/users").
 		Use(middleware.RequireOrgMutationEntitlement()).
 		Use(featureGuard(model.LicenseFeatureMultiUser))

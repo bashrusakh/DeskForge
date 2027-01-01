@@ -1,0 +1,413 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import vm from 'node:vm'
+import { createPinia, defineStore, setActivePinia } from 'pinia'
+import {
+  accessibleLandingRoute,
+  authRedirectQuery,
+  defaultLandingRoute,
+  filterRouteRecords,
+  isOrgRoute,
+  isOrgRouteName,
+  isSafeInternalPath,
+  matchesOrgId,
+  orgLocation,
+  orgScopeQueryFor,
+  orgScoped,
+  parseOrgId,
+  readAuthRedirect,
+  routeRecordsForPrincipal,
+  safeInternalRedirect,
+  stripOrgQuery,
+  OrgSelectionRequiredError,
+} from '../src/utils/orgContext.ts'
+import { ORG_ROLES, isOrgAdminRole, isValidOrgRole, normalizeOrgRole, orgRoleHelpKey, orgRoleLabelKey } from '../src/utils/orgRoles.ts'
+import { useTagsStore } from '../src/store/tags.ts'
+
+const src = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
+
+test('parseOrgId accepts only positive safe integers and digit strings', () => {
+  for (const value of [2, '2', '001', Number.MAX_SAFE_INTEGER, String(Number.MAX_SAFE_INTEGER)]) {
+    assert.equal(parseOrgId(value) > 0, true, String(value))
+  }
+  for (const value of [0, -1, 1.5, NaN, Infinity, '', '0', '-1', '1.5', ' 2', '2a', '2 ', [2], ['2'], null, undefined, {}, true]) {
+    assert.equal(parseOrgId(value), null, String(value))
+  }
+  assert.equal(parseOrgId(Number.MAX_SAFE_INTEGER + 1), null)
+  assert.equal(parseOrgId('999999999999999999999999'), null)
+})
+
+test('orgScopeQueryFor injects org_id only for a selected global admin', () => {
+  assert.deepEqual(orgScopeQueryFor(true, 2, { page: 3 }), { org_id: 2, page: 3 })
+  assert.deepEqual(orgScopeQueryFor(true, '2', { org_id: 9, page: 1 }), { org_id: 2, page: 1 })
+  for (const missing of [undefined, null, 0, -1, '2x', [2]]) {
+    assert.throws(() => orgScopeQueryFor(true, missing), OrgSelectionRequiredError)
+  }
+  assert.deepEqual(orgScopeQueryFor(false, 2), {})
+  assert.deepEqual(orgScopeQueryFor(false, 2, { org_id: 9, page: 4 }), { page: 4 })
+  assert.deepEqual(orgScopeQueryFor(false, null), {})
+})
+
+test('stripOrgQuery preserves other query values without mutating the source', () => {
+  const query = { org_id: '2', page: '3', tags: ['a', 'b'], empty: null }
+  const stripped = stripOrgQuery(query)
+  assert.deepEqual(stripped, { page: '3', tags: ['a', 'b'], empty: null })
+  assert.equal('org_id' in stripped, false)
+  assert.deepEqual(query, { org_id: '2', page: '3', tags: ['a', 'b'], empty: null })
+  assert.deepEqual(stripOrgQuery({ org_id: '2' }), {})
+  assert.deepEqual(stripOrgQuery(null), {})
+})
+
+test('orgLocation keeps org_id on org targets for global admin only', () => {
+  assert.deepEqual(orgLocation('OrgUsers', true, 2, { page: 3, org_id: 9 }), {
+    name: 'OrgUsers',
+    query: { page: 3, org_id: 2 },
+  })
+  assert.deepEqual(orgLocation('OrgHome', true, null), { name: 'OrgHome', query: {} })
+  assert.deepEqual(orgLocation('OrgUsers', false, 2, { org_id: 2, page: 1 }), {
+    name: 'OrgUsers',
+    query: { page: 1 },
+  })
+  assert.deepEqual(orgLocation('UserList', true, 2, { org_id: 2, page: 4 }), {
+    name: 'UserList',
+    query: { page: 4 },
+  })
+  assert.deepEqual(orgLocation('OrgUsers', true, 2, { org_id: 2, bad: { nested: true } }), {
+    name: 'OrgUsers',
+    query: { org_id: 2 },
+  })
+})
+
+test('org route recognition covers names, meta and paths', () => {
+  for (const name of ['OrgPortal', 'OrgHome', 'OrgUsers', 'OrgUserAdd', 'OrgUserEdit', 'OrgLicense', 'OrgAudit', 'OrgDevices', 'OrgDeviceGroups']) {
+    assert.equal(isOrgRouteName(name), true, name)
+    assert.equal(isOrgRoute({ name }), true, name)
+  }
+  assert.equal(isOrgRoute({ name: 'OrgHome', meta: { orgScoped: true } }), true)
+  assert.equal(isOrgRoute({ name: 'Custom', meta: { orgScoped: true } }), true)
+  assert.equal(isOrgRoute('/org'), true)
+  assert.equal(isOrgRoute('/org/users?org_id=2'), true)
+  assert.equal(isOrgRoute({ path: '/org/device-groups' }), true)
+  assert.equal(orgScoped({ meta: { orgScoped: true } }), true)
+  for (const value of ['/dashboard', '/organization', { name: 'UserList', path: '/admin/users' }, null, undefined]) {
+    assert.equal(isOrgRoute(value), false, String(value))
+  }
+})
+
+test('response identity checks reject mismatched or missing organization ids', () => {
+  assert.equal(matchesOrgId({ id: 2 }, 2), true)
+  assert.equal(matchesOrgId({ organization_id: 2 }, '2'), true)
+  assert.equal(matchesOrgId({ id: 3 }, 2), false)
+  assert.equal(matchesOrgId({}, 2), false)
+  assert.equal(matchesOrgId({ id: 0 }, 0), false)
+  assert.equal(matchesOrgId(null, 2), false)
+})
+
+test('route filtering removes the org subtree when the flag is off even for wildcard admin', () => {
+  const orgRoot = {
+    name: 'OrgPortal',
+    path: '/org',
+    meta: { title: 'Organization', orgScoped: true },
+    children: [
+      { name: 'OrgHome', path: '' },
+      { name: 'OrgUsers', path: 'users' },
+      { name: 'OrgUserAdd', path: 'users/add', meta: { hide: true } },
+      { name: 'OrgUserEdit', path: 'users/edit/:id', meta: { hide: true } },
+      { name: 'OrgLicense', path: 'license' },
+    ],
+  }
+  const routes = [
+    { name: 'Dashboard', path: '/dashboard', children: [{ name: 'DashboardHome', path: '' }] },
+    { name: 'AdminUsers', path: '/admin/users', children: [{ name: 'UserList', path: '' }] },
+    orgRoot,
+    { name: 'MyProfile', path: '/my', children: [{ name: 'MyInfo', path: '/my/info' }, { name: 'MyPeer', path: '/my/devices' }] },
+  ]
+  const names = items => items.flatMap(item => item.children ? names(item.children) : [item.name])
+  const wildcardOff = routeRecordsForPrincipal(routes, ['*'], false)
+  assert.equal(wildcardOff.some(route => route.name === 'OrgPortal'), false)
+  assert.equal(names(wildcardOff).some(name => name.startsWith('Org')), false)
+  assert.ok(names(wildcardOff).includes('UserList'))
+  assert.ok(names(wildcardOff).includes('MyInfo'))
+  assert.equal(routes.some(route => route.name === 'OrgPortal'), true, 'source routes are not mutated')
+
+  const wildcardOn = routeRecordsForPrincipal(routes, ['*'], true)
+  assert.ok(wildcardOn.some(route => route.name === 'OrgPortal'))
+  assert.ok(names(wildcardOn).includes('OrgUserAdd'))
+
+  const orgAdminNames = [
+    'MyTagList', 'MyAddressBookList', 'MyInfo', 'MyAddressBookCollection', 'MyPeer', 'MyShareRecordList', 'MyLoginLog',
+    'OrgHome', 'OrgUsers', 'OrgUserAdd', 'OrgUserEdit', 'OrgLicense', 'OrgAudit', 'OrgDevices', 'OrgDeviceGroups',
+  ]
+  const orgAdminRoutes = routeRecordsForPrincipal(routes, orgAdminNames, true)
+  const orgAdminNamesOut = names(orgAdminRoutes)
+  assert.ok(orgAdminRoutes.some(route => route.name === 'OrgPortal'))
+  assert.ok(orgAdminNamesOut.includes('OrgUserAdd'))
+  assert.ok(orgAdminNamesOut.includes('OrgUserEdit'))
+  assert.ok(orgAdminNamesOut.includes('OrgHome'))
+  assert.equal(orgAdminNamesOut.includes('UserList'), false)
+  assert.equal(orgAdminNamesOut.includes('DashboardHome'), false)
+
+  const memberRoutes = routeRecordsForPrincipal(routes, ['MyInfo', 'MyPeer', 'MyTagList'], true)
+  assert.equal(memberRoutes.some(route => route.name === 'OrgPortal'), false)
+  assert.equal(names(memberRoutes).some(name => name.startsWith('Org')), false)
+  assert.ok(names(memberRoutes).includes('MyInfo'))
+
+  const explicitFlagOff = routeRecordsForPrincipal(routes, ['OrgHome', 'OrgUsers'], false)
+  assert.deepEqual(names(explicitFlagOff), [])
+
+  const partial = filterRouteRecords(routes, ['OrgUsers', 'OrgUserAdd'])
+  assert.deepEqual(names(partial), ['OrgUsers', 'OrgUserAdd'])
+})
+
+test('route store applies the flag, includes hidden org routes and resets identity routes cleanly', () => {
+  const orgRoutes = [
+    { name: 'Dashboard', path: '/dashboard', children: [{ name: 'DashboardHome', path: '', meta: { keepAlive: true } }] },
+    {
+      name: 'OrgPortal',
+      path: '/org',
+      meta: { title: 'Organization', orgScoped: true },
+      children: [
+        { name: 'OrgHome', path: '', meta: { title: 'OrgHome', orgScoped: true } },
+        { name: 'OrgUsers', path: 'users', meta: { title: 'OrgUsers', orgScoped: true } },
+        { name: 'OrgUserAdd', path: 'users/add', meta: { title: 'OrgUserAdd', hide: true, activeMenu: 'OrgUsers', orgScoped: true } },
+        { name: 'OrgUserEdit', path: 'users/edit/:id', meta: { title: 'OrgUserEdit', hide: true, activeMenu: 'OrgUsers', orgScoped: true } },
+        { name: 'OrgLicense', path: 'license', meta: { title: 'OrgLicense', orgScoped: true } },
+      ],
+    },
+    { name: 'MyProfile', path: '/my', children: [{ name: 'MyInfo', path: '/my/info', meta: { title: 'MyInfo' } }] },
+  ]
+  const lastRoutes = [{ path: '/:catchAll(.*)', redirect: '/404', meta: { hide: true } }]
+  const live = new Map()
+  const added = []
+  const removed = []
+  const router = {
+    addRoute: route => {
+      const key = route.name ?? route.path
+      added.push(key)
+      live.set(key, route)
+      return () => {
+        removed.push(key)
+        live.delete(key)
+      }
+    },
+  }
+  const pinia = createPinia()
+  const ctx = vm.createContext({
+    defineStore,
+    asyncRoutes: orgRoutes,
+    lastRoutes,
+    router,
+    routeRecordsForPrincipal,
+  })
+  const source = new Bun.Transpiler({ loader: 'ts' })
+    .transformSync(src('store/router.ts').replace(/^import .*$/gm, '').split('if (import.meta.hot)')[0])
+    .replace(/export const /g, 'const ')
+  const useRouteStore = vm.runInContext(source + '\nuseRouteStore', ctx)
+  const store = useRouteStore(pinia)
+
+  store.addRoutes(['*'], { organizationsEnabled: false })
+  assert.ok(live.has('Dashboard'))
+  assert.equal(live.has('OrgPortal'), false)
+  assert.equal(store.keepAlive.includes('DashboardHome'), true)
+
+  store.addRoutes(['*'], { organizationsEnabled: true })
+  assert.ok(live.has('OrgPortal'))
+  assert.equal(added.filter(key => key === 'Dashboard').length, 2, 'previous dynamic routes were removed before reading')
+  assert.equal(removed.includes('Dashboard'), true)
+  assert.equal(store.routes.some(route => route.name === 'OrgPortal'), true)
+
+  const orgAdminNames = ['MyInfo', 'OrgHome', 'OrgUsers', 'OrgUserAdd', 'OrgUserEdit', 'OrgLicense']
+  store.addRoutes(orgAdminNames, { organizationsEnabled: true })
+  assert.ok(live.has('OrgPortal'))
+  assert.equal(live.has('Dashboard'), false)
+  assert.ok(live.get('OrgPortal').children.some(route => route.name === 'OrgUserAdd'))
+  assert.ok(live.get('OrgPortal').children.some(route => route.name === 'OrgUserEdit'))
+  const orgRoute = store.routes.find(route => route.name === 'OrgPortal')
+  assert.equal(orgRoute.children.some(route => route.name === 'OrgUserAdd'), true)
+
+  store.addRoutes(['MyInfo'], { organizationsEnabled: true })
+  assert.equal(live.has('OrgPortal'), false, 'identity change rebuild removes org routes')
+  assert.equal(live.has('MyProfile'), true)
+
+  store.addRoutes(orgAdminNames, { organizationsEnabled: true })
+  assert.ok(live.has('OrgPortal'))
+  store.resetRoutes()
+  assert.equal(live.size, 0)
+  assert.equal(store.routes.length, 0)
+  assert.equal(store.keepAlive.length, 0)
+
+  store.addRoutes(['*'], { organizationsEnabled: false })
+  assert.equal(live.has('OrgPortal'), false)
+})
+
+test('defaultLandingRoute follows the principal matrix and safe explicit redirects', () => {
+  const orgAdmin = {
+    role: 'self-service',
+    orgRole: 'org_admin',
+    organizationsEnabled: true,
+    routeNames: ['MyInfo', 'OrgHome', 'OrgUsers'],
+  }
+  const member = {
+    role: 'self-service',
+    orgRole: 'org_member',
+    organizationsEnabled: true,
+    routeNames: ['MyInfo', 'MyPeer'],
+  }
+  assert.equal(defaultLandingRoute(orgAdmin, '/org/users?org_id=2'), '/org/users?org_id=2')
+  assert.equal(defaultLandingRoute(member, '/my/devices?from=login'), '/my/devices?from=login')
+  assert.equal(defaultLandingRoute(orgAdmin, '//evil.example'), '/org')
+  assert.equal(defaultLandingRoute(orgAdmin, '/login?redirect=/org'), '/org')
+  assert.equal(defaultLandingRoute(orgAdmin), '/org')
+  assert.equal(defaultLandingRoute(member), '/my/info')
+  assert.equal(defaultLandingRoute({ ...orgAdmin, routeNames: ['MyInfo'] }), '/my/info')
+  assert.equal(defaultLandingRoute({ ...orgAdmin, routeNames: [] }), '/dashboard')
+  assert.equal(defaultLandingRoute({ role: 'admin', organizationsEnabled: true, routeNames: ['*'] }), '/dashboard')
+  assert.equal(defaultLandingRoute({ role: 'operator', organizationsEnabled: true, routeNames: ['MyInfo', 'DashboardHome'] }), '/dashboard')
+  assert.equal(defaultLandingRoute({ role: 'auditor', organizationsEnabled: true, routeNames: ['MyInfo', 'DashboardHome'] }), '/dashboard')
+  assert.equal(defaultLandingRoute({ ...orgAdmin, organizationsEnabled: false }), '/dashboard')
+  assert.equal(defaultLandingRoute({ role: 'self-service', organizationsEnabled: false, routeNames: ['MyInfo', 'OrgHome'] }), '/dashboard')
+})
+
+test('accessibleLandingRoute keeps tag fallback on a permitted route for every principal', () => {
+  const flagOffSelfService = {
+    role: 'self-service',
+    organizationsEnabled: false,
+    routeNames: ['MyTagList', 'MyAddressBookList', 'MyInfo', 'MyPeer', 'MyLoginLog'],
+  }
+  assert.equal(accessibleLandingRoute(flagOffSelfService), '/my/info')
+  assert.equal(accessibleLandingRoute({ ...flagOffSelfService, routeNames: ['MyInfo', 'OrgHome'] }), '/my/info')
+  assert.equal(accessibleLandingRoute({
+    role: 'self-service',
+    orgRole: 'org_admin',
+    organizationsEnabled: true,
+    routeNames: ['MyInfo', 'OrgHome', 'OrgUsers'],
+  }), '/org')
+  assert.equal(accessibleLandingRoute({
+    role: 'self-service',
+    orgRole: 'org_member',
+    organizationsEnabled: true,
+    routeNames: ['MyInfo', 'MyPeer'],
+  }), '/my/info')
+  assert.equal(accessibleLandingRoute({
+    role: 'self-service',
+    orgRole: 'org_admin',
+    organizationsEnabled: true,
+    routeNames: ['OrgHome', 'MyInfo'],
+  }), '/org')
+  assert.equal(accessibleLandingRoute({ role: 'admin', organizationsEnabled: true, routeNames: ['*'] }), '/dashboard')
+  assert.equal(accessibleLandingRoute({ role: 'admin', organizationsEnabled: false, routeNames: ['*'] }), '/dashboard')
+  assert.equal(accessibleLandingRoute({
+    role: 'operator',
+    organizationsEnabled: true,
+    routeNames: ['MyInfo', 'DashboardHome', 'Peer'],
+  }), '/dashboard')
+  assert.equal(accessibleLandingRoute({
+    role: 'auditor',
+    organizationsEnabled: true,
+    routeNames: ['MyInfo', 'DashboardHome', 'LoginLog'],
+  }), '/dashboard')
+  assert.equal(accessibleLandingRoute({
+    role: 'self-service',
+    orgRole: 'org_admin',
+    organizationsEnabled: false,
+    routeNames: ['MyInfo'],
+  }), '/my/info')
+})
+
+test('safe redirect validation preserves fullPath and query while rejecting loops and external paths', () => {
+  assert.equal(isSafeInternalPath('/org/users?org_id=2'), true)
+  assert.equal(isSafeInternalPath('/dashboard?tab=1#top'), true)
+  assert.equal(safeInternalRedirect('/my/info'), '/my/info')
+  for (const bad of ['', 'login', 'http://example.test/', '//evil.test/path', '/\\evil', '/login', '/login?redirect=/org', '/login/extra', '/register', '/register?x=1', '/oauth/code', '/oauth', '/org\n/users', null, undefined, 2]) {
+    assert.equal(safeInternalRedirect(bad), null, String(bad))
+  }
+  assert.equal(readAuthRedirect({ redirect: '/org/users?org_id=2' }), '/org/users?org_id=2')
+  assert.equal(readAuthRedirect({ redirect: ['/org', '/dashboard'] }), null)
+  assert.equal(readAuthRedirect({ redirect: '//evil.test' }), null)
+  assert.equal(readAuthRedirect(null), null)
+  assert.deepEqual(authRedirectQuery('/org/users?org_id=2'), { redirect: '/org/users?org_id=2' })
+  assert.deepEqual(authRedirectQuery('/login?redirect=/org'), {})
+})
+
+test('organization roles fail closed and map labels and help keys', () => {
+  assert.deepEqual([...ORG_ROLES], ['org_admin', 'org_member'])
+  assert.equal(isValidOrgRole('org_admin'), true)
+  assert.equal(isValidOrgRole('org_member'), true)
+  assert.equal(isValidOrgRole('admin'), false)
+  for (const unknown of [undefined, null, '', 'Admin', 'owner', 'constructor']) {
+    assert.equal(isValidOrgRole(unknown), false)
+    assert.equal(normalizeOrgRole(unknown), 'org_member')
+    assert.equal(orgRoleLabelKey(unknown), 'OrgRoleMember')
+    assert.equal(orgRoleHelpKey(unknown), 'OrgRoleMemberHelp')
+    assert.equal(isOrgAdminRole(unknown), false)
+  }
+  assert.equal(orgRoleLabelKey('org_admin'), 'OrgRoleAdmin')
+  assert.equal(orgRoleHelpKey('org_admin'), 'OrgRoleAdminHelp')
+  assert.equal(isOrgAdminRole('org_admin'), true)
+})
+
+test('tags store fullPath/query and clear org tags on switch or reset', () => {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const tags = useTagsStore(pinia)
+  const sourceQuery = { org_id: '2', page: ['1', '2'] }
+  tags.addTag({
+    name: 'OrgUsers',
+    fullPath: '/org/users?org_id=2&page=1',
+    query: sourceQuery,
+    meta: { title: 'OrgUsers', keepAlive: true },
+  })
+  assert.equal(tags.tags.length, 1)
+  assert.equal(tags.tags[0].fullPath, '/org/users?org_id=2&page=1')
+  assert.deepEqual(tags.tags[0].query, { org_id: '2', page: ['1', '2'] })
+  assert.deepEqual(tags.cached, ['OrgUsers'])
+  sourceQuery.page.push('3')
+  assert.deepEqual(tags.tags[0].query, { org_id: '2', page: ['1', '2'] }, 'query is copied')
+
+  tags.addTag({
+    name: 'OrgUsers',
+    fullPath: '/org/users?org_id=2&page=2',
+    query: { org_id: '2', page: '2' },
+    meta: { title: 'OrgUsers' },
+  })
+  assert.equal(tags.tags.length, 1)
+  assert.equal(tags.tags[0].fullPath, '/org/users?org_id=2&page=2')
+  assert.deepEqual(tags.tags[0].query, { org_id: '2', page: '2' })
+
+  tags.addTag({ name: 'UserList', fullPath: '/admin/users?page=3', query: { page: '3' }, meta: { title: 'Users' } })
+  assert.equal(tags.tags.length, 2)
+  tags.clearOrgTags()
+  assert.deepEqual(tags.tags.map(tag => tag.name), ['UserList'])
+  assert.deepEqual(tags.cached, [])
+
+  tags.addTag({
+    name: 'OrgHome',
+    fullPath: '/org?org_id=2',
+    query: { org_id: '2' },
+    meta: { title: 'OrgHome', keepAlive: true },
+  })
+  tags.resetTags()
+  assert.deepEqual(tags.tags, [])
+  assert.deepEqual(tags.cached, [])
+
+  const view = src('layout/components/tags/index.vue')
+  assert.match(view, /safeInternalRedirect\(tag\.fullPath\)/)
+  assert.match(view, /orgLocation\(tag\.name, orgStore\.isGlobalAdmin, orgStore\.selectedOrgId, tag\.query\)/)
+  assert.match(view, /accessibleLandingRoute\(principal\(\)\)/)
+  assert.equal((view.match(/accessibleLandingRoute\(principal\(\)\)/g) || []).length, 3)
+  assert.doesNotMatch(view, /defaultLandingRoute/)
+  assert.match(view, /void router\.push\(tagTarget\(tag\)\)/)
+  assert.doesNotMatch(view, /router\.push\(\{\s*name:\s*tag\.name/)
+})
+
+test('org context control uses unique switcher ids and the gate does not duplicate it', () => {
+  const control = src('views/org/components/OrgContextControl.vue')
+  const gate = src('views/org/components/OrgContextState.vue')
+  assert.doesNotMatch(gate, /OrgContextControl|org-context-control|org-context-state__switcher/)
+  assert.match(control, /<script lang="ts">[\s\S]*?let switcherSequence = 0[\s\S]*?org-context-switcher-\$\{\+\+switcherSequence\}[\s\S]*?<\/script>\s*<script setup lang="ts">/)
+  assert.match(control, /const switcherId = nextSwitcherId\(\)/)
+  assert.match(control, /:for="switcherId"/)
+  assert.match(control, /:id="switcherId"/)
+  assert.match(control, /:aria-label="T\('OrgSwitcherLabel'\)"/)
+})

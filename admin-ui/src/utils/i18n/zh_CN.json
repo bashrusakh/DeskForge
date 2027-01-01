@@ -4456,5 +4456,701 @@
   },
   "AddressBookDeviceDeleted": {
     "One": "已删除"
+  },
+  "OrgPortal": {
+    "One": "组织门户"
+  },
+  "Organization": {
+    "One": "组织"
+  },
+  "OrgHome": {
+    "One": "组织概览"
+  },
+  "OrgUsers": {
+    "One": "组织用户"
+  },
+  "OrgUserAdd": {
+    "One": "添加组织用户"
+  },
+  "OrgUserEdit": {
+    "One": "编辑组织用户"
+  },
+  "OrgLicense": {
+    "One": "组织许可证"
+  },
+  "OrgAudit": {
+    "One": "组织审计"
+  },
+  "OrgDevices": {
+    "One": "组织设备"
+  },
+  "OrgDeviceGroups": {
+    "One": "组织设备组"
+  },
+  "OrgHomeHelp": {
+    "One": "组织统计、席位和许可证状态。"
+  },
+  "OrgHomePlaceholder": {
+    "One": "组织概览数据将显示在这里。"
+  },
+  "OrgUsersHelp": {
+    "One": "管理此组织的成员。"
+  },
+  "OrgUsersPlaceholder": {
+    "One": "组织用户将显示在这里。"
+  },
+  "OrgUserFormHelp": {
+    "One": "添加或更新组织成员。"
+  },
+  "OrgUserFormPlaceholder": {
+    "One": "组织成员表单将显示在这里。"
+  },
+  "OrgLicenseHelp": {
+    "One": "此组织的只读许可证状态。"
+  },
+  "OrgLicensePlaceholder": {
+    "One": "组织许可证详情将显示在这里。"
+  },
+  "OrgAuditHelp": {
+    "One": "此组织的只读登录、连接、文件和服务器审计历史。"
+  },
+  "OrgAuditPlaceholder": {
+    "One": "组织审计历史将显示在这里。"
+  },
+  "OrgDevicesHelp": {
+    "One": "归属于此组织的设备。"
+  },
+  "OrgDevicesPlaceholder": {
+    "One": "组织设备将显示在这里。"
+  },
+  "OrgDeviceGroupsHelp": {
+    "One": "属于此组织的设备组。"
+  },
+  "OrgDeviceGroupsPlaceholder": {
+    "One": "组织设备组将显示在这里。"
+  },
+  "OrgRoleAdmin": {
+    "One": "组织管理员"
+  },
+  "OrgRoleAdminHelp": {
+    "One": "管理此组织的成员、设备和审计历史。"
+  },
+  "OrgRoleMember": {
+    "One": "组织成员"
+  },
+  "OrgRoleMemberHelp": {
+    "One": "只能登录使用自己的设备和个人资源。"
+  },
+  "OrgSwitcherLabel": {
+    "One": "组织"
+  },
+  "OrgSwitcherLoading": {
+    "One": "正在加载组织…"
+  },
+  "OrgSwitcherLoadFailed": {
+    "One": "无法加载组织。"
+  },
+  "OrgSwitcherStale": {
+    "One": "正在显示上次加载的组织。"
+  },
+  "OrgSwitcherEmpty": {
+    "One": "没有已启用的组织。"
+  },
+  "OrgCurrentOrganization": {
+    "One": "当前组织"
+  },
+  "OrgContextLoading": {
+    "One": "正在加载组织上下文"
+  },
+  "OrgContextLoadingHelp": {
+    "One": "正在显示门户前检查所选组织。"
+  },
+  "OrgContextTitle": {
+    "One": "组织上下文"
+  },
+  "OrgContextSelectTitle": {
+    "One": "选择组织"
+  },
+  "OrgContextSelectHelp": {
+    "One": "选择一个已启用的组织以打开其门户。"
+  },
+  "OrgContextInvalidTitle": {
+    "One": "组织不可用"
+  },
+  "OrgContextInvalidHelp": {
+    "One": "所选组织无效、已禁用或不再可用。请选择一个已启用的组织。"
+  },
+  "OrgContextForbiddenTitle": {
+    "One": "组织访问被拒绝"
+  },
+  "OrgContextForbiddenHelp": {
+    "One": "您无权访问此组织，或该组织已被禁用。"
+  },
+  "OrgContextErrorTitle": {
+    "One": "组织上下文不可用"
+  },
+  "OrgContextErrorHelp": {
+    "One": "无法加载组织上下文。请重试或退出登录。"
+  },
+  "OrgHomeAddMember": {
+    "One": "添加成员"
+  },
+  "OrgHomeOverviewTitle": {
+    "One": "概览"
+  },
+  "OrgHomeOverviewHelp": {
+    "One": "此组织的成员、组和设备。"
+  },
+  "OrgStatTotalUsers": {
+    "One": "用户总数"
+  },
+  "OrgStatEnabledUsers": {
+    "One": "已启用用户"
+  },
+  "OrgStatDisabledUsers": {
+    "One": "已禁用用户"
+  },
+  "OrgStatGroups": {
+    "One": "用户组"
+  },
+  "OrgStatDeviceGroups": {
+    "One": "设备组"
+  },
+  "OrgStatDevices": {
+    "One": "设备"
+  },
+  "OrgHomeLicenseTitle": {
+    "One": "席位与许可证"
+  },
+  "OrgHomeLicenseHelp": {
+    "One": "席位使用情况和当前许可证摘要。"
+  },
+  "OrgSeatUsage": {
+    "One": "{used} / {limit}"
+  },
+  "OrgSeatLabel": {
+    "One": "席位"
+  },
+  "OrgSeatsHelp": {
+    "One": "席位统计已启用的组织成员。限额为 0 表示不限制。"
+  },
+  "OrgUnlimited": {
+    "One": "无限制"
+  },
+  "OrgQuotaOver": {
+    "One": "超出限制"
+  },
+  "OrgQuotaWithin": {
+    "One": "未超限"
+  },
+  "OrgSeatLimitExceeded": {
+    "One": "已用席位超过组织席位限制。"
+  },
+  "OrgHomeLicenseExpiredAlert": {
+    "One": "许可证已过期。在许可证续期之前，组织更改可能会被阻止。"
+  },
+  "OrgHomeLicenseGraceAlert": {
+    "One": "许可证处于宽限期。距离更改被阻止还剩 {count} 天。"
+  },
+  "OrgHomeOpenLicense": {
+    "One": "查看许可证详情"
+  },
+  "OrgHomeLinksTitle": {
+    "One": "组织链接"
+  },
+  "OrgHomeLinkUsers": {
+    "One": "管理用户"
+  },
+  "OrgHomeLinkDevices": {
+    "One": "管理设备"
+  },
+  "OrgHomeLinkAudit": {
+    "One": "查看审计记录"
+  },
+  "OrgHomeLoading": {
+    "One": "正在加载组织概览…"
+  },
+  "OrgHomeCurrentLoadFailed": {
+    "One": "无法刷新组织详情。"
+  },
+  "OrgHomeDashboardFailed": {
+    "One": "无法加载组织统计。"
+  },
+  "OrgHomeLicenseFailed": {
+    "One": "无法加载许可证摘要。"
+  },
+  "OrgRefreshFailedPrevious": {
+    "One": "刷新失败。显示的是上次加载的数据，而非当前数据。"
+  },
+  "OrgRefreshing": {
+    "One": "正在刷新…"
+  },
+  "OrgLicenseReadOnlyNotice": {
+    "One": "此组织许可证视图为只读。许可证激活和更改由服务器管理员管理。"
+  },
+  "OrgLicenseLoading": {
+    "One": "正在加载组织许可证…"
+  },
+  "OrgLicenseLoadFailed": {
+    "One": "无法加载组织许可证。"
+  },
+  "OrgLicenseEnforcedLabel": {
+    "One": "执行状态"
+  },
+  "OrgLicenseEnforced": {
+    "One": "已执行"
+  },
+  "OrgLicenseNotEnforced": {
+    "One": "未执行"
+  },
+  "OrgLicenseFeaturesTitle": {
+    "One": "许可证功能"
+  },
+  "OrgLicenseLimitsTitle": {
+    "One": "限制与使用情况"
+  },
+  "OrgLicenseLimitsHelp": {
+    "One": "席位使用情况以及组织在许可证配额内的使用情况。"
+  },
+  "OrgLicenseQuotaColumn": {
+    "One": "配额"
+  },
+  "OrgLicenseLimitColumn": {
+    "One": "上限"
+  },
+  "OrgLicenseUsedColumn": {
+    "One": "已使用"
+  },
+  "OrgLicenseRemainingColumn": {
+    "One": "剩余"
+  },
+  "OrgLicenseStatusColumn": {
+    "One": "状态"
+  },
+  "OrgRequestFailed": {
+    "One": "请求失败，请重试。"
+  },
+  "OrgErrorLicenseExpired": {
+    "One": "许可证已过期。在许可证续期之前，此操作已被阻止。"
+  },
+  "OrgErrorFeatureNotIncluded": {
+    "One": "当前许可证不包含此功能。"
+  },
+  "OrgErrorSeatLimit": {
+    "One": "已达到组织席位限制。"
+  },
+  "OrgErrorUsersQuota": {
+    "One": "已达到服务器用户配额。"
+  },
+  "OrgErrorQuotaExceeded": {
+    "One": "已达到许可证配额。"
+  },
+  "OrgErrorLastAdmin": {
+    "One": "不能降级、禁用或删除最后一位活跃组织管理员。"
+  },
+  "OrgErrorSelfRole": {
+    "One": "不能更改自己的组织角色。"
+  },
+  "OrgErrorSelfStatus": {
+    "One": "不能更改自己账户的状态。"
+  },
+  "OrgErrorSelfDelete": {
+    "One": "不能删除自己的账户。"
+  },
+  "OrgErrorVerifiedAssignment": {
+    "One": "此账户仍存在已验证的设备分配。永久删除前请先重新分配这些设备。"
+  },
+  "OrgErrorGroupInvalid": {
+    "One": "所选组不属于此组织。"
+  },
+  "OrgErrorUsernameExists": {
+    "One": "该用户名已被使用。"
+  },
+  "OrgErrorEmailExists": {
+    "One": "该邮箱已被使用。"
+  },
+  "OrgUsersAddMember": {
+    "One": "添加成员"
+  },
+  "OrgUsersLoadFailed": {
+    "One": "无法加载组织用户。"
+  },
+  "OrgUsersGroupDirectoryUnavailable": {
+    "One": "组织用户组目录不可用。组名将回退显示为 #ID。"
+  },
+  "OrgUsersGroupDirectoryFallback": {
+    "One": "仍可在默认组中创建成员，或在编辑时保留当前组。仅当组 ID 属于此组织时才使用该 ID。"
+  },
+  "OrgUserRoleColumn": {
+    "One": "组织角色"
+  },
+  "OrgUserGroupDefault": {
+    "One": "组织默认组"
+  },
+  "OrgUserGroupHelp": {
+    "One": "只能分配属于此组织的组。未选择组时，新成员将使用组织默认组。"
+  },
+  "OrgUserGroupIdFallback": {
+    "One": "组 ID 备用输入"
+  },
+  "OrgUserGroupIdFallbackHelp": {
+    "One": "目录不可用时代替组选择器使用。留空则在创建时使用默认组或编辑时保留当前组；也可以输入此组织的明确组 ID。"
+  },
+  "OrgUserGroupIdInvalid": {
+    "One": "请输入正数形式的组 ID。"
+  },
+  "OrgUserGroupInvalid": {
+    "One": "请选择此组织的有效组。"
+  },
+  "OrgUserSelfRoleHint": {
+    "One": "不能更改自己的组织角色。"
+  },
+  "OrgUserStatusChangeInList": {
+    "One": "请在组织用户列表中更改此账户的状态。"
+  },
+  "OrgUserListProtectionTitle": {
+    "One": "账户保护"
+  },
+  "OrgUserListProtectionHint": {
+    "One": "不能禁用或删除自己的账户。服务器还会阻止降级、禁用或删除最后一位活跃组织管理员，并且存在已验证设备分配时会阻止永久删除。"
+  },
+  "OrgUserNotFound": {
+    "One": "未找到该组织用户，或该用户已不可用。"
+  },
+  "OrgUserLoading": {
+    "One": "正在加载组织用户…"
+  },
+  "OrgUserLoadFailed": {
+    "One": "无法加载组织用户。"
+  },
+  "OrgUserNoChanges": {
+    "One": "没有需要保存的更改。"
+  },
+  "OrgUserFormInvalid": {
+    "One": "请检查标记的字段后重试。"
+  },
+  "BackToOrgUsers": {
+    "One": "返回组织用户"
+  },
+  "OrgUserDisable": {
+    "One": "禁用"
+  },
+  "OrgUserEnable": {
+    "One": "启用"
+  },
+  "OrgUserDisableConfirm": {
+    "One": "禁用账户“{username}”并撤销其活动会话？"
+  },
+  "OrgUserResetPasswordTarget": {
+    "One": "重置 {username}（#{id}）的密码"
+  },
+  "OrgUserResetPasswordRevoke": {
+    "One": "新密码立即生效，并撤销此用户的所有活动会话和令牌。"
+  },
+  "OrgUserDeleteTitle": {
+    "One": "移除组织用户"
+  },
+  "OrgUserDeleteMode": {
+    "One": "操作"
+  },
+  "OrgUserDeleteTarget": {
+    "One": "选择对 {username}（#{id}）执行的操作。"
+  },
+  "OrgUserDeleteDisable": {
+    "One": "禁用账户"
+  },
+  "OrgUserDeleteDisableHelp": {
+    "One": "保留账户及其数据，阻止登录并撤销所有活动会话和令牌。"
+  },
+  "OrgUserDeletePermanent": {
+    "One": "永久删除"
+  },
+  "OrgUserDeletePermanentHelp": {
+    "One": "删除账户及其拥有的数据。已验证的设备分配会阻止永久删除；请先重新分配设备。"
+  },
+  "OrgErrorItemNotFound": {
+    "One": "该项目未找到或在此组织中不可用。"
+  },
+  "OrgErrorParamsInvalid": {
+    "One": "请求参数无效。"
+  },
+  "OrgErrorOperationFailed": {
+    "One": "操作未能完成，请重试。"
+  },
+  "OrgDevicesLoadFailed": {
+    "One": "无法加载组织设备。"
+  },
+  "OrgDevicesOwnerDirectoryUnavailable": {
+    "One": "组织用户目录不可用。所有者名称将回退显示为 #ID。"
+  },
+  "OrgDevicesGroupDirectoryUnavailable": {
+    "One": "组织设备组目录不可用。组名将回退显示为 #ID。"
+  },
+  "OrgDevicesOwnerDirectoryFallback": {
+    "One": "所有者目录不可用时，仍可分配或清除所有者，也可输入此组织中成员的明确 ID。"
+  },
+  "OrgDevicesGroupDirectoryFallback": {
+    "One": "设备组目录不可用时，仍可保留当前组或清除分组，也可输入此组织中设备组的明确 ID。"
+  },
+  "OrgDeviceDetails": {
+    "One": "详情"
+  },
+  "OrgDeviceDetailTitle": {
+    "One": "设备详情"
+  },
+  "OrgDeviceLoading": {
+    "One": "正在加载设备详情…"
+  },
+  "OrgDeviceDetailLoadFailed": {
+    "One": "无法加载设备详情。"
+  },
+  "OrgDeviceNotFound": {
+    "One": "在此组织中未找到该设备，或该设备已不可用。"
+  },
+  "OrgDeviceOwnerIdFallback": {
+    "One": "所有者 ID 回退"
+  },
+  "OrgDeviceOwnerIdFallbackHelp": {
+    "One": "目录不可用时使用，替代所有者选择器。留空可保留当前所有者或通过选择器清除，也可输入此组织中成员的明确 ID。"
+  },
+  "OrgDeviceGroupIdFallback": {
+    "One": "设备组 ID 回退"
+  },
+  "OrgDeviceGroupIdFallbackHelp": {
+    "One": "目录不可用时使用，替代设备组选择器。留空可保留当前组或通过选择器清除，也可输入此组织中设备组的明确 ID。"
+  },
+  "OrgDeviceOwnerIdInvalid": {
+    "One": "请输入正数的所有者 ID。"
+  },
+  "OrgDeviceGroupIdInvalid": {
+    "One": "请输入正数的设备组 ID。"
+  },
+  "OrgDeviceOwnerInvalid": {
+    "One": "请选择有效的所有者。"
+  },
+  "OrgDeviceGroupInvalid": {
+    "One": "请选择有效的设备组。"
+  },
+  "OrgDeviceOwnerChangedWithoutDirectory": {
+    "One": "所有者目录不可用。请保留当前所有者、清除所有者，或输入明确的所有者 ID。"
+  },
+  "OrgDeviceGroupChangedWithoutDirectory": {
+    "One": "设备组目录不可用。请保留当前组、清除分组，或输入明确的设备组 ID。"
+  },
+  "OrgDeviceOwnerBlockedOption": {
+    "One": "{username}（已禁用）"
+  },
+  "OrgDeviceDeleteTitle": {
+    "One": "删除设备注册"
+  },
+  "OrgDeviceGroupsLoadFailed": {
+    "One": "无法加载组织设备组。"
+  },
+  "OrgDeviceGroupsEmptyTitle": {
+    "One": "尚无设备组"
+  },
+  "OrgDeviceGroupsEmptyHelp": {
+    "One": "创建设备组以整理此组织中的设备。"
+  },
+  "OrgDeviceGroupCreateTitle": {
+    "One": "创建设备组"
+  },
+  "OrgDeviceGroupEditTitle": {
+    "One": "编辑设备组"
+  },
+  "OrgDeviceGroupNameRequired": {
+    "One": "请输入设备组名称。"
+  },
+  "OrgDeviceGroupNameTooLong": {
+    "One": "设备组名称不能超过 128 个字符。"
+  },
+  "OrgDeviceGroupNameDuplicate": {
+    "One": "列表中已存在同名设备组。"
+  },
+  "OrgDeviceGroupNotFound": {
+    "One": "未找到该设备组，或该设备组已不可用。"
+  },
+  "OrgDeviceGroupLoading": {
+    "One": "正在加载设备组…"
+  },
+  "OrgDeviceGroupDetailLoadFailed": {
+    "One": "无法加载设备组。"
+  },
+  "OrgDeviceGroupDeleteTitle": {
+    "One": "删除设备组"
+  },
+  "OrgDeviceGroupDeleteConfirm": {
+    "One": "删除设备组“{name}”？"
+  },
+  "OrgDeviceGroupDeleteHelp": {
+    "One": "使用此组的组织设备将变为未分组，该组将被永久删除；设备和历史记录不会被删除。"
+  },
+  "OrgAuditTabsLabel": {
+    "One": "组织审计分区"
+  },
+  "OrgAuditReadOnlyNotice": {
+    "One": "审计历史为只读，无法在此编辑或删除记录。"
+  },
+  "OrgAuditTabLogin": {
+    "One": "登录历史"
+  },
+  "OrgAuditTabConnections": {
+    "One": "连接"
+  },
+  "OrgAuditTabFiles": {
+    "One": "文件"
+  },
+  "OrgAuditTabServer": {
+    "One": "服务器审计"
+  },
+  "OrgAuditLoading": {
+    "One": "正在加载审计历史…"
+  },
+  "OrgAuditLoadFailed": {
+    "One": "无法加载审计历史。"
+  },
+  "OrgAuditEmptyTitle": {
+    "One": "没有审计记录"
+  },
+  "OrgAuditEmptyHelp": {
+    "One": "没有符合所选筛选条件的记录。"
+  },
+  "OrgAuditUserDirectoryUnavailable": {
+    "One": "无法加载组织用户列表。"
+  },
+  "OrgAuditUserDirectoryFallback": {
+    "One": "列表仍可使用。请在回退字段中按用户 ID 筛选，或留空。"
+  },
+  "OrgAuditUserIdFallback": {
+    "One": "用户 ID 回退"
+  },
+  "OrgAuditUserIdFallbackPlaceholder": {
+    "One": "#ID"
+  },
+  "OrgAuditUserIdInvalid": {
+    "One": "请输入正数形式的用户 ID。"
+  },
+  "OrgAuditColumnTime": {
+    "One": "时间"
+  },
+  "OrgAuditColumnAction": {
+    "One": "操作"
+  },
+  "OrgAuditColumnOperator": {
+    "One": "操作者"
+  },
+  "OrgAuditColumnObject": {
+    "One": "对象"
+  },
+  "OrgAuditColumnResult": {
+    "One": "结果"
+  },
+  "OrgAuditColumnContext": {
+    "One": "上下文"
+  },
+  "OrgAuditFilterObjectId": {
+    "One": "对象 ID"
+  },
+  "OrgAuditFilterObjectGuid": {
+    "One": "对象 GUID"
+  },
+  "OrgAuditOperatorSystem": {
+    "One": "系统"
+  },
+  "OrgAuditResultSuccess": {
+    "One": "成功"
+  },
+  "OrgAuditResultFailure": {
+    "One": "失败"
+  },
+  "OrgAuditResultUnknown": {
+    "One": "未知"
+  },
+  "OrgAuditResultPartial": {
+    "One": "部分成功"
+  },
+  "OrgAuditActionPeerDelete": {
+    "One": "设备已删除"
+  },
+  "OrgAuditActionPeerStatus": {
+    "One": "设备状态已更改"
+  },
+  "OrgAuditActionPeerAssign": {
+    "One": "设备分配已更改"
+  },
+  "OrgAuditActionPeerMetadataUpdate": {
+    "One": "设备信息已更新"
+  },
+  "OrgAuditActionMySessionRevoke": {
+    "One": "会话已撤销"
+  },
+  "OrgAuditActionUserDelete": {
+    "One": "用户已删除"
+  },
+  "OrgAuditActionAccessPolicyUpdate": {
+    "One": "访问策略已更新"
+  },
+  "OrgAuditActionAccessGroupDelete": {
+    "One": "访问组已删除"
+  },
+  "OrgAuditActionDeviceGroupDelete": {
+    "One": "设备组已删除"
+  },
+  "OrgAuditActionUserGroupRuleCreate": {
+    "One": "访问规则已创建"
+  },
+  "OrgAuditActionUserGroupRuleDelete": {
+    "One": "访问规则已删除"
+  },
+  "OrgAuditActionDeviceGroupGrantCreate": {
+    "One": "设备组授权已创建"
+  },
+  "OrgAuditActionDeviceGroupGrantDelete": {
+    "One": "设备组授权已删除"
+  },
+  "OrgAuditActionDeviceTokenCreate": {
+    "One": "设备令牌已创建"
+  },
+  "OrgAuditActionDeviceTokenRevoke": {
+    "One": "设备令牌已撤销"
+  },
+  "OrgAuditActionDeviceDeploy": {
+    "One": "已请求设备部署"
+  },
+  "OrgAuditActionDeviceDeployConsume": {
+    "One": "设备部署已使用"
+  },
+  "OrgAuditActionDeviceCli": {
+    "One": "设备 CLI 分配"
+  },
+  "OrgAuditActionBackupExport": {
+    "One": "备份已导出"
+  },
+  "OrgAuditActionOrganizationCreate": {
+    "One": "组织已创建"
+  },
+  "OrgAuditActionOrganizationUpdate": {
+    "One": "组织已更新"
+  },
+  "OrgAuditActionOrganizationDisable": {
+    "One": "组织已禁用"
+  },
+  "OrgAuditActionOrganizationSelect": {
+    "One": "已选择组织"
+  },
+  "OrgAuditActionOrganizationUserCreate": {
+    "One": "已添加组织用户"
+  },
+  "OrgAuditActionOrganizationUserUpdate": {
+    "One": "组织用户已更新"
+  },
+  "OrgAuditActionOrganizationUserStatus": {
+    "One": "组织用户状态已更改"
+  },
+  "OrgAuditActionOrganizationUserDelete": {
+    "One": "组织用户已删除"
+  },
+  "OrgAuditActionOrganizationUserPasswordReset": {
+    "One": "组织用户密码已重置"
   }
 }

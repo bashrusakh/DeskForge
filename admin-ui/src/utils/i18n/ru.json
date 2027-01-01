@@ -4496,5 +4496,704 @@
   },
   "AddressBookDeviceDeleted": {
     "One": "Удалено"
+  },
+  "OrgPortal": {
+    "One": "Портал организации"
+  },
+  "Organization": {
+    "One": "Организация"
+  },
+  "OrgHome": {
+    "One": "Обзор организации"
+  },
+  "OrgUsers": {
+    "One": "Пользователи организации"
+  },
+  "OrgUserAdd": {
+    "One": "Добавить пользователя организации"
+  },
+  "OrgUserEdit": {
+    "One": "Изменить пользователя организации"
+  },
+  "OrgLicense": {
+    "One": "Лицензия организации"
+  },
+  "OrgAudit": {
+    "One": "Аудит организации"
+  },
+  "OrgDevices": {
+    "One": "Устройства организации"
+  },
+  "OrgDeviceGroups": {
+    "One": "Группы устройств организации"
+  },
+  "OrgHomeHelp": {
+    "One": "Итоги организации, места и состояние лицензии."
+  },
+  "OrgHomePlaceholder": {
+    "One": "Здесь появится сводка по организации."
+  },
+  "OrgUsersHelp": {
+    "One": "Управление участниками этой организации."
+  },
+  "OrgUsersPlaceholder": {
+    "One": "Здесь появится список пользователей организации."
+  },
+  "OrgUserFormHelp": {
+    "One": "Добавить или изменить участника организации."
+  },
+  "OrgUserFormPlaceholder": {
+    "One": "Здесь появится форма участника организации."
+  },
+  "OrgLicenseHelp": {
+    "One": "Состояние лицензии этой организации только для чтения."
+  },
+  "OrgLicensePlaceholder": {
+    "One": "Здесь появятся сведения о лицензии организации."
+  },
+  "OrgAuditHelp": {
+    "One": "История входов, подключений, файлов и сервера этой организации только для чтения."
+  },
+  "OrgAuditPlaceholder": {
+    "One": "Здесь появится история аудита организации."
+  },
+  "OrgDevicesHelp": {
+    "One": "Устройства, отнесённые к этой организации."
+  },
+  "OrgDevicesPlaceholder": {
+    "One": "Здесь появится список устройств организации."
+  },
+  "OrgDeviceGroupsHelp": {
+    "One": "Группы устройств, принадлежащие этой организации."
+  },
+  "OrgDeviceGroupsPlaceholder": {
+    "One": "Здесь появятся группы устройств организации."
+  },
+  "OrgRoleAdmin": {
+    "One": "Администратор организации"
+  },
+  "OrgRoleAdminHelp": {
+    "One": "Управляет участниками, устройствами и историей аудита этой организации."
+  },
+  "OrgRoleMember": {
+    "One": "Участник организации"
+  },
+  "OrgRoleMemberHelp": {
+    "One": "Входит только в свои устройства и личные ресурсы."
+  },
+  "OrgSwitcherLabel": {
+    "One": "Организация"
+  },
+  "OrgSwitcherLoading": {
+    "One": "Загрузка организаций…"
+  },
+  "OrgSwitcherLoadFailed": {
+    "One": "Не удалось загрузить организации."
+  },
+  "OrgSwitcherStale": {
+    "One": "Показаны последние загруженные организации."
+  },
+  "OrgSwitcherEmpty": {
+    "One": "Нет включённых организаций."
+  },
+  "OrgCurrentOrganization": {
+    "One": "Текущая организация"
+  },
+  "OrgContextLoading": {
+    "One": "Загрузка контекста организации"
+  },
+  "OrgContextLoadingHelp": {
+    "One": "Проверка выбранной организации перед открытием портала."
+  },
+  "OrgContextTitle": {
+    "One": "Контекст организации"
+  },
+  "OrgContextSelectTitle": {
+    "One": "Выберите организацию"
+  },
+  "OrgContextSelectHelp": {
+    "One": "Выберите включённую организацию, чтобы открыть её портал."
+  },
+  "OrgContextInvalidTitle": {
+    "One": "Организация недоступна"
+  },
+  "OrgContextInvalidHelp": {
+    "One": "Выбранная организация недействительна, отключена или больше недоступна. Выберите включённую организацию."
+  },
+  "OrgContextForbiddenTitle": {
+    "One": "Доступ к организации запрещён"
+  },
+  "OrgContextForbiddenHelp": {
+    "One": "У вас нет доступа к этой организации или она отключена."
+  },
+  "OrgContextErrorTitle": {
+    "One": "Контекст организации недоступен"
+  },
+  "OrgContextErrorHelp": {
+    "One": "Не удалось загрузить контекст организации. Повторите попытку или выйдите из системы."
+  },
+  "OrgHomeAddMember": {
+    "One": "Добавить участника"
+  },
+  "OrgHomeOverviewTitle": {
+    "One": "Обзор"
+  },
+  "OrgHomeOverviewHelp": {
+    "One": "Участники, группы и устройства этой организации."
+  },
+  "OrgStatTotalUsers": {
+    "One": "Всего пользователей"
+  },
+  "OrgStatEnabledUsers": {
+    "One": "Активные пользователи"
+  },
+  "OrgStatDisabledUsers": {
+    "One": "Отключённые пользователи"
+  },
+  "OrgStatGroups": {
+    "One": "Группы пользователей"
+  },
+  "OrgStatDeviceGroups": {
+    "One": "Группы устройств"
+  },
+  "OrgStatDevices": {
+    "One": "Устройства"
+  },
+  "OrgHomeLicenseTitle": {
+    "One": "Места и лицензия"
+  },
+  "OrgHomeLicenseHelp": {
+    "One": "Использование мест и сводка текущей лицензии."
+  },
+  "OrgSeatUsage": {
+    "One": "{used} / {limit}"
+  },
+  "OrgSeatLabel": {
+    "One": "Места"
+  },
+  "OrgSeatsHelp": {
+    "One": "Места учитывают активных участников организации. Лимит 0 означает отсутствие ограничения."
+  },
+  "OrgUnlimited": {
+    "One": "Без ограничения"
+  },
+  "OrgQuotaOver": {
+    "One": "Сверх лимита"
+  },
+  "OrgQuotaWithin": {
+    "One": "В пределах лимита"
+  },
+  "OrgSeatLimitExceeded": {
+    "One": "Используемые места превышают лимит мест организации."
+  },
+  "OrgHomeLicenseExpiredAlert": {
+    "One": "Срок лицензии истёк. Изменения организации могут быть заблокированы до продления лицензии."
+  },
+  "OrgHomeLicenseGraceAlert": {
+    "One": "Льготный период лицензии. Остался {count} день до блокировки изменений.",
+    "Few": "Льготный период лицензии. Осталось {count} дня до блокировки изменений.",
+    "Many": "Льготный период лицензии. Осталось {count} дней до блокировки изменений.",
+    "Other": "Льготный период лицензии. Осталось {count} дня до блокировки изменений."
+  },
+  "OrgHomeOpenLicense": {
+    "One": "Открыть сведения о лицензии"
+  },
+  "OrgHomeLinksTitle": {
+    "One": "Ссылки организации"
+  },
+  "OrgHomeLinkUsers": {
+    "One": "Управление пользователями"
+  },
+  "OrgHomeLinkDevices": {
+    "One": "Управление устройствами"
+  },
+  "OrgHomeLinkAudit": {
+    "One": "Журнал аудита"
+  },
+  "OrgHomeLoading": {
+    "One": "Загрузка обзора организации…"
+  },
+  "OrgHomeCurrentLoadFailed": {
+    "One": "Не удалось обновить сведения об организации."
+  },
+  "OrgHomeDashboardFailed": {
+    "One": "Не удалось загрузить итоги организации."
+  },
+  "OrgHomeLicenseFailed": {
+    "One": "Не удалось загрузить сводку лицензии."
+  },
+  "OrgRefreshFailedPrevious": {
+    "One": "Не удалось обновить. Показаны последние загруженные данные, а не текущие."
+  },
+  "OrgRefreshing": {
+    "One": "Обновление…"
+  },
+  "OrgLicenseReadOnlyNotice": {
+    "One": "Сведения о лицензии организации доступны только для чтения. Активацией и изменением лицензии управляет администратор сервера."
+  },
+  "OrgLicenseLoading": {
+    "One": "Загрузка лицензии организации…"
+  },
+  "OrgLicenseLoadFailed": {
+    "One": "Не удалось загрузить лицензию организации."
+  },
+  "OrgLicenseEnforcedLabel": {
+    "One": "Применение"
+  },
+  "OrgLicenseEnforced": {
+    "One": "Применяется"
+  },
+  "OrgLicenseNotEnforced": {
+    "One": "Не применяется"
+  },
+  "OrgLicenseFeaturesTitle": {
+    "One": "Функции лицензии"
+  },
+  "OrgLicenseLimitsTitle": {
+    "One": "Лимиты и использование"
+  },
+  "OrgLicenseLimitsHelp": {
+    "One": "Использование мест и организации в рамках квот лицензии."
+  },
+  "OrgLicenseQuotaColumn": {
+    "One": "Квота"
+  },
+  "OrgLicenseLimitColumn": {
+    "One": "Лимит"
+  },
+  "OrgLicenseUsedColumn": {
+    "One": "Использовано"
+  },
+  "OrgLicenseRemainingColumn": {
+    "One": "Осталось"
+  },
+  "OrgLicenseStatusColumn": {
+    "One": "Статус"
+  },
+  "OrgRequestFailed": {
+    "One": "Не удалось выполнить запрос. Повторите попытку."
+  },
+  "OrgErrorLicenseExpired": {
+    "One": "Срок лицензии истёк. Действие заблокировано до продления лицензии."
+  },
+  "OrgErrorFeatureNotIncluded": {
+    "One": "Эта функция не включена в текущую лицензию."
+  },
+  "OrgErrorSeatLimit": {
+    "One": "Достигнут лимит мест организации."
+  },
+  "OrgErrorUsersQuota": {
+    "One": "Достигнута квота пользователей сервера."
+  },
+  "OrgErrorQuotaExceeded": {
+    "One": "Достигнута квота лицензии."
+  },
+  "OrgErrorLastAdmin": {
+    "One": "Последнего активного администратора организации нельзя понизить, отключить или удалить."
+  },
+  "OrgErrorSelfRole": {
+    "One": "Вы не можете изменить собственную роль в организации."
+  },
+  "OrgErrorSelfStatus": {
+    "One": "Вы не можете изменить статус собственной учётной записи."
+  },
+  "OrgErrorSelfDelete": {
+    "One": "Вы не можете удалить собственную учётную запись."
+  },
+  "OrgErrorVerifiedAssignment": {
+    "One": "У этой учётной записи остались подтверждённые назначения устройств. Переназначьте эти устройства перед безвозвратным удалением."
+  },
+  "OrgErrorGroupInvalid": {
+    "One": "Выбранная группа не принадлежит этой организации."
+  },
+  "OrgErrorUsernameExists": {
+    "One": "Это имя пользователя уже занято."
+  },
+  "OrgErrorEmailExists": {
+    "One": "Этот адрес электронной почты уже используется."
+  },
+  "OrgUsersAddMember": {
+    "One": "Добавить участника"
+  },
+  "OrgUsersLoadFailed": {
+    "One": "Не удалось загрузить пользователей организации."
+  },
+  "OrgUsersGroupDirectoryUnavailable": {
+    "One": "Справочник групп организации недоступен. Названия групп заменяются на #ID."
+  },
+  "OrgUsersGroupDirectoryFallback": {
+    "One": "Вы по-прежнему можете создать участника в группе по умолчанию или сохранить текущую группу при редактировании. Указывайте ID группы, только если она принадлежит этой организации."
+  },
+  "OrgUserRoleColumn": {
+    "One": "Роль в организации"
+  },
+  "OrgUserGroupDefault": {
+    "One": "Группа организации по умолчанию"
+  },
+  "OrgUserGroupHelp": {
+    "One": "Назначать можно только группы этой организации. Новые участники попадают в группу организации по умолчанию, если группа не выбрана."
+  },
+  "OrgUserGroupIdFallback": {
+    "One": "Резервный ID группы"
+  },
+  "OrgUserGroupIdFallbackHelp": {
+    "One": "Используется вместо выбора группы, когда справочник недоступен. Оставьте пустым, чтобы использовать группу по умолчанию при создании или сохранить текущую группу при редактировании, либо укажите явный ID группы этой организации."
+  },
+  "OrgUserGroupIdInvalid": {
+    "One": "Введите положительный числовой ID группы."
+  },
+  "OrgUserGroupInvalid": {
+    "One": "Выберите допустимую группу этой организации."
+  },
+  "OrgUserSelfRoleHint": {
+    "One": "Вы не можете изменить собственную роль в организации."
+  },
+  "OrgUserStatusChangeInList": {
+    "One": "Изменить статус этой учётной записи можно в списке пользователей организации."
+  },
+  "OrgUserListProtectionTitle": {
+    "One": "Защита учётных записей"
+  },
+  "OrgUserListProtectionHint": {
+    "One": "Вы не можете отключить или удалить собственную учётную запись. Сервер также не позволяет понизить, отключить или удалить последнего активного администратора организации, а окончательное удаление блокируется при наличии подтверждённых назначений устройств."
+  },
+  "OrgUserNotFound": {
+    "One": "Пользователь организации не найден или больше недоступен."
+  },
+  "OrgUserLoading": {
+    "One": "Загрузка пользователя организации…"
+  },
+  "OrgUserLoadFailed": {
+    "One": "Не удалось загрузить пользователя организации."
+  },
+  "OrgUserNoChanges": {
+    "One": "Нет изменений для сохранения."
+  },
+  "OrgUserFormInvalid": {
+    "One": "Проверьте отмеченные поля и повторите попытку."
+  },
+  "BackToOrgUsers": {
+    "One": "К списку пользователей организации"
+  },
+  "OrgUserDisable": {
+    "One": "Отключить"
+  },
+  "OrgUserEnable": {
+    "One": "Включить"
+  },
+  "OrgUserDisableConfirm": {
+    "One": "Отключить учётную запись «{username}» и отозвать её активные сеансы?"
+  },
+  "OrgUserResetPasswordTarget": {
+    "One": "Сброс пароля для {username} (#{id})"
+  },
+  "OrgUserResetPasswordRevoke": {
+    "One": "Новый пароль вступает в силу сразу и отзывает все активные сеансы и токены этого пользователя."
+  },
+  "OrgUserDeleteTitle": {
+    "One": "Удаление пользователя организации"
+  },
+  "OrgUserDeleteMode": {
+    "One": "Действие"
+  },
+  "OrgUserDeleteTarget": {
+    "One": "Выберите действие для {username} (#{id})."
+  },
+  "OrgUserDeleteDisable": {
+    "One": "Отключить учётную запись"
+  },
+  "OrgUserDeleteDisableHelp": {
+    "One": "Сохраняет учётную запись и её данные, блокирует вход и отзывает все активные сеансы и токены."
+  },
+  "OrgUserDeletePermanent": {
+    "One": "Удалить безвозвратно"
+  },
+  "OrgUserDeletePermanentHelp": {
+    "One": "Удаляет учётную запись и принадлежащие ей данные. Подтверждённые назначения устройств блокируют безвозвратное удаление — сначала переназначьте их."
+  },
+  "OrgErrorItemNotFound": {
+    "One": "Элемент не найден или недоступен в этой организации."
+  },
+  "OrgErrorParamsInvalid": {
+    "One": "Параметры запроса недействительны."
+  },
+  "OrgErrorOperationFailed": {
+    "One": "Не удалось выполнить операцию. Повторите попытку."
+  },
+  "OrgDevicesLoadFailed": {
+    "One": "Не удалось загрузить устройства организации."
+  },
+  "OrgDevicesOwnerDirectoryUnavailable": {
+    "One": "Справочник пользователей организации недоступен. Имена владельцев заменяются на #ID."
+  },
+  "OrgDevicesGroupDirectoryUnavailable": {
+    "One": "Справочник групп устройств организации недоступен. Названия групп заменяются на #ID."
+  },
+  "OrgDevicesOwnerDirectoryFallback": {
+    "One": "Вы по-прежнему можете назначить или очистить владельца, либо указать явный ID участника из этой организации."
+  },
+  "OrgDevicesGroupDirectoryFallback": {
+    "One": "Вы по-прежнему можете сохранить текущую группу или очистить её, либо указать явный ID группы устройств из этой организации."
+  },
+  "OrgDeviceDetails": {
+    "One": "Подробнее"
+  },
+  "OrgDeviceDetailTitle": {
+    "One": "Сведения об устройстве"
+  },
+  "OrgDeviceLoading": {
+    "One": "Загрузка сведений об устройстве…"
+  },
+  "OrgDeviceDetailLoadFailed": {
+    "One": "Не удалось загрузить сведения об устройстве."
+  },
+  "OrgDeviceNotFound": {
+    "One": "Устройство не найдено в этой организации или больше недоступно."
+  },
+  "OrgDeviceOwnerIdFallback": {
+    "One": "ID владельца вручную"
+  },
+  "OrgDeviceOwnerIdFallbackHelp": {
+    "One": "Используется вместо выбора владельца, когда справочник недоступен. Оставьте пустым, чтобы сохранить текущего владельца или очистить его с помощью списка, либо укажите явный ID участника из этой организации."
+  },
+  "OrgDeviceGroupIdFallback": {
+    "One": "ID группы устройств вручную"
+  },
+  "OrgDeviceGroupIdFallbackHelp": {
+    "One": "Используется вместо выбора группы, когда справочник недоступен. Оставьте пустым, чтобы сохранить текущую группу или очистить её с помощью списка, либо укажите явный ID группы устройств из этой организации."
+  },
+  "OrgDeviceOwnerIdInvalid": {
+    "One": "Введите положительный числовой ID владельца."
+  },
+  "OrgDeviceGroupIdInvalid": {
+    "One": "Введите положительный числовой ID группы устройств."
+  },
+  "OrgDeviceOwnerInvalid": {
+    "One": "Выберите действительного владельца."
+  },
+  "OrgDeviceGroupInvalid": {
+    "One": "Выберите действительную группу устройств."
+  },
+  "OrgDeviceOwnerChangedWithoutDirectory": {
+    "One": "Справочник владельцев недоступен. Сохраните текущего владельца, очистите его или укажите явный ID владельца."
+  },
+  "OrgDeviceGroupChangedWithoutDirectory": {
+    "One": "Справочник групп устройств недоступен. Сохраните текущую группу, очистите её или укажите явный ID группы."
+  },
+  "OrgDeviceOwnerBlockedOption": {
+    "One": "{username} (отключён)"
+  },
+  "OrgDeviceDeleteTitle": {
+    "One": "Удалить регистрацию устройства"
+  },
+  "OrgDeviceGroupsLoadFailed": {
+    "One": "Не удалось загрузить группы устройств организации."
+  },
+  "OrgDeviceGroupsEmptyTitle": {
+    "One": "Групп устройств пока нет"
+  },
+  "OrgDeviceGroupsEmptyHelp": {
+    "One": "Создайте группу устройств, чтобы упорядочить устройства этой организации."
+  },
+  "OrgDeviceGroupCreateTitle": {
+    "One": "Создать группу устройств"
+  },
+  "OrgDeviceGroupEditTitle": {
+    "One": "Изменить группу устройств"
+  },
+  "OrgDeviceGroupNameRequired": {
+    "One": "Введите название группы устройств."
+  },
+  "OrgDeviceGroupNameTooLong": {
+    "One": "Название группы устройств не должно превышать 128 символов."
+  },
+  "OrgDeviceGroupNameDuplicate": {
+    "One": "Группа устройств с таким названием уже есть в списке."
+  },
+  "OrgDeviceGroupNotFound": {
+    "One": "Группа устройств не найдена или больше недоступна."
+  },
+  "OrgDeviceGroupLoading": {
+    "One": "Загрузка группы устройств…"
+  },
+  "OrgDeviceGroupDetailLoadFailed": {
+    "One": "Не удалось загрузить группу устройств."
+  },
+  "OrgDeviceGroupDeleteTitle": {
+    "One": "Удалить группу устройств"
+  },
+  "OrgDeviceGroupDeleteConfirm": {
+    "One": "Удалить группу устройств «{name}»?"
+  },
+  "OrgDeviceGroupDeleteHelp": {
+    "One": "Устройства этой организации, использующие эту группу, останутся без группы, а сама группа будет удалена. Устройства и их история не удаляются."
+  },
+  "OrgAuditTabsLabel": {
+    "One": "Разделы аудита организации"
+  },
+  "OrgAuditReadOnlyNotice": {
+    "One": "История аудита доступна только для чтения. Записи нельзя изменить или удалить."
+  },
+  "OrgAuditTabLogin": {
+    "One": "История входов"
+  },
+  "OrgAuditTabConnections": {
+    "One": "Подключения"
+  },
+  "OrgAuditTabFiles": {
+    "One": "Файлы"
+  },
+  "OrgAuditTabServer": {
+    "One": "Аудит сервера"
+  },
+  "OrgAuditLoading": {
+    "One": "Загрузка истории аудита…"
+  },
+  "OrgAuditLoadFailed": {
+    "One": "Не удалось загрузить историю аудита."
+  },
+  "OrgAuditEmptyTitle": {
+    "One": "Записей аудита нет"
+  },
+  "OrgAuditEmptyHelp": {
+    "One": "Нет записей, соответствующих выбранным фильтрам."
+  },
+  "OrgAuditUserDirectoryUnavailable": {
+    "One": "Не удалось загрузить список пользователей организации."
+  },
+  "OrgAuditUserDirectoryFallback": {
+    "One": "Список продолжает работать. Укажите ID пользователя в резервном поле или оставьте его пустым."
+  },
+  "OrgAuditUserIdFallback": {
+    "One": "Резервный ID пользователя"
+  },
+  "OrgAuditUserIdFallbackPlaceholder": {
+    "One": "#ID"
+  },
+  "OrgAuditUserIdInvalid": {
+    "One": "Введите положительный числовой ID пользователя."
+  },
+  "OrgAuditColumnTime": {
+    "One": "Время"
+  },
+  "OrgAuditColumnAction": {
+    "One": "Действие"
+  },
+  "OrgAuditColumnOperator": {
+    "One": "Оператор"
+  },
+  "OrgAuditColumnObject": {
+    "One": "Объект"
+  },
+  "OrgAuditColumnResult": {
+    "One": "Результат"
+  },
+  "OrgAuditColumnContext": {
+    "One": "Контекст"
+  },
+  "OrgAuditFilterObjectId": {
+    "One": "ID объекта"
+  },
+  "OrgAuditFilterObjectGuid": {
+    "One": "GUID объекта"
+  },
+  "OrgAuditOperatorSystem": {
+    "One": "Система"
+  },
+  "OrgAuditResultSuccess": {
+    "One": "Успешно"
+  },
+  "OrgAuditResultFailure": {
+    "One": "Ошибка"
+  },
+  "OrgAuditResultUnknown": {
+    "One": "Неизвестно"
+  },
+  "OrgAuditResultPartial": {
+    "One": "Частично"
+  },
+  "OrgAuditActionPeerDelete": {
+    "One": "Устройство удалено"
+  },
+  "OrgAuditActionPeerStatus": {
+    "One": "Статус устройства изменён"
+  },
+  "OrgAuditActionPeerAssign": {
+    "One": "Назначение устройства изменено"
+  },
+  "OrgAuditActionPeerMetadataUpdate": {
+    "One": "Данные устройства обновлены"
+  },
+  "OrgAuditActionMySessionRevoke": {
+    "One": "Сеанс отозван"
+  },
+  "OrgAuditActionUserDelete": {
+    "One": "Пользователь удалён"
+  },
+  "OrgAuditActionAccessPolicyUpdate": {
+    "One": "Политика доступа обновлена"
+  },
+  "OrgAuditActionAccessGroupDelete": {
+    "One": "Группа доступа удалена"
+  },
+  "OrgAuditActionDeviceGroupDelete": {
+    "One": "Группа устройств удалена"
+  },
+  "OrgAuditActionUserGroupRuleCreate": {
+    "One": "Правило доступа создано"
+  },
+  "OrgAuditActionUserGroupRuleDelete": {
+    "One": "Правило доступа удалено"
+  },
+  "OrgAuditActionDeviceGroupGrantCreate": {
+    "One": "Разрешение группы устройств создано"
+  },
+  "OrgAuditActionDeviceGroupGrantDelete": {
+    "One": "Разрешение группы устройств удалено"
+  },
+  "OrgAuditActionDeviceTokenCreate": {
+    "One": "Токен устройства создан"
+  },
+  "OrgAuditActionDeviceTokenRevoke": {
+    "One": "Токен устройства отозван"
+  },
+  "OrgAuditActionDeviceDeploy": {
+    "One": "Запрошено развёртывание устройства"
+  },
+  "OrgAuditActionDeviceDeployConsume": {
+    "One": "Развёртывание устройства использовано"
+  },
+  "OrgAuditActionDeviceCli": {
+    "One": "Назначение через CLI устройства"
+  },
+  "OrgAuditActionBackupExport": {
+    "One": "Резервная копия экспортирована"
+  },
+  "OrgAuditActionOrganizationCreate": {
+    "One": "Организация создана"
+  },
+  "OrgAuditActionOrganizationUpdate": {
+    "One": "Организация обновлена"
+  },
+  "OrgAuditActionOrganizationDisable": {
+    "One": "Организация отключена"
+  },
+  "OrgAuditActionOrganizationSelect": {
+    "One": "Организация выбрана"
+  },
+  "OrgAuditActionOrganizationUserCreate": {
+    "One": "Пользователь организации добавлен"
+  },
+  "OrgAuditActionOrganizationUserUpdate": {
+    "One": "Пользователь организации обновлён"
+  },
+  "OrgAuditActionOrganizationUserStatus": {
+    "One": "Статус пользователя организации изменён"
+  },
+  "OrgAuditActionOrganizationUserDelete": {
+    "One": "Пользователь организации удалён"
+  },
+  "OrgAuditActionOrganizationUserPasswordReset": {
+    "One": "Пароль пользователя организации сброшен"
   }
 }

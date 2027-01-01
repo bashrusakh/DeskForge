@@ -89,7 +89,8 @@
   import { T } from '@/utils/i18n'
   import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
   import { loginOptions, captcha } from '@/api/client'
-  import { getCode, removeCode } from '@/utils/auth'
+  import { consumeOidcRedirect, getCode, removeCode } from '@/utils/auth'
+  import { defaultLandingRoute, readAuthRedirect } from '@/utils/orgContext'
 
   interface LoginForm {
     username: string
@@ -161,7 +162,6 @@
   const captchaRequired = ref(false)
   const captchaState = ref('idle')
   let captchaGeneration = 0
-  const redirect = route.query?.redirect as string | undefined
   const mfaChallenge = ref('')
   const mfaCode = ref('')
   const mfaEnrollment = ref<MfaEnrollment | null>(null)
@@ -185,7 +185,15 @@
     }
     if (!res?.token) return
     ElMessage.success(T('LoginSuccess'))
-    router.push({ path: redirect || '/dashboard', replace: true })
+    const storedRedirect = consumeOidcRedirect()
+    const explicitRedirect = readAuthRedirect(route.query) ?? storedRedirect
+    const target = defaultLandingRoute({
+      role: userStore.role,
+      orgRole: userStore.org_role,
+      organizationsEnabled: userStore.organizations_enabled,
+      routeNames: userStore.route_names,
+    }, explicitRedirect)
+    router.push(target)
   }
   const completeMFA = async () => {
     if (mfaBusy.value || mfaRecovery.value.length || !mfaCode.value.trim() ||
@@ -257,7 +265,8 @@
     if (loginBusy.value || mfaChallenge.value || loginOptionsState.value !== 'ready' || !options.some(o => o.name === provider)) return
     loginBusy.value = true
     try {
-      await userStore.oidc(provider, platform, browser)
+      const redirect = readAuthRedirect(route.query)
+      await userStore.oidc(provider, platform, browser, redirect)
     } finally {
       loginBusy.value = false
     }
@@ -359,7 +368,8 @@
 
   const register = () => {
     if (loginBusy.value || loginOptionsState.value !== 'ready' || !allowRegister.value) return
-    router.push('/register')
+    const redirect = readAuthRedirect(route.query)
+    router.push(redirect ? { path: '/register', query: { redirect } } : '/register')
   }
 </script>
 

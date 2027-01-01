@@ -54,10 +54,22 @@ export function buildSidebarRoutes (routeRecords: RouteRecordRaw[]): SidebarRout
   const monitoring = section('MenuMonitoring', 'Monitoring', 'DataAnalysis', [
     ...childrenOf('AdminMonitoring'),
   ])
+  const organization = section('MenuOrganization', 'Organization', 'OfficeBuilding', [
+    find('OrgPortal', 'OrgHome'),
+    find('OrgPortal', 'OrgUsers'),
+    find('OrgPortal', 'OrgDevices'),
+    find('OrgPortal', 'OrgDeviceGroups'),
+    find('OrgPortal', 'OrgAudit'),
+    find('OrgPortal', 'OrgLicense'),
+    ...remaining('OrgPortal', [
+      'OrgHome', 'OrgUsers', 'OrgDevices', 'OrgDeviceGroups', 'OrgAudit', 'OrgLicense',
+      'OrgUserAdd', 'OrgUserEdit',
+    ]),
+  ])
   const personalResources = section('MenuPersonalResources', 'PersonalResources', 'Folder',
     childrenOf('MyProfile').filter(route => !accountRoutes.has(route.name)))
   const handled = new Set(['Dashboard', 'AdminDevices', 'AdminUsers', 'AdminGroups', 'AdminAddressBook',
-    'AdminSecurity', 'AdminMonitoring', 'AdminCustomClient', 'AdminServer', 'MyProfile'])
+    'AdminSecurity', 'AdminMonitoring', 'AdminCustomClient', 'AdminServer', 'OrgPortal', 'MyProfile'])
 
   return [
     roots.get('Dashboard'),
@@ -68,6 +80,7 @@ export function buildSidebarRoutes (routeRecords: RouteRecordRaw[]): SidebarRout
     monitoring,
     roots.get('AdminCustomClient'),
     roots.get('AdminServer'),
+    organization,
     personalResources,
     ...routes.filter(route => visible(route) && !handled.has(route.name)),
   ].filter((route): route is SidebarRoute => Boolean(route))

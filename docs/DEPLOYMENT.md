@@ -312,22 +312,62 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   tokens stay revoked after re-enable; users must sign in again. Global staff
   accounts are never treated as organization members and are not revoked by an
   organization disable.
-- **Organization portal reads:** `GET /api/admin/org/current`,
-  `/api/admin/org/license`, `/api/admin/org/users` and
-  `/api/admin/org/dashboard`. An `org_admin` addresses only the organization
-  stored on its own account; injected query/header/body/path values never
-  change that scope. Global administrators must select an existing enabled
-  organization through the validated `org_id` query parameter (missing,
-  invalid or disabled selections are denied; there is no all-organizations
-  mode). Global operators/auditors, `org_member` accounts and anonymous
-  requests are denied. `/org/license` shows state, expiry, complete known
-  granted and denied license features, quotas and only that organization's own
-  usage; artifact, hash, scope, license id, public-key configuration and other
-  organizations' usage are never exposed. `/org/users` excludes global staff
-  accounts. `/org/dashboard` counts only the organization's members, statuses,
-  groups, device groups and catalog devices owned by the organization
+- **Organization portal routes (25):** `/api/admin/org/*` exposes the base
+  reads (`current`, `license`, `users`, `users/detail/{id}`, `dashboard`), user
+  mutations (`users/{create,update,status,delete,changePwd}`), peers
+  (`peer/{list,detail/{id},status,assign,delete}`), device groups
+  (`device_group/{list,detail/{id},create,update,delete}`), the read-only
+  `group/list` directory and read-only audit lists (`login_log/list`,
+  `audit_conn/list`, `audit_file/list`, `server_audit/list`). An `org_admin`
+  addresses only the organization stored on its own account; injected
+  query/header/body/path values never change that scope. Global administrators
+  must select an existing enabled organization through the validated `org_id`
+  query parameter (missing, invalid or disabled selections are denied; there is
+  no all-organizations mode). Global operators/auditors, `org_member` accounts
+  and anonymous requests are denied. `/org/license` shows state, expiry,
+  complete known granted and denied license features, quotas and only that
+  organization's own usage; artifact, hash, scope, license id, public-key
+  configuration and other organizations' usage are never exposed.
+  `/org/users` excludes global staff accounts; `/users/detail/{id}` returns the
+  same not-found response for foreign, global-staff, organization-0, missing
+  and invalid ids. `/org/dashboard` counts only the organization's members,
+  statuses, groups, device groups and catalog devices owned by the organization
   (`peers.organization_id`); organization license device usage uses the same
   managed-device and assignment predicates as global usage.
+- **Read-only group directory and feature gates:** `GET
+  /api/admin/org/group/list` lists only user groups of the selected enabled
+  organization (foreign-organization and organization-0 groups are excluded)
+  and carries the same `device_groups` feature gate as `/api/admin/group/*`.
+  No create/update/delete routes exist under `/api/admin/org/group/*`;
+  `/api/admin/group/*` remains global-staff-only. `/org/device_group/*` uses
+  the `device_groups` feature and `/org/device_group/create` checks enforced
+  license expiry before the feature guard; organization ownership is forced
+  from scope and injected org fields are ignored. `/org/audit_conn/list` and
+  `/org/audit_file/list` require `audit`; `/org/peer/*`, `/org/login_log/list`,
+  `/org/server_audit/list`, `/org/current`, `/org/license`, `/org/dashboard`,
+  `/org/users` and `/org/users/detail/{id}` remain ungated. Profile `off`
+  ignores every feature gate.
+- **Organization devices and audit reads:** `/org/peer/list` and
+  `/org/peer/detail/{id}` show only catalog devices owned by the organization
+  with the shared presence overlay; `/org/peer/status` and `/org/peer/delete`
+  use the existing HBBS lifecycle fencing and read-back, and
+  `/org/peer/assign` requires an enabled self-service member and device group
+  of the same organization. `/org/peer/create|import|update` and
+  `/org/peer/batchDelete` are not opened under `/org/`. The four audit list
+  routes are GET-only and scope-filtered to `organization_id > 0` of the
+  selected organization: foreign and organization-0 rows are hidden, login
+  history keeps its soft-delete filter, connection history keeps
+  `created_at_unix`, and server-audit mutation attribution stays on the
+  organization of the mutated object. No delete, batchDelete or audit detail
+  route exists under `/api/admin/org/`; legacy log deletion stays
+  global-administrator-only and returns `403` for `org_admin`. No new
+  organization batch mutation endpoint is added.
+- **Non-opened surfaces:** admin address books/collections/rules, tags, share
+  records, user-token administration, access control, global user
+  administration, license mutations and backup remain global-staff-only and
+  are not exposed in the organization portal; no device-token UI surface is
+  added, and the existing device-token dual-role routes keep their stage-4
+  behavior.
 - **Organization user administration:** `POST /api/admin/org/users/create`,
   `/update`, `/status`, `/delete` and `/changePwd` run under the same
   organization guard and admin rate limit and additionally require the
@@ -407,12 +447,14 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   organization only when its existing owner/group are absent or belong to that
   organization, and attribute their server audits to the token/deployment
   organization.
-- **Residual stage 4 scope:** default-group assignment paths, OAuth
-  existing-account/email matching across organizations (intentionally unchanged
-  in stage 3), the multi-organization public-registration policy boundary, and
-  stage 5 organization UI remain separate. No batch user mutation or user detail endpoint is added in stage 3;
-  the existing mixed-organization batch helper test and per-endpoint IDOR tests
-  cover this boundary.
+- **Residual boundaries:** default-group assignment paths, OAuth
+  existing-account/email matching across organizations (intentionally
+  unchanged), and the multi-organization public-registration policy boundary
+  remain separate. Stage 5 adds the additive organization portal reads,
+  including `GET /api/admin/org/users/detail/{id}` and the read-only group
+  directory; no batch user mutation endpoint is added. The existing
+  mixed-organization batch helper tests and per-endpoint IDOR tests cover this
+  boundary.
 
 ## WebSocket gateway
 
@@ -909,14 +951,17 @@ route group. The policy lives in one table
 | --- | --- |
 | `sso` | `/api/admin/oauth/*` provider management only (`list`, `detail`, `create`, `update`, `delete`) |
 | `ldap` | LDAP administration only: the `ldap.*` keys of `/api/admin/config/product_settings/*`. LDAP authentication is a login entry and is never gated |
-| `audit` | `/api/admin/audit_conn/*`, `/api/admin/audit_file/*` (the commercial centralized-audit views) |
+| `audit` | `/api/admin/audit_conn/*`, `/api/admin/audit_file/*`, `/api/admin/org/audit_conn/*`, `/api/admin/org/audit_file/*` (the commercial centralized-audit views) |
 | `web_client` | `/webclient/*`, `/webclient-config/index.js`, `/ws/id`, `/ws/relay`, `/api/shared-peer`, `/api/server-config`, `/api/admin/address_book/shareByWebClient` |
 | `custom_client_builder` | `/api/admin/custom_build/*`, `/api/admin/custom_preset/*`, `/api/admin/github_build_config/*`; public capability URLs (`/api/admin/custom_build/public/*`) stay usable |
 | `address_book` | `/api/admin/address_book_collection/*`, `/api/admin/address_book_collection_rule/*`, `/api/admin/my/address_book_collection/*`, `/api/admin/my/address_book_collection_rule/*` |
-| `device_groups` | `/api/admin/group/*`, `/api/admin/device_group/*` |
+| `device_groups` | `/api/admin/group/*`, `/api/admin/device_group/*`, `/api/admin/org/group/*` (read-only directory), `/api/admin/org/device_group/*` |
 | `api_tokens` | `/api/admin/user_token/*` |
-| `multi_user` | `/api/admin/user/*` (directory read for privileged roles; global account mutations admin-only) and `/api/admin/org/users/*` mutations (`create`, `update`, `status`, `delete`, `changePwd`); `GET /api/admin/org/users` is not gated |
+| `multi_user` | `/api/admin/user/*` (directory read for privileged roles; global account mutations admin-only) and `/api/admin/org/users/*` mutations (`create`, `update`, `status`, `delete`, `changePwd`); `GET /api/admin/org/users` and `GET /api/admin/org/users/detail/{id}` are not gated |
 
+Organization portal routes that mirror always-on reads stay ungated:
+`/api/admin/org/current`, `/license`, `/dashboard`, `/users`,
+`/users/detail/{id}`, `/peer/*`, `/login_log/list` and `/server_audit/list`.
 With the profile off every guard is a no-op and every route behaves exactly as
 before. Never gated: local login, LDAP authentication, and the OIDC login
 entry (`/api/oidc/*`, the `/api/oauth/*` callbacks, `/api/admin/oidc/*`, and
@@ -1405,7 +1450,7 @@ The full reference is [`.env.example`](../.env.example). Use the admin panel for
 | `SECRET_ENCRYPTION_KEY` | Required for nonempty GitHub/OAuth credentials, secret-bearing builder data, LDAP bind password, TOTP, address-book and web-share credentials. No key rotation; missing key rejects secret writes. Do not reuse the builder's GitHub Actions secret `WORKFLOW_PAYLOAD_KEY`. |
 | `RUSTDESK_API_RUSTDESK_PUBLIC_*` | Optional builder prefills; unset falls back to operational endpoints. `RUSTDESK_API_RUSTDESK_PUBLIC_API_SERVER` is also the branding-asset origin reachable by GitHub runners (no operational fallback for that purpose). |
 | `RUSTDESK_API_BACKUP_ENABLED` | Enables the admin-only backup export (`/api/admin/backup`); off by default. The archive contains every secret and the server private key and includes the configured local artifact root (default `/rdgen-data`); S3 artifact storage is excluded explicitly and backed up separately; see [Server backup and restore](#server-backup-and-restore). |
-| `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED` | Enables organization administration and the organization portal (`app.organizations-enabled`); off by default. Off keeps existing routes and behavior unchanged and logs only aggregate shadow classifications; on exposes global administrator organization CRUD, `org_admin` own-organization reads, and organization user create/update/status/delete/password management with seat and license expiry enforcement. See [Organization portal](#organization-portal). |
+| `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED` | Enables organization administration and the organization portal (`app.organizations-enabled`); off by default. Off keeps existing routes and behavior unchanged and logs only aggregate shadow classifications; on exposes global administrator organization CRUD, the 25 organization portal routes for `org_admin` own-organization or global-administrator validated `org_id` access (reads, users, devices, device groups, read-only group directory and audit history) with seat and license expiry enforcement. See [Organization portal](#organization-portal). |
 | `RUSTDESK_API_GORM_TYPE`, `RUSTDESK_API_GORM_MAX_IDLE_CONNS`, `RUSTDESK_API_GORM_MAX_OPEN_CONNS`, `RUSTDESK_API_GORM_CONN_MAX_LIFETIME`, `RUSTDESK_API_GORM_CONN_MAX_IDLE_TIME`, `RUSTDESK_API_GORM_CONNECT_TIMEOUT`; `RUSTDESK_API_MYSQL_*`; `RUSTDESK_API_POSTGRESQL_*` | Database engine, pool bounds and connection fields (including `RUSTDESK_API_MYSQL_TLS` and `RUSTDESK_API_POSTGRESQL_TIME_ZONE`). Defaults and field meanings are in [`.env.example`](../.env.example) and [Database support](DATABASE-SUPPORT.md#configuration-keys). |
 
 Bundled native launchers require the server key (`-k _`); raw `KEY` and `ENCRYPTED_ONLY` do not control them. Configure OAuth/OIDC in the admin panel, not historical `RUSTDESK_API_OAUTH_*` variables. Remove ignored legacy `oss`, `cache`, `redis`, and `rustdesk.personal` YAML sections or `RUSTDESK_API_RUSTDESK_PERSONAL`; uploads and existing address books, entries and tags are retained.

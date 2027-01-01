@@ -501,6 +501,15 @@
           "nickname": {
             "type": "string"
           },
+          "org_role": {
+            "type": "string"
+          },
+          "organization_id": {
+            "type": "integer"
+          },
+          "organizations_enabled": {
+            "type": "boolean"
+          },
           "role": {
             "$ref": "#/components/schemas/model.Role"
           },
@@ -544,6 +553,15 @@
           },
           "nickname": {
             "type": "string"
+          },
+          "org_role": {
+            "type": "string"
+          },
+          "organization_id": {
+            "type": "integer"
+          },
+          "organizations_enabled": {
+            "type": "boolean"
           },
           "role": {
             "$ref": "#/components/schemas/model.Role"
@@ -643,6 +661,15 @@
           },
           "nickname": {
             "type": "string"
+          },
+          "org_role": {
+            "type": "string"
+          },
+          "organization_id": {
+            "type": "integer"
+          },
+          "organizations_enabled": {
+            "type": "boolean"
           },
           "recovery_codes": {
             "items": {
@@ -2203,6 +2230,26 @@
           "list": {
             "items": {
               "$ref": "#/components/schemas/model.DeviceGroupGrant"
+            },
+            "type": "array"
+          },
+          "page": {
+            "type": "integer"
+          },
+          "page_size": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "model.DeviceGroupList": {
+        "properties": {
+          "list": {
+            "items": {
+              "$ref": "#/components/schemas/model.DeviceGroup"
             },
             "type": "array"
           },
@@ -4027,6 +4074,23 @@
             "type": "integer"
           },
           "user_id": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "service.PeerDeleteOutcome": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "result": {
+            "type": "string"
+          },
+          "row_id": {
             "type": "integer"
           }
         },
@@ -12711,6 +12775,328 @@
         ]
       }
     },
+    "/admin/org/audit_conn/list": {
+      "get": {
+        "description": "Read-only paginated connection audit history of the selected organization only. Foreign-organization and organization-0 rows are excluded. Requires the audit feature unless the activation profile is off.",
+        "operationId": "AdminOrgAuditConnList",
+        "parameters": [
+          {
+            "description": "Organization id selected by a global administrator",
+            "in": "query",
+            "name": "org_id",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Page number for audit connection records",
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of audit connection records per page",
+            "in": "query",
+            "name": "page_size",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Peer ID substring filter for audit connections",
+            "in": "query",
+            "name": "peer_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Source peer ID substring filter for audit connections",
+            "in": "query",
+            "name": "from_peer",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact registration GUID filter for audit connections",
+            "in": "query",
+            "name": "guid",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact reporter source filter (client) for audit connections",
+            "in": "query",
+            "name": "source",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Inclusive creation time (RFC3339)",
+            "in": "query",
+            "name": "created_from",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exclusive creation time (RFC3339)",
+            "in": "query",
+            "name": "created_to",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Sort field: created_at, close_time",
+            "in": "query",
+            "name": "sort_by",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Sort direction: asc, desc (default with no sort field)",
+            "in": "query",
+            "name": "sort_order",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/model.AuditConnHistoryList"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Payment Required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "List organization connection audit",
+        "tags": [
+          "ORG_PORTAL"
+        ]
+      }
+    },
+    "/admin/org/audit_file/list": {
+      "get": {
+        "description": "Read-only paginated file audit history of the selected organization only. Foreign-organization and organization-0 rows are excluded. Requires the audit feature unless the activation profile is off.",
+        "operationId": "AdminOrgAuditFileList",
+        "parameters": [
+          {
+            "description": "Organization id selected by a global administrator",
+            "in": "query",
+            "name": "org_id",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Page number for audit file records",
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of audit file records per page",
+            "in": "query",
+            "name": "page_size",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Peer ID substring filter for audit file records",
+            "in": "query",
+            "name": "peer_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Source peer ID substring filter for audit file records",
+            "in": "query",
+            "name": "from_peer",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact registration GUID filter for audit file records",
+            "in": "query",
+            "name": "guid",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact reporter source filter (client) for audit file records",
+            "in": "query",
+            "name": "source",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Inclusive creation time (RFC3339)",
+            "in": "query",
+            "name": "created_from",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exclusive creation time (RFC3339)",
+            "in": "query",
+            "name": "created_to",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Sort field: created_at",
+            "in": "query",
+            "name": "sort_by",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Sort direction: asc, desc (default with no sort field)",
+            "in": "query",
+            "name": "sort_order",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/model.AuditFileList"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Payment Required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "List organization file audit",
+        "tags": [
+          "ORG_PORTAL"
+        ]
+      }
+    },
     "/admin/org/current": {
       "get": {
         "description": "Read-only metadata of the selected organization. Organization admins always address their own persisted organization; a global administrator must supply a valid enabled org_id query parameter.",
@@ -12839,6 +13225,599 @@
         ]
       }
     },
+    "/admin/org/device_group/create": {
+      "post": {
+        "description": "Creates a device group in the selected organization. The organization is forced from the resolved organization context; an enforced expired license is rejected before the feature check.",
+        "operationId": "AdminOrgDeviceGroupCreate",
+        "parameters": [
+          {
+            "description": "Organization id selected by a global administrator",
+            "in": "query",
+            "name": "org_id",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/admin.DeviceGroupForm"
+              }
+            }
+          },
+          "description": "Device group create payload",
+          "required": true,
+          "x-originalParamName": "body"
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Payment Required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Create an organization device group",
+        "tags": [
+          "ORG_PORTAL"
+        ]
+      }
+    },
+    "/admin/org/device_group/delete": {
+      "post": {
+        "description": "Deletes one device group of the selected organization, clears matching peers of the organization, removes device-group grants and writes the device_group_delete audit entry.",
+        "operationId": "AdminOrgDeviceGroupDelete",
+        "parameters": [
+          {
+            "description": "Organization id selected by a global administrator",
+            "in": "query",
+            "name": "org_id",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/admin.DeviceGroupForm"
+              }
+            }
+          },
+          "description": "Device group deletion payload",
+          "required": true,
+          "x-originalParamName": "body"
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Payment Required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Delete an organization device group",
+        "tags": [
+          "ORG_PORTAL"
+        ]
+      }
+    },
+    "/admin/org/device_group/detail/{id}": {
+      "get": {
+        "description": "One device group of the selected organization. Foreign-organization, organization-0, missing and invalid ids return the indistinguishable not-found result.",
+        "operationId": "AdminOrgDeviceGroupDetail",
+        "parameters": [
+          {
+            "description": "Organization id selected by a global administrator",
+            "in": "query",
+            "name": "org_id",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Device group id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/model.DeviceGroup"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Payment Required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Organization device group detail",
+        "tags": [
+          "ORG_PORTAL"
+        ]
+      }
+    },
+    "/admin/org/device_group/list": {
+      "get": {
+        "description": "Device groups of the selected organization only. Foreign-organization and organization-0 groups are excluded.",
+        "operationId": "AdminOrgDeviceGroupList",
+        "parameters": [
+          {
+            "description": "Organization id selected by a global administrator",
+            "in": "query",
+            "name": "org_id",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Page number for the device-group list",
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of device groups per page",
+            "in": "query",
+            "name": "page_size",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Group name filter",
+            "in": "query",
+            "name": "name",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Sort field: name",
+            "in": "query",
+            "name": "sort_by",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Sort direction: asc (default), desc",
+            "in": "query",
+            "name": "sort_order",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/model.DeviceGroupList"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Payment Required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "List organization device groups",
+        "tags": [
+          "ORG_PORTAL"
+        ]
+      }
+    },
+    "/admin/org/device_group/update": {
+      "post": {
+        "description": "Renames one device group of the selected organization. The organization id is not writable; foreign and missing groups return the indistinguishable not-found result.",
+        "operationId": "AdminOrgDeviceGroupUpdate",
+        "parameters": [
+          {
+            "description": "Organization id selected by a global administrator",
+            "in": "query",
+            "name": "org_id",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/admin.DeviceGroupForm"
+              }
+            }
+          },
+          "description": "Device group update payload",
+          "required": true,
+          "x-originalParamName": "body"
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Payment Required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Update an organization device group",
+        "tags": [
+          "ORG_PORTAL"
+        ]
+      }
+    },
+    "/admin/org/group/list": {
+      "get": {
+        "description": "Read-only directory of user groups belonging to the selected organization only. Foreign-organization and organization-0 groups are excluded; no user-group mutations are exposed.",
+        "operationId": "AdminOrgGroupList",
+        "parameters": [
+          {
+            "description": "Organization id selected by a global administrator",
+            "in": "query",
+            "name": "org_id",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Page number for the group list",
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of groups per page",
+            "in": "query",
+            "name": "page_size",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Group name filter",
+            "in": "query",
+            "name": "name",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Sort field: name",
+            "in": "query",
+            "name": "sort_by",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Sort direction: asc (default), desc",
+            "in": "query",
+            "name": "sort_order",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/model.GroupList"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Payment Required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "List organization user groups",
+        "tags": [
+          "ORG_PORTAL"
+        ]
+      }
+    },
     "/admin/org/license": {
       "get": {
         "description": "Read-only license state, expiry, granted and denied license features, quotas and only this organization's usage. Excludes artifact, hash, license id, scope, public key material and other organizations' usage.",
@@ -12903,6 +13882,822 @@
           }
         ],
         "summary": "Organization license projection",
+        "tags": [
+          "ORG_PORTAL"
+        ]
+      }
+    },
+    "/admin/org/login_log/list": {
+      "get": {
+        "description": "Read-only paginated login history of the selected organization only. Foreign-organization and organization-0 rows are excluded; soft-deleted rows stay hidden.",
+        "operationId": "AdminOrgLoginLogList",
+        "parameters": [
+          {
+            "description": "Organization id selected by a global administrator",
+            "in": "query",
+            "name": "org_id",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Page number for the login-log list",
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of login-log records per page",
+            "in": "query",
+            "name": "page_size",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Organization user id filter",
+            "in": "query",
+            "name": "user_id",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Inclusive creation time (RFC3339)",
+            "in": "query",
+            "name": "created_from",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exclusive creation time (RFC3339)",
+            "in": "query",
+            "name": "created_to",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Sort field: created_at",
+            "in": "query",
+            "name": "sort_by",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Sort direction: asc, desc (default with no sort field)",
+            "in": "query",
+            "name": "sort_order",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/model.LoginLogList"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "List organization login history",
+        "tags": [
+          "ORG_PORTAL"
+        ]
+      }
+    },
+    "/admin/org/peer/assign": {
+      "post": {
+        "description": "Sets or clears the administrative owner and device group of one matched device of the selected organization. The target user must be an enabled self-service member and the device group must belong to the same organization.",
+        "operationId": "AdminOrgPeerAssign",
+        "parameters": [
+          {
+            "description": "Organization id selected by a global administrator",
+            "in": "query",
+            "name": "org_id",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/admin.PeerAssignForm"
+              }
+            }
+          },
+          "description": "Peer assignment form payload",
+          "required": true,
+          "x-originalParamName": "body"
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/service.PeerAssignResult"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Payment Required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Assign an organization device",
+        "tags": [
+          "ORG_PORTAL"
+        ]
+      }
+    },
+    "/admin/org/peer/delete": {
+      "post": {
+        "description": "Removes one device registration of the selected organization through HBBS and reconciles its projection row as history. Foreign and missing rows return the identical not-found result.",
+        "operationId": "AdminOrgPeerDelete",
+        "parameters": [
+          {
+            "description": "Organization id selected by a global administrator",
+            "in": "query",
+            "name": "org_id",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/admin.PeerForm"
+              }
+            }
+          },
+          "description": "Peer deletion form payload",
+          "required": true,
+          "x-originalParamName": "body"
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/service.PeerDeleteOutcome"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Delete an organization device",
+        "tags": [
+          "ORG_PORTAL"
+        ]
+      }
+    },
+    "/admin/org/peer/detail/{id}": {
+      "get": {
+        "description": "One device row of the selected organization with computed presence and snapshot time. Foreign-organization, organization-0, missing and invalid ids return the indistinguishable not-found result.",
+        "operationId": "AdminOrgPeerDetail",
+        "parameters": [
+          {
+            "description": "Organization id selected by a global administrator",
+            "in": "query",
+            "name": "org_id",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Device row id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/model.Peer"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Organization device detail",
+        "tags": [
+          "ORG_PORTAL"
+        ]
+      }
+    },
+    "/admin/org/peer/list": {
+      "get": {
+        "description": "Catalog devices of the selected organization only with the shared presence overlay, snapshot time and presence window. Foreign-organization and organization-0 devices are excluded.",
+        "operationId": "AdminOrgPeerList",
+        "parameters": [
+          {
+            "description": "Organization id selected by a global administrator",
+            "in": "query",
+            "name": "org_id",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Page number for the peer list",
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Number of peers per page",
+            "in": "query",
+            "name": "page_size",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Last-online time offset filter",
+            "in": "query",
+            "name": "time_ago",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "HBBS presence state: online, offline, unknown",
+            "in": "query",
+            "name": "presence",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "ID",
+            "in": "query",
+            "name": "id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Hostname filter",
+            "in": "query",
+            "name": "hostname",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Last-online IP filter",
+            "in": "query",
+            "name": "ip",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Username filter",
+            "in": "query",
+            "name": "username",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Alias filter",
+            "in": "query",
+            "name": "alias",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Device group ID; 0 means ungrouped",
+            "in": "query",
+            "name": "group_id",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Projection match state: 0 unreconciled, 1 matched, 2 quarantined, 3 registration_gone",
+            "in": "query",
+            "name": "match_state",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Assignment state: 0 none, 1 unverified legacy assignment, 2 verified",
+            "in": "query",
+            "name": "assignment_state",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Exact device UUID; only one value is accepted",
+            "in": "query",
+            "name": "uuids",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Sort field: id, hostname, last_online_time, created_at",
+            "in": "query",
+            "name": "sort_by",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Sort direction: asc (default), desc",
+            "in": "query",
+            "name": "sort_order",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/model.PeerList"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "List organization devices",
+        "tags": [
+          "ORG_PORTAL"
+        ]
+      }
+    },
+    "/admin/org/peer/status": {
+      "post": {
+        "description": "Applies the HBBS status command and read-back for one matched device of the selected organization and stores the confirmed projection with its success audit entry.",
+        "operationId": "AdminOrgPeerStatus",
+        "parameters": [
+          {
+            "description": "Organization id selected by a global administrator",
+            "in": "query",
+            "name": "org_id",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/admin.PeerStatusForm"
+              }
+            }
+          },
+          "description": "Peer status form payload",
+          "required": true,
+          "x-originalParamName": "body"
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Enable or disable an organization device",
+        "tags": [
+          "ORG_PORTAL"
+        ]
+      }
+    },
+    "/admin/org/server_audit/list": {
+      "get": {
+        "description": "Read-only paginated server-observed audit history of the selected organization only. Foreign-organization and organization-0 rows are excluded; there is no delete or export surface under the organization portal.",
+        "operationId": "AdminOrgServerAuditList",
+        "parameters": [
+          {
+            "description": "Organization id selected by a global administrator",
+            "in": "query",
+            "name": "org_id",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Page number",
+            "in": "query",
+            "name": "page",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Rows per page",
+            "in": "query",
+            "name": "page_size",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Exact operator account id; 0 selects system actions",
+            "in": "query",
+            "name": "operator_user_id",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Exact action, for example peer_delete",
+            "in": "query",
+            "name": "action",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact object registration GUID",
+            "in": "query",
+            "name": "object_guid",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Object id substring",
+            "in": "query",
+            "name": "object_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exact result: success, failure, unknown, partial",
+            "in": "query",
+            "name": "result",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Inclusive creation time (RFC3339)",
+            "in": "query",
+            "name": "created_from",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Exclusive creation time (RFC3339)",
+            "in": "query",
+            "name": "created_to",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "created_at sort direction: asc, desc (default desc)",
+            "in": "query",
+            "name": "sort_order",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/model.ServerAuditList"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "List organization server audit",
         "tags": [
           "ORG_PORTAL"
         ]
@@ -13329,6 +15124,84 @@
           }
         ],
         "summary": "Delete or disable an organization user",
+        "tags": [
+          "ORG_PORTAL"
+        ]
+      }
+    },
+    "/admin/org/users/detail/{id}": {
+      "get": {
+        "description": "Read-only detail of one member of the selected organization. Global staff accounts, organization 0 accounts, foreign-organization accounts and missing or invalid ids all return the indistinguishable not-found result.",
+        "operationId": "AdminOrgUsersDetail",
+        "parameters": [
+          {
+            "description": "Organization id selected by a global administrator",
+            "in": "query",
+            "name": "org_id",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Organization user id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/response.Response"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/model.User"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Organization user detail",
         "tags": [
           "ORG_PORTAL"
         ]
