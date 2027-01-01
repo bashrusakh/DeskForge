@@ -1,4 +1,4 @@
-import { watch } from 'vue'
+import { onScopeDispose, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/store/user'
 import { useOrgStore } from '@/store/org'
@@ -72,6 +72,19 @@ const isForbiddenError = (error: unknown): boolean => {
   if (typeof error !== 'object' || error === null) return false
   const record = error as { response?: { status?: unknown }, code?: unknown }
   return record.response?.status === 403 || record.code === 403 || record.code === '403'
+}
+
+type OrgContextSync = (force?: boolean) => Promise<void>
+
+// The layout owns the single sync watcher; header retry actions reuse it.
+let activeSync: OrgContextSync | null = null
+
+export function syncOrgContext (): Promise<void> {
+  return activeSync ? activeSync(false) : Promise.resolve()
+}
+
+export function retryOrgContext (): Promise<void> {
+  return activeSync ? activeSync(true) : Promise.resolve()
 }
 
 export function useOrgContextSync () {
@@ -253,6 +266,11 @@ export function useOrgContextSync () {
     await loadCurrentOrg(parsedOrgId)
   }
 
+  activeSync = sync
+  onScopeDispose(() => {
+    if (activeSync === sync) activeSync = null
+  })
+
   watch(
     () => [
       route.fullPath,
@@ -277,7 +295,7 @@ export function useOrgContextSync () {
   )
 
   return {
-    syncOrgContext: () => sync(),
-    retryOrgContext: () => sync(true),
+    syncOrgContext,
+    retryOrgContext,
   }
 }

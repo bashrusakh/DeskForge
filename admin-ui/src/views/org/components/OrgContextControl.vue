@@ -64,7 +64,7 @@
   import { T } from '@/utils/i18n'
   import { useOrgStore } from '@/store/org'
   import { isOrgRoute, parseOrgId } from '@/utils/orgContext'
-  import { loadOrganizations } from '@/views/org/composables/useOrgContextSync'
+  import { loadOrganizations, syncOrgContext } from '@/views/org/composables/useOrgContextSync'
   import type { Organization } from '@/types/api'
 
   type EnabledOrganization = Organization & { id: number }
@@ -99,8 +99,10 @@
     void router.replace({ name: 'OrgHome', query: { org_id: orgId } })
   }
 
-  const retryOrganizations = () => {
-    void loadOrganizations(true)
+  const retryOrganizations = async () => {
+    const loaded = await loadOrganizations(true)
+    if (!loaded || !isOrgRoute(route) || orgStore.contextState === 'ready') return
+    await syncOrgContext()
   }
 
   watch(isGlobalAdmin, (active) => {

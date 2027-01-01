@@ -472,6 +472,9 @@ def verify_flag_off_self_service_tag_close(browser):
         page.locator(".tag").filter(has_text=t("en", "AccountInfo")).locator(".el-tag__close").click()
         wait_path(page, "/my/info")
         expect(page.locator(".profile-page")).to_be_visible()
+        wait_until(page, lambda: t("en", "AccountInfo") in tag_texts(page),
+                   f"closing only AccountInfo tag hid the current route tag: {tag_texts(page)}")
+        expect(page.locator(".header-tags")).to_be_visible()
         require(page.locator(".not-found-page").count() == 0,
                 "closing the last flag-off self-service tag landed on 404")
 
@@ -491,6 +494,70 @@ def verify_flag_off_self_service_tag_close(browser):
         state.assert_query_policy()
         require(not errors, f"flag-off self-service tags pageerror: {errors}")
     print("PASS flag-off self-service tag close: accessible MyInfo fallback instead of 404", flush=True)
+
+
+def verify_tag_close_current_route(browser):
+    # Closing only the current route's tag must keep the tag strip consistent with the rendered route.
+    state = OrgMockAPI("org_admin")
+    with org_page(browser, state) as (page, errors):
+        goto(page, "/org")
+        home = wait_org_home(page, "Acme Health")
+        wait_until(page, lambda: tag_texts(page) == [t("en", "OrgHome")],
+                   f"org_admin single OrgHome tag missing: {tag_texts(page)}")
+        page.locator(".header-tags .tag").filter(has_text=t("en", "OrgHome")).locator(
+            ".el-tag__close").click()
+        wait_path(page, "/org")
+        expect(home).to_be_visible()
+        expect(page.locator(".header-tags")).to_be_visible()
+        wait_until(page, lambda: page.locator(".header-tags .tag").filter(
+            has_text=t("en", "OrgHome")).is_visible(),
+            f"closing only OrgHome tag hid the current tag: {tag_texts(page)}")
+        require(tag_texts(page) == [t("en", "OrgHome")],
+                f"closing only OrgHome tag changed tag strip: {tag_texts(page)}")
+        require(page.locator(".not-found-page").count() == 0,
+                "closing only OrgHome tag landed on 404")
+        state.assert_query_policy()
+        require(not errors, f"org_admin current-route tag close pageerror: {errors}")
+
+    # Closing the only tag from a different route still navigates to the safe landing route and tags it.
+    state = OrgMockAPI("org_admin")
+    with org_page(browser, state) as (page, errors):
+        goto(page, "/org/users")
+        expect(page.locator(".org-users")).to_be_visible()
+        wait_until(page, lambda: tag_texts(page) == [t("en", "OrgUsers")],
+                   f"org_admin single OrgUsers tag missing: {tag_texts(page)}")
+        page.locator(".header-tags .tag").filter(has_text=t("en", "OrgUsers")).locator(
+            ".el-tag__close").click()
+        wait_path(page, "/org")
+        wait_org_home(page, "Acme Health")
+        wait_until(page, lambda: tag_texts(page) == [t("en", "OrgHome")],
+                   f"last-tag close did not add the landing tag: {tag_texts(page)}")
+        expect(page.locator(".header-tags")).to_be_visible()
+        require(page.locator(".not-found-page").count() == 0,
+                "last-tag close from another route landed on 404")
+        state.assert_query_policy()
+        require(not errors, f"org_admin last-tag close pageerror: {errors}")
+
+    # Closing a non-active tag keeps the current route, active tag and query context intact.
+    state = OrgMockAPI("global_admin")
+    with org_page(browser, state) as (page, errors):
+        goto(page, "/org/users?org_id=2")
+        expect(table_rows(page.locator(".org-users"))).to_have_count(5)
+        spa(page, "/org/devices?org_id=2")
+        expect(page.locator(".org-devices")).to_be_visible()
+        wait_until(page, lambda: t("en", "OrgUsers") in tag_texts(page) and
+                   t("en", "OrgDevices") in tag_texts(page),
+                   f"global admin tags missing before close: {tag_texts(page)}")
+        page.locator(".header-tags .tag").filter(has_text=t("en", "OrgUsers")).locator(
+            ".el-tag__close").click()
+        wait_path(page, "/org/devices", {"org_id": "2"})
+        wait_until(page, lambda: t("en", "OrgUsers") not in tag_texts(page),
+                   f"closed non-active tag remained: {tag_texts(page)}")
+        require(t("en", "OrgDevices") in tag_texts(page),
+                f"closing non-active tag changed active tag: {tag_texts(page)}")
+        state.assert_query_policy()
+        require(not errors, f"global admin non-active tag close pageerror: {errors}")
+    print("PASS tag close: only OrgHome stays on /org, last tag from another route lands+safe tag, non-active close keeps context", flush=True)
 
 
 def verify_global_admin_switcher_and_gates(browser):
@@ -643,6 +710,73 @@ def verify_global_admin_switcher_and_gates(browser):
         state.assert_query_policy()
         require(not errors, f"global admin switcher/gates pageerror: {errors}")
     print("PASS global admin switcher/gates: paginated list, duplicate #id, disabled filter, switch/cache/tags/remount, query policy, gates", flush=True)
+
+
+def verify_org_switcher_retry_recovers_gate(browser):
+    # Header switcher Retry must recover an errored org gate without another action.
+    state = OrgMockAPI("global_admin")
+    state.fail["organization/list"] = (500, "organization list failed")
+    with org_page(browser, state) as (page, errors):
+        goto(page, "/org/users?org_id=2")
+        gate = page.locator(".org-context-state")
+        expect(gate).to_have_attribute("data-state", "error")
+        expect(gate).to_contain_text(t("en", "OrgContextErrorTitle"))
+        switcher = page.locator(".app-header .org-context-control")
+        expect(switcher.locator(".org-switcher__error")).to_contain_text(
+            t("en", "OrgSwitcherLoadFailed"))
+        require(not state.requests_for("org/current"),
+                "organization list failure still called org/current")
+        state.clear_fail("organization/list")
+        switcher.get_by_role("button", name=t("en", "Retry"), exact=True).click()
+        wait_path(page, "/org/users", {"org_id": "2"})
+        users = page.locator(".org-users")
+        expect(users).to_be_visible()
+        expect(table_rows(users)).to_have_count(5)
+        expect(gate).to_have_count(0)
+        expect(page.locator(".app-header .org-switcher")).to_contain_text("Acme Health #2")
+        org_current = state.requests_for("org/current", "GET")
+        require(org_current and org_current[-1]["query"].get("org_id") == "2",
+                f"header Retry did not re-run org context sync: {org_current}")
+        org_users = state.requests_for("org/users", "GET")
+        require(org_users and org_users[-1]["query"].get("org_id") == "2",
+                f"header Retry did not load org view data: {org_users}")
+        require(len(state.requests_for("organization/list", "GET")) >= 2,
+                "header Retry did not reload organizations")
+        state.assert_query_policy()
+        require(not errors, f"header retry recovery pageerror: {errors}")
+
+    # Non-org routes repair the switcher list without running org context sync.
+    state = OrgMockAPI("global_admin")
+    state.fail["organization/list"] = (500, "organization list failed")
+    with org_page(browser, state) as (page, errors):
+        goto(page, "/dashboard")
+        expect(page.locator(".dashboard")).to_be_visible()
+        switcher = page.locator(".app-header .org-context-control")
+        expect(switcher.locator(".org-switcher__error")).to_be_visible()
+        state.clear_fail("organization/list")
+        switcher.get_by_role("button", name=t("en", "Retry"), exact=True).click()
+        wait_until(page, lambda: switcher.locator(".org-switcher__error").count() == 0,
+                   "header Retry did not reload organizations on a non-org route")
+        expect(page.locator(".dashboard")).to_be_visible()
+        require(not state.requests_for("org/current") and not state.requests_for("org/users"),
+                "non-org header Retry started org context sync")
+        state.assert_query_policy()
+        require(not errors, f"non-org header retry pageerror: {errors}")
+
+    # The gate's own Retry continues to recover the org context.
+    state = OrgMockAPI("global_admin")
+    state.fail["organization/list"] = (500, "organization list failed")
+    with org_page(browser, state) as (page, errors):
+        goto(page, "/org?org_id=2")
+        gate = page.locator(".org-context-state")
+        expect(gate).to_have_attribute("data-state", "error")
+        state.clear_fail("organization/list")
+        gate.get_by_role("button", name=t("en", "Retry"), exact=True).click()
+        wait_org_home(page, "Acme Health")
+        expect(gate).to_have_count(0)
+        state.assert_query_policy()
+        require(not errors, f"gate retry recovery pageerror: {errors}")
+    print("PASS header switcher Retry: org gate recovery, non-org isolation, gate Retry preserved", flush=True)
 
 
 # --- auth landing and deep links -------------------------------------------
@@ -2445,7 +2579,9 @@ def main():
         verify_org_member_actor(browser)
         verify_operator_auditor_and_flag_off(browser)
         verify_flag_off_self_service_tag_close(browser)
+        verify_tag_close_current_route(browser)
         verify_global_admin_switcher_and_gates(browser)
+        verify_org_switcher_retry_recovers_gate(browser)
         verify_auth_landing(browser)
         verify_tags_and_logout(browser)
         verify_org_users_flows(browser)

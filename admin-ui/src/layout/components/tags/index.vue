@@ -64,9 +64,14 @@
         const next = tags.value[tags.value.length - 1]
         if (next) {
           navigateTag(next)
-        } else {
-          void router.push(accessibleLandingRoute(principal()))
+          return
         }
+        const landing = accessibleLandingRoute(principal())
+        if (router.resolve(landing).fullPath === route.fullPath) {
+          addTag(route)
+          return
+        }
+        void router.push(landing)
       }
       const toLastTag = () => {
         const last = tags.value[tags.value.length - 1]
