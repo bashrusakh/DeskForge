@@ -363,7 +363,8 @@ it deletes `user_group_rules` referencing those groups as source or target and
 group-grantee `device_group_grants`, deletes the two groups and the
 organization row, and writes one server-observed audit entry action
 `organization_delete` at organization `0`, `ObjectId` = deleted id, context
-`deleted_groups=<n> removed_rules=<n> removed_grants=<n>`. Rejected
+`deleted_groups=<n> removed_rules=<n> removed_grants=<n>`. Success returns the
+standard envelope with `"code": 0` and `"data": null`. Rejected
 preconditions write no audit; an audit failure rolls back everything. No
 cascade delete is offered. Historical `login_logs`, `audit_conns`, `audit_files`
 and `server_audits` rows keep their original `organization_id` and remain

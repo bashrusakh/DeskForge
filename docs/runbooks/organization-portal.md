@@ -146,7 +146,7 @@ operator drill on a clean staging host before relying on a production restore.
    read -rsp 'Backup password: ' BACKUP_PASSWORD; echo
    printf '%s' "$BACKUP_PASSWORD" > .backup-password.txt
    unset BACKUP_PASSWORD
-   docker compose exec -T rustdesk /app/apimain backup \
+   docker compose exec -T -w /app rustdesk /app/apimain backup \
      --out "/app/data/backup-drill-$STAMP.zip.age" \
      --password-file /deployment/.backup-password.txt
    rm -f .backup-password.txt

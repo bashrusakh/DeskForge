@@ -336,7 +336,8 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   group-grantee device-group grants that reference those two groups, deletes the
   groups and organization row, and writes one `organization_delete`
   server-observed audit entry at organization `0` with typed counts
-  (`deleted_groups`, `removed_rules`, `removed_grants`). An audit failure rolls
+  (`deleted_groups`, `removed_rules`, `removed_grants`); success returns the
+  standard envelope with `code: 0` and `data: null`. An audit failure rolls
   back, rejected preconditions write no audit, and no cascade delete of used
   organizations exists. Historical login and audit rows keep their original
   organization id and remain visible to global staff under the existing legacy
