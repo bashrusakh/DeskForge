@@ -167,6 +167,9 @@ func defaultOrganization(db *gorm.DB) (*model.Organization, error) {
 }
 
 func validateOauthLinkedUser(db *gorm.DB, userID uint) (*model.User, error) {
+	if userID == 0 {
+		return nil, ErrOauthLoginDenied
+	}
 	var user model.User
 	if err := db.First(&user, userID).Error; err != nil {
 		return nil, ErrOauthLoginDenied

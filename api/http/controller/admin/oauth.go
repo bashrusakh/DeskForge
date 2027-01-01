@@ -95,6 +95,12 @@ func (o *Oauth) ToBind(c *gin.Context) {
 		response.Fail(c, 101, response.TranslateMsg(c, "OauthHasBindOtherUser"))
 		return
 	}
+	if service.OrganizationsFeatureEnabled() {
+		if _, err := service.AllService.UserService.ValidateOauthLinkedUser(u.Id); err != nil {
+			response.Fail(c, 101, response.TranslateMsg(c, "OauthFailed"))
+			return
+		}
+	}
 
 	err, state, verifier, nonce, url := service.AllService.OauthService.BeginAuth(f.Op)
 	if err != nil {

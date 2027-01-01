@@ -85,7 +85,18 @@ func (o *Oauth) OidcAuthQueryPre(c *gin.Context, adminResponse bool) (*model.Use
 		return nil, nil, ""
 	}
 
-	u = service.AllService.UserService.InfoById(v.UserId)
+	// Provider-backed handoffs revalidate linked-account eligibility at
+	// completion; Web SSO handoffs are authorized by their source session.
+	if service.OrganizationsFeatureEnabled() && v.Op != model.OauthTypeWebauth {
+		linked, err := service.AllService.UserService.ValidateOauthLinkedUser(v.UserId)
+		if err != nil {
+			response.Error(c, response.TranslateMsg(c, "LoginFailed"))
+			return nil, nil, ""
+		}
+		u = linked
+	} else {
+		u = service.AllService.UserService.InfoById(v.UserId)
+	}
 	if u == nil || u.Id == 0 || !service.AllService.UserService.CheckUserEnable(u) {
 		response.Error(c, response.TranslateMsg(c, "UserNotFound"))
 		return nil, nil, ""
@@ -239,7 +250,19 @@ func (o *Oauth) OauthCallback(c *gin.Context) {
 			})
 			return
 		}
-		user = service.AllService.UserService.InfoByOauthId(op, openid)
+		if service.OrganizationsFeatureEnabled() {
+			if utr := oauthService.UserThirdInfo(op, openid); utr.Id != 0 {
+				user, err = service.AllService.UserService.ValidateOauthLinkedUser(utr.UserId)
+				if err != nil {
+					c.HTML(http.StatusOK, "oauth_fail.html", gin.H{
+						"message": service.ErrOauthLoginDenied.Error(),
+					})
+					return
+				}
+			}
+		} else {
+			user = service.AllService.UserService.InfoByOauthId(op, openid)
+		}
 		if user == nil {
 			oauthConfig, err := oauthService.MetadataByOp(op)
 			if err != nil {

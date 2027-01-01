@@ -130,12 +130,13 @@ func TestStage5LoginCurrentPrincipalContext(t *testing.T) {
 		expect stage5ActorExpect
 		user   *model.User
 		token  string
+		oidc   bool
 	}{
-		{stage5ActorExpect{"org_admin", orgAdminRoutes, orgA.Id, model.OrgRoleAdmin}, orgAdmin, "stage5-token-org-admin"},
-		{stage5ActorExpect{"org_member", selfService, orgA.Id, model.OrgRoleMember}, orgMember, "stage5-token-org-member"},
-		{stage5ActorExpect{"global_admin", []string{"*"}, 0, ""}, globalAdmin, "stage5-token-global-admin"},
-		{stage5ActorExpect{"operator", model.RouteNamesForRole(model.RoleOperator), 0, ""}, operator, "stage5-token-operator"},
-		{stage5ActorExpect{"auditor", model.RouteNamesForRole(model.RoleAuditor), 0, ""}, auditor, "stage5-token-auditor"},
+		{stage5ActorExpect{"org_admin", orgAdminRoutes, orgA.Id, model.OrgRoleAdmin}, orgAdmin, "stage5-token-org-admin", true},
+		{stage5ActorExpect{"org_member", selfService, orgA.Id, model.OrgRoleMember}, orgMember, "stage5-token-org-member", true},
+		{stage5ActorExpect{"global_admin", []string{"*"}, 0, ""}, globalAdmin, "stage5-token-global-admin", false},
+		{stage5ActorExpect{"operator", model.RouteNamesForRole(model.RoleOperator), 0, ""}, operator, "stage5-token-operator", false},
+		{stage5ActorExpect{"auditor", model.RouteNamesForRole(model.RoleAuditor), 0, ""}, auditor, "stage5-token-auditor", false},
 	}
 	for i := range actors {
 		stage5SetPassword(t, h, actors[i].user, passwordHash)
@@ -158,7 +159,17 @@ func TestStage5LoginCurrentPrincipalContext(t *testing.T) {
 		service.AllService.OauthService.SetOauthCache(state, &service.OauthCacheItem{
 			UserId: actor.user.Id, Action: service.OauthActionTypeLogin,
 		}, 0)
-		stage5CheckPrincipal(t, h, actor.expect, "", "oidc", http.MethodGet, "/api/admin/oidc/auth-query?code="+state, "", nil)
+		if actor.oidc {
+			stage5CheckPrincipal(t, h, actor.expect, "", "oidc", http.MethodGet, "/api/admin/oidc/auth-query?code="+state, "", nil)
+		} else {
+			status, _, raw := h.request("", http.MethodGet, "/api/admin/oidc/auth-query?code="+state, "", nil)
+			var failed struct {
+				Error string `json:"error"`
+			}
+			if status != http.StatusBadRequest || json.Unmarshal([]byte(raw), &failed) != nil || failed.Error != "LoginFailed" {
+				t.Fatalf("%s ineligible oidc status=%d raw=%s", name, status, raw)
+			}
+		}
 
 		recovery := strings.Repeat(string(rune('a'+i)), 32)
 		stage5EnableMFA(t, h, actor.user, recovery)

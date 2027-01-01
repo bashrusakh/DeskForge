@@ -561,10 +561,11 @@ device groups, device API tokens, the device deploy/deploy-policy/CLI APIs, and
 device attribution on `peers.organization_id`) remains organization-isolated
 while the flag is on. Under the flag, OAuth existing-account email matching is
 limited to eligible self-service accounts in the lowest-id (default)
-organization: verified-email linking and existing provider-identity validation
-never search or link another organization, and an existing provider link to a
-non-default-organization account fails closed; eligible default-organization
-accounts can still be linked across providers (intentional). Legacy flag-off
+organization: verified-email linking, provider binding and existing
+provider-identity validation never search or link another organization, and an
+existing provider link to a non-default-organization account fails closed at
+both callback and OIDC completion; eligible default-organization accounts can
+still be linked across providers (intentional). Legacy flag-off
 OAuth/LDAP provisioning keeps its single-tenant global matching and lookup, and
 legacy organization-0/first-default-group assignment (`DefaultGroupId()`) remains
 flag-off-only; flag-on provisioning and organization user create/update use the

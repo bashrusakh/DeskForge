@@ -526,12 +526,14 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   organization only when its existing owner/group are absent or belong to that
   organization, and attribute their server audits to the token/deployment
   organization.
-- **Residual boundaries:** under the flag, OAuth verified-email linking and
-  existing provider-identity validation are limited to eligible self-service
-  accounts in the lowest-id (default) organization; other organizations are
-  never searched or linked, and an existing provider link to a non-default
-  organization fails closed. Default-organization accounts with eligible emails
-  can still be linked across providers (intentional). Legacy flag-off OAuth/LDAP
+- **Residual boundaries:** under the flag, OAuth verified-email linking,
+  provider binding and existing provider-identity validation are limited to
+  eligible self-service accounts in the lowest-id (default) organization; other
+  organizations are never searched or linked, an existing provider link to a
+  non-default organization fails closed at callback and OIDC completion, and
+  provider binding fails closed for ineligible accounts. Default-organization
+  accounts with eligible emails can still be linked across providers
+  (intentional). Legacy flag-off OAuth/LDAP
   provisioning keeps its single-tenant global matching and lookup, and legacy
   organization-0/first-default-group assignment (`DefaultGroupId()`) remains
   flag-off-only; flag-on provisioning and organization user create/update use

@@ -1159,6 +1159,14 @@ func (us *UserService) InfoByOauthId(op string, openId string) *model.User {
 	return u
 }
 
+// ValidateOauthLinkedUser applies the organizations-enabled provider-binding
+// eligibility policy to userID. Flag-on callers use it to fail closed with
+// ErrOauthLoginDenied for every ineligible account state without revealing
+// which check failed; flag-off flows keep the legacy lookup.
+func (us *UserService) ValidateOauthLinkedUser(userID uint) (*model.User, error) {
+	return validateOauthLinkedUser(DB, userID)
+}
+
 // RegisterByOauth resolves an OAuth login. Flag-on follows the default-org
 // decision table under database locks without a process-wide lock; flag-off
 // preserves legacy LDAP/global email linking with bounded race retries.
