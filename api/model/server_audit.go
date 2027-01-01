@@ -62,6 +62,7 @@ const (
 	ServerAuditActionOrganizationCreate  = "organization_create"
 	ServerAuditActionOrganizationUpdate  = "organization_update"
 	ServerAuditActionOrganizationDisable = "organization_disable"
+	ServerAuditActionOrganizationDelete  = "organization_delete"
 	ServerAuditActionOrganizationSelect  = "organization_select"
 	// Organization user administration. Context carries typed transitions and
 	// counts only, never searchable names, email, passwords or tokens.

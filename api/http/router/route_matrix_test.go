@@ -105,6 +105,7 @@ func TestRouteMatrixClassifiesEveryRegisteredRoute(t *testing.T) {
 				"POST /api/admin/org/users/changePwd":        routeclass.ClassOrg,
 				"GET /api/admin/organization/list":           routeclass.ClassGlobalAdmin,
 				"POST /api/admin/organization/create":        routeclass.ClassGlobalAdmin,
+				"POST /api/admin/organization/delete":        routeclass.ClassGlobalAdmin,
 				"GET /api/admin/organization/detail/:id":     routeclass.ClassGlobalAdmin,
 				"POST /api/admin/organization/update":        routeclass.ClassGlobalAdmin,
 				"POST /api/admin/organization/disable":       routeclass.ClassGlobalAdmin,
@@ -163,7 +164,7 @@ func TestRouteMatrixFlagOffOmitsStage2Routes(t *testing.T) {
 		"POST /api/admin/org/users/changePwd",
 		"GET /api/admin/organization/list", "POST /api/admin/organization/create",
 		"GET /api/admin/organization/detail/:id", "POST /api/admin/organization/update",
-		"POST /api/admin/organization/disable",
+		"POST /api/admin/organization/disable", "POST /api/admin/organization/delete",
 	} {
 		if routes[absent] {
 			t.Errorf("flag-off engine registered %s", absent)

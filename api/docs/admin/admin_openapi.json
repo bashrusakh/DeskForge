@@ -895,6 +895,14 @@
         },
         "type": "object"
       },
+      "admin.OrganizationDeleteForm": {
+        "properties": {
+          "id": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "admin.OrganizationDisableForm": {
         "properties": {
           "id": {
@@ -15541,6 +15549,75 @@
           }
         ],
         "summary": "Create an organization",
+        "tags": [
+          "ORGANIZATION"
+        ]
+      }
+    },
+    "/admin/organization/delete": {
+      "post": {
+        "description": "Global administrator only. Permanently deletes a disabled organization that has no self-service users, peers, device groups, device API tokens or device deployments and only its provisioned default/share user groups. The lowest-id default organization cannot be deleted. Rules and grants referencing the organization's groups are removed in the same transaction and one organization_delete audit entry with organization 0 is recorded; historical login and audit rows are retained.",
+        "operationId": "AdminOrganizationDelete",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/admin.OrganizationDeleteForm"
+              }
+            }
+          },
+          "description": "Organization delete payload",
+          "required": true,
+          "x-originalParamName": "body"
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/response.Response"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          }
+        ],
+        "summary": "Delete a disabled unused organization",
         "tags": [
           "ORGANIZATION"
         ]

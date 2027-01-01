@@ -566,6 +566,7 @@ func OrganizationBind(rg *gin.RouterGroup) {
 	aR.GET("/detail/:id", cont.Detail)
 	aR.POST("/update", cont.Update)
 	aR.POST("/disable", cont.Disable)
+	aR.POST("/delete", cont.Delete)
 }
 
 // OrgPortalBind exposes the organization portal. OrgGuard resolves the

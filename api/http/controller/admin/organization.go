@@ -28,7 +28,10 @@ func failOrganizationOperation(c *gin.Context, err error) {
 		errors.Is(err, service.ErrOrganizationNameTooLong),
 		errors.Is(err, service.ErrOrganizationSeatLimitInvalid),
 		errors.Is(err, service.ErrOrganizationStatusInvalid),
-		errors.Is(err, service.ErrOrganizationNoUpdate):
+		errors.Is(err, service.ErrOrganizationNoUpdate),
+		errors.Is(err, service.ErrOrganizationDeleteEnabled),
+		errors.Is(err, service.ErrOrganizationDeleteDefault),
+		errors.Is(err, service.ErrOrganizationNotEmpty):
 		response.Fail(c, 101, err.Error())
 	case errors.Is(err, service.ErrOrgContextDenied),
 		errors.Is(err, service.ErrOrgPermissionDenied),
@@ -239,6 +242,32 @@ func (ct *Organization) Disable(c *gin.Context) {
 		return
 	}
 	response.Success(c, org)
+}
+
+// Delete
+// @Tags ORGANIZATION
+// @Summary Delete a disabled unused organization
+// @Description Global administrator only. Permanently deletes a disabled organization that has no self-service users, peers, device groups, device API tokens or device deployments and only its provisioned default/share user groups. The lowest-id default organization cannot be deleted. Rules and grants referencing the organization's groups are removed in the same transaction and one organization_delete audit entry with organization 0 is recorded; historical login and audit rows are retained.
+// @Accept json
+// @Produce json
+// @Param body body admin.OrganizationDeleteForm true "Organization delete payload"
+// @Success 200 {object} response.Response
+// @Failure 400 {object} response.Response
+// @Failure 403 {object} response.Response
+// @Failure 500 {object} response.Response
+// @Router /admin/organization/delete [post]
+// @Security token
+func (ct *Organization) Delete(c *gin.Context) {
+	f := &admin.OrganizationDeleteForm{}
+	if err := c.ShouldBindJSON(f); err != nil {
+		response.Fail(c, 101, response.TranslateMsg(c, "ParamsError")+err.Error())
+		return
+	}
+	if err := service.DeleteOrganizationAudited(service.DB, service.AllService.UserService.CurUser(c), f.Id); err != nil {
+		failOrganizationOperation(c, err)
+		return
+	}
+	response.Success(c, nil)
 }
 
 // Current

@@ -303,6 +303,7 @@ func buildRouteRules() map[string]Class {
 		"POST /api/admin/oauth/delete",
 		"POST /api/admin/oauth/update",
 		"POST /api/admin/organization/create",
+		"POST /api/admin/organization/delete",
 		"POST /api/admin/organization/disable",
 		"POST /api/admin/organization/update",
 		"POST /api/admin/peer/assign",

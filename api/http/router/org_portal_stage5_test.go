@@ -283,6 +283,7 @@ func TestOrgPortalStage5NonOpenedSurfacesAndLegacyRoutes(t *testing.T) {
 		{http.MethodPost, "/api/admin/organization/create", `{"name":"nope"}`},
 		{http.MethodPost, "/api/admin/organization/update", `{"id":1,"name":"nope"}`},
 		{http.MethodPost, "/api/admin/organization/disable", `{"id":1}`},
+		{http.MethodPost, "/api/admin/organization/delete", `{"id":1}`},
 		{http.MethodGet, "/api/admin/license/status", ""},
 		{http.MethodPost, "/api/admin/license/import", `{}`},
 		{http.MethodPost, "/api/admin/license/profile", `{}`},

@@ -19,6 +19,10 @@ type OrganizationDisableForm struct {
 	Id uint `json:"id"`
 }
 
+type OrganizationDeleteForm struct {
+	Id uint `json:"id"`
+}
+
 type OrganizationQuery struct {
 	PageQuery
 }
