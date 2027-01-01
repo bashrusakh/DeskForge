@@ -32,6 +32,9 @@ func (s *ProductSettings) Change(userID uint, token, ip, name string, value json
 	if !ok {
 		return ErrProductSettingInvalid
 	}
+	if !organizationMFASettingEnabled(name) {
+		return ErrProductSettingInvalid
+	}
 	if s.isLocked(f) {
 		return ErrProductSettingLocked
 	}
@@ -54,15 +57,19 @@ func (s *ProductSettings) Change(userID uint, token, ip, name string, value json
 		}
 		// Check the resulting MFA policy before saving or resetting it. An
 		// enrollment-required policy cannot work without the encryption key.
-		if name == "app.require-admin-mfa" {
+		if name == "app.require-admin-mfa" || name == "app.require-org-admin-mfa" {
 			candidate := s.base
 			if !reset {
 				if err := f.set(&candidate, value); err != nil {
 					return ErrProductSettingInvalid
 				}
 			}
-			if candidate.App.RequireAdminMFA && !utils.HasSecretEncryptionKey() {
-				return fmt.Errorf("%w: administrator MFA requires SECRET_ENCRYPTION_KEY", ErrProductSettingInvalid)
+			required, message := candidate.App.RequireAdminMFA, "administrator MFA requires SECRET_ENCRYPTION_KEY"
+			if name == "app.require-org-admin-mfa" {
+				required, message = candidate.App.RequireOrgAdminMFA, "organization administrator MFA requires SECRET_ENCRYPTION_KEY"
+			}
+			if required && !utils.HasSecretEncryptionKey() {
+				return fmt.Errorf("%w: %s", ErrProductSettingInvalid, message)
 			}
 		}
 		action := "save"
@@ -81,7 +88,9 @@ func (s *ProductSettings) Change(userID uint, token, ip, name string, value json
 		// Saved overrides are used at every API startup, not only after an
 		// explicit apply. Never commit a configuration that cannot start.
 		desired, sources, _, err := s.resolveWithDB(tx)
-		if err != nil { return err }
+		if err != nil {
+			return err
+		}
 		if err := validateProductConnection(desired, sources); err != nil {
 			return fmt.Errorf("%w: %v", ErrProductSettingInvalid, err)
 		}

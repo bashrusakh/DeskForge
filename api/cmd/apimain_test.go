@@ -669,30 +669,42 @@ func ptr[T any](value T) *T {
 }
 
 func TestMFAPolicyStartupLog(t *testing.T) {
-	oldLogger, oldPolicy := global.Logger, global.Config.App.RequireAdminMFA
+	oldLogger := global.Logger
+	oldApp := global.Config.App
 	t.Cleanup(func() {
-		global.Logger, global.Config.App.RequireAdminMFA = oldLogger, oldPolicy
+		global.Logger = oldLogger
+		global.Config.App.RequireAdminMFA = oldApp.RequireAdminMFA
+		global.Config.App.OrganizationsEnabled = oldApp.OrganizationsEnabled
+		global.Config.App.RequireOrgAdminMFA = oldApp.RequireOrgAdminMFA
 	})
 	for _, tc := range []struct {
 		name          string
-		required      bool
+		adminRequired bool
+		orgEnabled    bool
+		orgRequired   bool
 		key           string
-		policyWarning bool
+		adminWarning  bool
+		orgWarning    bool
 		keyWarning    bool
 	}{
-		{"fresh default", false, "", true, true},
-		{"optional with key", false, "test-secret", true, false},
-		{"required with key", true, "test-secret", false, false},
-		{"required without key", true, "", false, true},
+		{"fresh default", false, false, false, "", true, false, true},
+		{"optional with key", false, false, false, "test-secret", true, false, false},
+		{"required with key", true, false, false, "test-secret", false, false, false},
+		{"required without key", true, false, false, "", false, false, true},
+		{"org enabled policy off", true, true, false, "test-secret", false, true, false},
+		{"org enabled policy on", true, true, true, "test-secret", false, false, false},
+		{"org enabled policy on without key", true, true, true, "", false, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("SECRET_ENCRYPTION_KEY", tc.key)
 			var output bytes.Buffer
 			global.Logger = slog.New(slog.NewTextHandler(&output, &slog.HandlerOptions{Level: slog.LevelDebug}))
-			global.Config.App.RequireAdminMFA = tc.required
+			global.Config.App.RequireAdminMFA = tc.adminRequired
+			global.Config.App.OrganizationsEnabled = tc.orgEnabled
+			global.Config.App.RequireOrgAdminMFA = tc.orgRequired
 			logMFAPolicy()
 			got := output.String()
-			if tc.policyWarning {
+			if tc.adminWarning {
 				lines := strings.Split(strings.TrimSpace(got), "\n")
 				want := []string{
 					"SECURITY WARNING: ADMINISTRATOR 2FA ENFORCEMENT IS DISABLED",
@@ -709,7 +721,10 @@ func TestMFAPolicyStartupLog(t *testing.T) {
 				}
 			}
 			wantWarnings := 0
-			if tc.policyWarning {
+			if tc.adminWarning {
+				wantWarnings += 3
+			}
+			if tc.orgWarning {
 				wantWarnings += 3
 			}
 			if tc.keyWarning {
@@ -718,10 +733,11 @@ func TestMFAPolicyStartupLog(t *testing.T) {
 			if strings.Count(got, "level=WARN") != wantWarnings || strings.Contains(got, `\n`) {
 				t.Fatal("unexpected warning count or escaped line break")
 			}
-			if strings.Contains(got, "SECURITY WARNING: ADMINISTRATOR 2FA ENFORCEMENT IS DISABLED") != tc.policyWarning ||
-				strings.Contains(got, "ACTION REQUIRED:") != tc.policyWarning ||
+			if strings.Contains(got, "SECURITY WARNING: ADMINISTRATOR 2FA ENFORCEMENT IS DISABLED") != tc.adminWarning ||
+				strings.Contains(got, "SECURITY WARNING: ORGANIZATION ADMINISTRATOR 2FA ENFORCEMENT IS DISABLED") != tc.orgWarning ||
 				strings.Contains(got, "SECRET_ENCRYPTION_KEY is not configured") != tc.keyWarning ||
-				strings.Contains(got, "Administrator 2FA enforcement enabled") != tc.required ||
+				strings.Contains(got, "Administrator 2FA enforcement enabled") != tc.adminRequired ||
+				strings.Contains(got, "Organization administrator 2FA enforcement enabled") != (tc.orgEnabled && tc.orgRequired) ||
 				strings.Contains(got, "test-secret") {
 				t.Fatal("incorrect startup security posture log (values withheld)")
 			}

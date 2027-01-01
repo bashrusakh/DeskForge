@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -11,10 +12,23 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"rustdesk-server/api/config"
+	"rustdesk-server/api/global"
 	"rustdesk-server/api/lib/jwt"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/utils"
 )
+
+func setMFAPolicyConfig(t *testing.T, adminMFA, orgEnabled, orgMFA bool) {
+	t.Helper()
+	previousConfig, previousGlobal := Config, global.Config
+	t.Cleanup(func() { Config, global.Config = previousConfig, previousGlobal })
+	cfg := &config.Config{App: config.App{
+		TokenExpire: time.Hour, RequireAdminMFA: adminMFA,
+		OrganizationsEnabled: orgEnabled, RequireOrgAdminMFA: orgMFA,
+	}}
+	Config = cfg
+	global.Config = *cfg
+}
 
 func mfaTestAccount(t *testing.T) (*UserService, *model.User) {
 	t.Helper()
@@ -798,59 +812,222 @@ func TestRequiredMFAPolicyRoleAndConfiguration(t *testing.T) {
 	}
 }
 
-// TestRequiredMFAPolicyIsAdminOnly pins the deliberate scope of the mandatory
-// console policy: only the administrator role must enroll. Operators,
-// auditors and self-service accounts keep password-only login; extending the
-// policy to them is a separate product decision.
-func TestRequiredMFAPolicyIsAdminOnly(t *testing.T) {
+// TestRequiredMFAPolicySubjects pins the mandatory policy subject set:
+// global administrators follow require-admin-mfa; self-service organization
+// administrators follow require-org-admin-mfa only while organizations are
+// enabled. Operators, auditors, members and unknown roles stay voluntary.
+func TestRequiredMFAPolicySubjects(t *testing.T) {
 	us, u := mfaTestAccount(t)
-	// A password-only session issued before the policy applies.
-	Config.App.RequireAdminMFA = false
+	// A password-only session issued before any policy applies.
 	legacy, _, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{})
 	if err != nil || legacy == nil {
 		t.Fatalf("pre-policy login: %v", err)
 	}
-	Config.App.RequireAdminMFA = true
 	for _, tc := range []struct {
-		role     model.Role
-		required bool
+		name       string
+		role       model.Role
+		orgRole    string
+		adminMFA   bool
+		orgEnabled bool
+		orgMFA     bool
+		required   bool
 	}{
-		{model.RoleAdmin, true},
-		{model.RoleOperator, false},
-		{model.RoleAuditor, false},
-		{model.RoleSelfService, false},
-		{model.Role(""), false},
-		{model.Role("owner"), false},
+		{"admin policy on", model.RoleAdmin, "", true, false, false, true},
+		{"admin policy off", model.RoleAdmin, "org_admin", false, true, true, false},
+		{"operator", model.RoleOperator, "org_admin", true, true, true, false},
+		{"auditor", model.RoleAuditor, "org_admin", true, true, true, false},
+		{"self service no org role", model.RoleSelfService, "", true, true, true, false},
+		{"unknown role", model.Role("owner"), "org_admin", true, true, true, false},
+		{"org admin flag off", model.RoleSelfService, model.OrgRoleAdmin, false, false, true, false},
+		{"org admin policy off", model.RoleSelfService, model.OrgRoleAdmin, false, true, false, false},
+		{"org admin policy on", model.RoleSelfService, model.OrgRoleAdmin, false, true, true, true},
+		{"org member", model.RoleSelfService, model.OrgRoleMember, false, true, true, false},
+		{"org operator", model.RoleSelfService, model.OrgRoleOperator, false, true, true, false},
+		{"org auditor", model.RoleSelfService, model.OrgRoleAuditor, false, true, true, false},
+		{"unknown org role", model.RoleSelfService, "owner", false, true, true, false},
 	} {
-		t.Run(string(tc.role), func(t *testing.T) {
-			if err := DB.Model(u).Update("role", tc.role).Error; err != nil {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := DB.Model(u).Updates(map[string]any{"role": tc.role, "org_role": tc.orgRole}).Error; err != nil {
 				t.Fatal(err)
 			}
+			setMFAPolicyConfig(t, tc.adminMFA, tc.orgEnabled, tc.orgMFA)
 			account := us.InfoById(u.Id)
+			if got := us.MandatoryMFARequired(account); got != tc.required {
+				t.Fatalf("MandatoryMFARequired = %v, want %v", got, tc.required)
+			}
 			token, challenge, err := us.BeginAdminLogin(account,
 				&model.LoginLog{Client: model.LoginLogClientWebAdmin, Type: model.LoginLogTypeAccount}, nil, 0)
 			if tc.required {
 				if err != nil || token != nil || !IsMFAEnrollmentChallenge(challenge) {
-					t.Fatalf("web-admin login for %q did not require enrollment: token=%t challenge=%q err=%v",
-						tc.role, token != nil, challenge, err)
+					t.Fatalf("web-admin login did not require enrollment: token=%t challenge=%q err=%v",
+						token != nil, challenge, err)
 				}
 				if token, challenge, err := us.BeginLogin(account, &model.LoginLog{}); !errors.Is(err, ErrMFAEnrollmentRequired) || token != nil || challenge != "" {
-					t.Fatalf("native login for %q bypassed enrollment: token=%t challenge=%q err=%v",
-						tc.role, token != nil, challenge, err)
+					t.Fatalf("native login bypassed enrollment: token=%t challenge=%q err=%v",
+						token != nil, challenge, err)
 				}
 				if got, _ := us.InfoByAccessToken(legacy.Token); got.Id != 0 {
-					t.Fatalf("pre-policy session still authorized for %q", tc.role)
+					t.Fatal("pre-policy session still authorized")
 				}
 				return
 			}
 			if err != nil || token == nil || challenge != "" {
-				t.Fatalf("role %q was forced to enroll: token=%t challenge=%q err=%v",
-					tc.role, token != nil, challenge, err)
+				t.Fatalf("account was forced to enroll: token=%t challenge=%q err=%v",
+					token != nil, challenge, err)
 			}
 			if got, _ := us.InfoByAccessToken(legacy.Token); got.Id != u.Id {
-				t.Fatalf("admin-only policy blocked a %q session", tc.role)
+				t.Fatal("non-subject session was blocked")
 			}
 		})
+	}
+}
+
+func TestRequiredOrgAdminMFAEnrollmentAndDisableBlock(t *testing.T) {
+	us, u := mfaTestAccount(t)
+	if err := DB.Model(u).Updates(map[string]any{
+		"role": model.RoleSelfService, "org_role": model.OrgRoleAdmin,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	setMFAPolicyConfig(t, false, true, false)
+	legacy, _, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{})
+	if err != nil || legacy == nil || legacy.Token == "" {
+		t.Fatalf("pre-enrollment login: %v", err)
+	}
+	Config.App.RequireOrgAdminMFA = true
+	if got, _ := us.InfoByAccessToken(legacy.Token); got.Id != 0 {
+		t.Fatal("pre-policy org-admin session authorized without a factor")
+	}
+	token, challenge, err := us.BeginAdminLogin(us.InfoById(u.Id),
+		&model.LoginLog{Client: model.LoginLogClientWebAdmin, Type: model.LoginLogTypeAccount}, nil, 0)
+	if err != nil || token != nil || !IsMFAEnrollmentChallenge(challenge) {
+		t.Fatalf("org-admin enrollment challenge missing: token=%t challenge=%q err=%v", token != nil, challenge, err)
+	}
+	if token, challenge, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{}); !errors.Is(err, ErrMFAEnrollmentRequired) || token != nil || challenge != "" {
+		t.Fatalf("native login bypassed org-admin enrollment: token=%t challenge=%q err=%v", token != nil, challenge, err)
+	}
+	setup, err := us.StartRequiredMFA(challenge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := totp.GenerateCode(setup.Secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	codes, err := us.EnableRequiredMFA(challenge, setup.Proof, code)
+	if err != nil || len(codes) != 10 {
+		t.Fatalf("required org-admin setup failed: %v", err)
+	}
+	var sessions int64
+	if err := DB.Model(&model.UserToken{}).Where("user_id = ?", u.Id).Count(&sessions).Error; err != nil || sessions != 0 {
+		t.Fatalf("enrollment retained sessions: %d / %v", sessions, err)
+	}
+	_, loginChallenge, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{})
+	if err != nil || loginChallenge == "" || IsMFAEnrollmentChallenge(loginChallenge) {
+		t.Fatalf("enrolled org admin did not receive factor challenge: %v", err)
+	}
+	_, token, err = us.FinishLogin(loginChallenge, codes[0])
+	if err != nil || token == nil {
+		t.Fatalf("org-admin recovery login failed: %v", err)
+	}
+	if err := us.DisableMFA(u.Id, token.Token); !errors.Is(err, ErrMFARequiredByPolicy) {
+		t.Fatalf("org admin could disable required MFA: %v", err)
+	}
+	recovery, err := us.RegenerateRecoveryCodes(u.Id, token.Token)
+	if err != nil || len(recovery) != 10 {
+		t.Fatalf("required policy broke recovery rotation: %v", err)
+	}
+	for i := 0; i < 5; i++ {
+		_, challenge, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{})
+		if err != nil || challenge == "" {
+			t.Fatalf("lockout attempt %d challenge: %v", i, err)
+		}
+		if _, _, err := us.FinishLogin(challenge, "invalid"); err == nil {
+			t.Fatal("invalid factor accepted")
+		}
+	}
+	if token, challenge, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{}); !errors.Is(err, ErrMFABlocked) || token != nil || challenge != "" {
+		t.Fatalf("blocked org admin did not fail closed: %v", err)
+	}
+	if err := us.UnlockMFA(u.Username); err != nil {
+		t.Fatal(err)
+	}
+	if _, challenge, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{}); err != nil || challenge == "" || IsMFAEnrollmentChallenge(challenge) {
+		t.Fatalf("unlock did not restore factor login: %v", err)
+	}
+
+	other := &model.User{Username: "org-admin-no-key", Password: "password-hash", Role: model.RoleSelfService,
+		OrgRole: model.OrgRoleAdmin, Status: model.COMMON_STATUS_ENABLE}
+	if err := DB.Create(other).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SECRET_ENCRYPTION_KEY", "")
+	if token, challenge, err := us.BeginAdminLogin(other, &model.LoginLog{}, nil, 0); !errors.Is(err, ErrMFAEnrollmentUnavailable) || token != nil || challenge != "" {
+		t.Fatalf("missing encryption key failed open for org admin: %v", err)
+	}
+	if token, challenge, err := us.BeginLogin(other, &model.LoginLog{}); !errors.Is(err, ErrMFAEnrollmentRequired) || token != nil || challenge != "" {
+		t.Fatalf("native org-admin login failed open without key: %v", err)
+	}
+}
+
+func TestRequiredOrgAdminMFAExistingSessionRoleAndDisabledOrg(t *testing.T) {
+	us, u := mfaTestAccount(t)
+	if err := DB.AutoMigrate(&model.Organization{}); err != nil {
+		t.Fatal(err)
+	}
+	org := &model.Organization{Name: "Org", Status: model.OrganizationStatusEnabled}
+	if err := DB.Create(org).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := DB.Model(u).Updates(map[string]any{
+		"role": model.RoleSelfService, "org_role": model.OrgRoleAdmin,
+		"organization_id": org.Id,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	setMFAPolicyConfig(t, false, true, false)
+	token, _, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{})
+	if err != nil || token == nil {
+		t.Fatalf("pre-policy login: %v", err)
+	}
+	Config.App.RequireOrgAdminMFA = true
+	global.Config.App.RequireOrgAdminMFA = true
+	if got, _, _ := us.InfoByAccessTokenChecked(context.Background(), token.Token); got.Id != 0 {
+		t.Fatal("pre-policy org-admin token survived policy enable")
+	}
+	if err := DB.Model(u).Update("org_role", model.OrgRoleMember).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := us.InfoByAccessTokenChecked(context.Background(), token.Token); got.Id != u.Id {
+		t.Fatal("demotion from org_admin did not skip the policy")
+	}
+	if fresh, _, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{}); err != nil || fresh == nil {
+		t.Fatalf("demoted member login failed: %v", err)
+	}
+	if err := DB.Model(u).Update("org_role", model.OrgRoleAdmin).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := us.InfoByAccessTokenChecked(context.Background(), token.Token); got.Id != 0 {
+		t.Fatal("promotion to org_admin did not require enrollment")
+	}
+	if err := DB.Model(&model.Organization{}).Where("id = ?", org.Id).
+		Update("status", model.OrganizationStatusDisabled).Error; err != nil {
+		t.Fatal(err)
+	}
+	if token, challenge, err := us.BeginAdminLogin(us.InfoById(u.Id),
+		&model.LoginLog{Client: model.LoginLogClientWebAdmin, Type: model.LoginLogTypeAccount}, nil, 0); !errors.Is(err, ErrOrganizationDisabled) || token != nil || challenge != "" {
+		t.Fatalf("disabled org did not take precedence over enrollment: %v", err)
+	}
+	if token, challenge, err := us.BeginLogin(us.InfoById(u.Id), &model.LoginLog{}); !errors.Is(err, ErrOrganizationDisabled) || token != nil || challenge != "" {
+		t.Fatalf("disabled org native login = %v", err)
+	}
+	if err := DB.Model(&model.Organization{}).Where("id = ?", org.Id).
+		Update("status", model.OrganizationStatusEnabled).Error; err != nil {
+		t.Fatal(err)
+	}
+	if token, challenge, err := us.BeginAdminLogin(us.InfoById(u.Id),
+		&model.LoginLog{Client: model.LoginLogClientWebAdmin, Type: model.LoginLogTypeAccount}, nil, 0); err != nil || token != nil || !IsMFAEnrollmentChallenge(challenge) {
+		t.Fatalf("enabled org did not require org-admin enrollment: token=%t challenge=%q err=%v", token != nil, challenge, err)
 	}
 }
 

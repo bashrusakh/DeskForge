@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"rustdesk-server/api/global"
 	"rustdesk-server/api/model"
 	"rustdesk-server/api/utils"
 )
@@ -140,18 +141,20 @@ func (us *UserService) InfoByAccessTokenChecked(ctx context.Context, token strin
 		}
 		return &model.User{}, &model.UserToken{}, err
 	}
-	// Block pre-policy sessions and sessions of newly promoted, unenrolled
-	// administrators across both web and native API authentication. A disabled
-	// organization invalidates its member sessions only when the organization
-	// feature is enabled, preserving default-tenant behavior when it is off.
-	if us.AdminMFAEnrollmentRequired(u) {
-		return &model.User{}, &model.UserToken{}, nil
-	}
+	// A disabled organization invalidates its member sessions only when the
+	// organization feature is enabled, preserving default-tenant behavior when
+	// it is off. Disabled organizations also take precedence over enrollment
+	// requirements.
 	disabled, err := organizationDisabledForUser(DB.WithContext(ctx), u)
 	if err != nil {
 		return &model.User{}, &model.UserToken{}, err
 	}
 	if disabled {
+		return &model.User{}, &model.UserToken{}, nil
+	}
+	// Block pre-policy sessions and sessions of newly promoted, unenrolled
+	// administrators across both web and native API authentication.
+	if us.AdminMFAEnrollmentRequired(u) {
 		return &model.User{}, &model.UserToken{}, nil
 	}
 	return u, ut, nil
@@ -1435,6 +1438,18 @@ func (us *UserService) IsPasswordEmptyByUsername(username string) bool {
 // IsPasswordEmptyByUser пјЊ
 func (us *UserService) IsPasswordEmptyByUser(u *model.User) bool {
 	return us.IsPasswordEmptyById(u.Id)
+}
+
+// RegistrationAvailable reports whether public self-registration is open.
+// Organization mode keeps public registration closed regardless of app.register.
+func (us *UserService) RegistrationAvailable() bool {
+	if organizationsFeatureEnabled() {
+		return false
+	}
+	if Config != nil {
+		return Config.App.Register
+	}
+	return global.Config.App.Register
 }
 
 // RegisterChecked preserves the provisioning error so callers can surface

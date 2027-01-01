@@ -135,6 +135,7 @@ var doctorEnvSettings = []doctorEnvSetting{
 	{Name: "DESKFORGE_WS_PROXY", Purpose: "enables the same-origin WebSocket gateway"},
 	{Name: "RUSTDESK_API_APP_WEB_CLIENT", Purpose: "enables the browser client"},
 	{Name: "RUSTDESK_API_APP_REQUIRE_ADMIN_MFA", Purpose: "requires two-factor authentication for administrators"},
+	{Name: "RUSTDESK_API_APP_REQUIRE_ORG_ADMIN_MFA", Purpose: "requires two-factor authentication for organization administrators"},
 }
 
 // hbbsPortEnv is the launcher setting that owns HBBS's base port. HBBS derives
@@ -474,9 +475,9 @@ func (d *Doctor) observabilityChecks() []DoctorCheck {
 }
 
 // accessChecks reports the browser client, the WebSocket gateway and the
-// administrator two-factor policy.
+// administrator two-factor policies.
 func (d *Doctor) accessChecks() []DoctorCheck {
-	checks := make([]DoctorCheck, 0, 4)
+	checks := make([]DoctorCheck, 0, 6)
 	if d.cfg.App.WebClient == 0 {
 		checks = append(checks, DoctorCheck{
 			ID:       "web_client.disabled",
@@ -506,6 +507,29 @@ func (d *Doctor) accessChecks() []DoctorCheck {
 			Hint:     "Set RUSTDESK_API_APP_REQUIRE_ADMIN_MFA=true and restart the API.",
 			Source:   d.settingSource("app.require-admin-mfa"),
 		})
+	}
+	if d.cfg.App.OrganizationsEnabled {
+		source := d.settingSource("app.require-org-admin-mfa")
+		if !d.cfg.App.RequireOrgAdminMFA {
+			checks = append(checks, DoctorCheck{
+				ID:       "org_mfa.disabled",
+				Severity: DoctorSeverityWarning,
+				Title:    "Organization administrator two-factor authentication is not enforced",
+				Detail:   "An organization administrator without an enrolled factor may sign in without a second factor.",
+				Hint:     "Set RUSTDESK_API_APP_REQUIRE_ORG_ADMIN_MFA=true and restart the API.",
+				Source:   source,
+			})
+		}
+		if !d.secretKey() {
+			checks = append(checks, DoctorCheck{
+				ID:       "org_mfa.encryption_key_missing",
+				Severity: DoctorSeverityWarning,
+				Title:    "Organization administrator two-factor authentication cannot be enforced without the secret encryption key",
+				Detail:   "Required organization administrator enrollment fails closed until SECRET_ENCRYPTION_KEY is configured.",
+				Hint:     "Set SECRET_ENCRYPTION_KEY to a long random value and restart the API.",
+				Source:   source,
+			})
+		}
 	}
 	if !d.secretKey() {
 		checks = append(checks, DoctorCheck{

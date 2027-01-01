@@ -96,6 +96,10 @@ func (ct *Login) Login(c *gin.Context) {
 	}, nil, 0)
 
 	if err != nil {
+		if errors.Is(err, service.ErrOrganizationDisabled) {
+			response.Fail(c, 101, "organization is disabled")
+			return
+		}
 		if errors.Is(err, service.ErrMFAEnrollmentRequired) || errors.Is(err, service.ErrMFAEnrollmentUnavailable) {
 			response.Fail(c, 101, err.Error())
 			return
@@ -198,7 +202,7 @@ func (ct *Login) LoginOptions(c *gin.Context) {
 	}
 	response.Success(c, gin.H{
 		"ops":          ops,
-		"register":     global.Config.App.Register,
+		"register":     service.AllService.UserService.RegistrationAvailable(),
 		"need_captcha": needCaptcha,
 		"disable_pwd":  global.Config.App.DisablePwdLogin,
 		"auto_oidc":    global.Config.App.DisablePwdLogin && len(ops) == 1,

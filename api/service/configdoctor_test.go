@@ -8,8 +8,11 @@ import (
 	"strings"
 	"testing"
 
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
 	"rustdesk-server/api/config"
 	"rustdesk-server/api/global"
+	"rustdesk-server/api/model"
 )
 
 // doctorTestOptions builds a doctor with injected dependencies so the report
@@ -534,6 +537,91 @@ func TestDoctorUpdateCheckListsOnlyUnappliedIrreversibleMigrations(t *testing.T)
 	}
 	if result.Message == "" {
 		t.Fatal("no note for an unknown schema version")
+	}
+}
+
+func TestDoctorReportOrgAdminMFAPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		orgEnabled   bool
+		policy       bool
+		key          bool
+		wantDisabled bool
+		wantKey      bool
+	}{
+		{"flag off", false, false, true, false, false},
+		{"enabled policy off", true, false, true, true, false},
+		{"enabled policy on", true, true, true, false, false},
+		{"enabled key missing", true, true, false, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.Config{
+				App: config.App{WebClient: 1, RequireAdminMFA: true, OrganizationsEnabled: tc.orgEnabled, RequireOrgAdminMFA: tc.policy},
+				Jwt: config.Jwt{Key: "k"},
+			}
+			options := doctorTestOptions(t, nil, cfg)
+			options.SecretEncryptionKeyConfigured = func() bool { return tc.key }
+			report := NewDoctor(options).Report()
+			disabled, hasDisabled := doctorFinding(report, "org_mfa.disabled")
+			keyFinding, hasKey := doctorFinding(report, "org_mfa.encryption_key_missing")
+			if hasDisabled != tc.wantDisabled || hasKey != tc.wantKey {
+				t.Fatalf("org MFA findings disabled=%v key=%v, want %v/%v: %+v",
+					hasDisabled, hasKey, tc.wantDisabled, tc.wantKey, report.Features)
+			}
+			if hasDisabled {
+				if disabled.Severity != DoctorSeverityWarning || !strings.Contains(disabled.Hint, "RUSTDESK_API_APP_REQUIRE_ORG_ADMIN_MFA=true") {
+					t.Fatalf("org MFA disabled finding = %+v", disabled)
+				}
+			}
+			if hasKey && keyFinding.Severity != DoctorSeverityWarning {
+				t.Fatalf("org MFA key finding = %+v", keyFinding)
+			}
+			foundEnv := false
+			for _, entry := range report.Environment {
+				if entry.Name == "RUSTDESK_API_APP_REQUIRE_ORG_ADMIN_MFA" {
+					foundEnv = true
+				}
+			}
+			if !foundEnv {
+				t.Fatal("doctor environment report omitted RUSTDESK_API_APP_REQUIRE_ORG_ADMIN_MFA")
+			}
+		})
+	}
+
+	cfg := config.Config{
+		App: config.App{WebClient: 1, RequireAdminMFA: true, OrganizationsEnabled: true},
+		Jwt: config.Jwt{Key: "k"},
+	}
+	options := doctorTestOptions(t, nil, cfg)
+	previousConfig, previousGlobal := Config, global.Config
+	t.Cleanup(func() { Config, global.Config = previousConfig, previousGlobal })
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	if err := db.AutoMigrate(&model.ProductSetting{}); err != nil {
+		t.Fatal(err)
+	}
+	baseline := config.Config{App: config.App{OrganizationsEnabled: true}}
+	settings := NewProductSettings(db, baseline, func(string) string { return "" })
+	applied := baseline
+	if err := settings.Apply(&applied); err != nil {
+		t.Fatal(err)
+	}
+	global.Config = cfg
+	global.Config.Gin.ResourcesPath = previousGlobal.Gin.ResourcesPath
+	Config = &global.Config
+	options.ProductSettings = settings
+	report := NewDoctor(options).Report()
+	check, ok := doctorFinding(report, "org_mfa.disabled")
+	if !ok || check.Source != "default" {
+		t.Fatalf("org MFA finding source = %+v ok=%v", check, ok)
 	}
 }
 

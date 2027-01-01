@@ -95,6 +95,7 @@ func TestRunPrintsTheHumanReadableReport(t *testing.T) {
 	for _, want := range []string{
 		"DeskForge upgrade and configuration report",
 		"RUSTDESK_API_JWT_KEY",
+		"RUSTDESK_API_APP_REQUIRE_ORG_ADMIN_MFA",
 		"Summary:",
 	} {
 		if !strings.Contains(output, want) {

@@ -520,7 +520,7 @@ func (ct *User) GroupUsersForShare(c *gin.Context) {
 // @Failure 500 {object} response.Response
 // @Router /admin/user/register [post]
 func (ct *User) Register(c *gin.Context) {
-	if !global.Config.App.Register || service.OrganizationsFeatureEnabled() {
+	if !service.AllService.UserService.RegistrationAvailable() {
 		response.Fail(c, 101, response.TranslateMsg(c, "RegisterClosed"))
 		return
 	}

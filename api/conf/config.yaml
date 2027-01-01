@@ -14,6 +14,7 @@ app:
   web-sso: true #web auth sso
   disable-pwd-login: false #
   require-admin-mfa: false # true forces administrator enrollment before login
+  # require-org-admin-mfa: false # true forces org_admin enrollment; applies only while organizations-enabled is true
   download-key-ttl: 168h # custom-build download capability URL lifetime; <=0 => 7d default
   # Pre-login report budgets per client IP (token bucket refilled each minute).
   # Separate classes keep one flood from starving the other. An explicit value

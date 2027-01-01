@@ -27,9 +27,9 @@ var RuntimeProductSettings *ProductSettings
 type productField struct {
 	name, env, group string
 	standaloneLocked bool
-	secret bool
-	get func(*config.Config) any
-	set func(*config.Config, json.RawMessage) error
+	secret           bool
+	get              func(*config.Config) any
+	set              func(*config.Config, json.RawMessage) error
 }
 
 // field binds each catalog entry to one typed config field; no generic Viper
@@ -44,7 +44,9 @@ func field[T any](name, env, group string, locked bool, ptr func(*config.Config)
 				return errors.New("invalid setting value type")
 			}
 			if validate != nil {
-				if err := validate(value); err != nil { return err }
+				if err := validate(value); err != nil {
+					return err
+				}
 			}
 			*ptr(cfg) = value
 			return nil
@@ -54,7 +56,9 @@ func field[T any](name, env, group string, locked bool, ptr func(*config.Config)
 
 func intRange(minimum, maximum int) func(int) error {
 	return func(v int) error {
-		if v < minimum || v > maximum { return errors.New("setting is out of range") }
+		if v < minimum || v > maximum {
+			return errors.New("setting is out of range")
+		}
 		return nil
 	}
 }
@@ -70,13 +74,23 @@ func plainText(maximum int, optional bool) func(string) error {
 
 func endpoint(optional bool, schemes ...string) func(string) error {
 	return func(v string) error {
-		if optional && v == "" { return nil }
-		if err := plainText(1024, false)(v); err != nil { return err }
-		if strings.IndexFunc(v, unicode.IsSpace) >= 0 || strings.Contains(v, "\\") { return errors.New("invalid endpoint") }
+		if optional && v == "" {
+			return nil
+		}
+		if err := plainText(1024, false)(v); err != nil {
+			return err
+		}
+		if strings.IndexFunc(v, unicode.IsSpace) >= 0 || strings.Contains(v, "\\") {
+			return errors.New("invalid endpoint")
+		}
 		if len(schemes) == 0 {
-			if strings.Contains(v, "/") { return errors.New("expected host or host:port") }
+			if strings.Contains(v, "/") {
+				return errors.New("expected host or host:port")
+			}
 			if err := validateEndpointAddress(v); err != nil {
-				if errors.Is(err, errEndpointPort) { return errors.New("invalid endpoint port") }
+				if errors.Is(err, errEndpointPort) {
+					return errors.New("invalid endpoint port")
+				}
 				return errors.New("invalid endpoint")
 			}
 			return nil
@@ -87,10 +101,14 @@ func endpoint(optional bool, schemes ...string) func(string) error {
 		}
 		if port := u.Port(); port != "" {
 			n, err := strconv.Atoi(port)
-			if err != nil || n < 1 || n > 65535 { return errors.New("invalid endpoint port") }
+			if err != nil || n < 1 || n > 65535 {
+				return errors.New("invalid endpoint port")
+			}
 		}
 		for _, scheme := range schemes {
-			if u.Scheme == scheme { return nil }
+			if u.Scheme == scheme {
+				return nil
+			}
 		}
 		return errors.New("invalid endpoint scheme")
 	}
@@ -102,9 +120,13 @@ func sessionLifetime() productField {
 		get: func(c *config.Config) any { return c.App.TokenExpire.String() },
 		set: func(c *config.Config, raw json.RawMessage) error {
 			var value string
-			if err := json.Unmarshal(raw, &value); err != nil { return errors.New("invalid session lifetime") }
+			if err := json.Unmarshal(raw, &value); err != nil {
+				return errors.New("invalid session lifetime")
+			}
 			d, err := time.ParseDuration(value)
-			if err != nil || d < time.Minute || d > 365*24*time.Hour { return errors.New("invalid session lifetime") }
+			if err != nil || d < time.Minute || d > 365*24*time.Hour {
+				return errors.New("invalid session lifetime")
+			}
 			c.App.TokenExpire = d
 			return nil
 		},
@@ -112,13 +134,21 @@ func sessionLifetime() productField {
 }
 
 func trustedProxyList(value string) error {
-	if strings.TrimSpace(value) == "" { return nil }
+	if strings.TrimSpace(value) == "" {
+		return nil
+	}
 	for _, item := range strings.Split(value, ",") {
 		item = strings.TrimSpace(item)
-		if net.ParseIP(item) != nil { continue }
+		if net.ParseIP(item) != nil {
+			continue
+		}
 		_, network, err := net.ParseCIDR(item)
-		if err != nil { return errors.New("expected comma-separated proxy IP addresses or CIDRs") }
-		if bits, _ := network.Mask.Size(); bits == 0 { return errors.New("trusting all proxies is not allowed") }
+		if err != nil {
+			return errors.New("expected comma-separated proxy IP addresses or CIDRs")
+		}
+		if bits, _ := network.Mask.Size(); bits == 0 {
+			return errors.New("trusting all proxies is not allowed")
+		}
 	}
 	return nil
 }
@@ -150,6 +180,7 @@ var productCatalog = append([]productField{
 	field("rustdesk.ws-host", "RUSTDESK_API_RUSTDESK_WS_HOST", "connection", true, func(c *config.Config) *string { return &c.Rustdesk.WsHost }, endpoint(true, "ws", "wss")),
 	field("app.register", "RUSTDESK_API_APP_REGISTER", "security", false, func(c *config.Config) *bool { return &c.App.Register }, nil),
 	field("app.require-admin-mfa", "RUSTDESK_API_APP_REQUIRE_ADMIN_MFA", "security", false, func(c *config.Config) *bool { return &c.App.RequireAdminMFA }, nil),
+	field("app.require-org-admin-mfa", "RUSTDESK_API_APP_REQUIRE_ORG_ADMIN_MFA", "security", false, func(c *config.Config) *bool { return &c.App.RequireOrgAdminMFA }, nil),
 	field("app.captcha-threshold", "RUSTDESK_API_APP_CAPTCHA_THRESHOLD", "security", false, func(c *config.Config) *int { return &c.App.CaptchaThreshold }, intRange(-1, 1000000)),
 	field("app.ban-threshold", "RUSTDESK_API_APP_BAN_THRESHOLD", "security", false, func(c *config.Config) *int { return &c.App.BanThreshold }, intRange(0, 1000000)),
 	sessionLifetime(),
@@ -162,35 +193,35 @@ var productCatalog = append([]productField{
 }, ldapProductFields()...)
 
 type ProductSettingStatus struct {
-	Name string `json:"name"`
-	Group string `json:"group"`
-	Environment string `json:"environment"`
-	Value any `json:"value"`
-	Source string `json:"source"`
-	Fallback any `json:"fallback"`
+	Name           string `json:"name"`
+	Group          string `json:"group"`
+	Environment    string `json:"environment"`
+	Value          any    `json:"value"`
+	Source         string `json:"source"`
+	Fallback       any    `json:"fallback"`
 	FallbackSource string `json:"fallback_source"`
-	Desired any `json:"desired"`
-	DesiredSource string `json:"desired_source"`
-	Saved bool `json:"saved"`
-	Locked bool `json:"locked"`
-	Redacted bool `json:"redacted"`
-	Secret bool `json:"secret"`
-	Pending bool `json:"pending"`
+	Desired        any    `json:"desired"`
+	DesiredSource  string `json:"desired_source"`
+	Saved          bool   `json:"saved"`
+	Locked         bool   `json:"locked"`
+	Redacted       bool   `json:"redacted"`
+	Secret         bool   `json:"secret"`
+	Pending        bool   `json:"pending"`
 }
 
 // ProductSettings keeps an immutable startup baseline and active snapshot.
 // Save/Reset persist only explicit changes; no request mutates live Config.
 type ProductSettings struct {
-	db *gorm.DB
-	base config.Config
-	sources map[string]string
-	standalone bool
-	active config.Config
-	activeSources map[string]string
-	generation string
-	domain string
-	restart chan struct{}
-	mutationMu sync.Mutex
+	db               *gorm.DB
+	base             config.Config
+	sources          map[string]string
+	standalone       bool
+	active           config.Config
+	activeSources    map[string]string
+	generation       string
+	domain           string
+	restart          chan struct{}
+	mutationMu       sync.Mutex
 	restartRequested bool
 }
 
@@ -206,8 +237,12 @@ func NewProductSettings(db *gorm.DB, baseline config.Config, getenv func(string)
 	for _, f := range productCatalog {
 		s.sources[f.name] = "default"
 		// Viper's normal environment binding ignores empty variables.
-		if getenv(f.env) != "" { s.sources[f.name] = "env" }
-		if s.isLocked(f) { s.sources[f.name] = "deployment" }
+		if getenv(f.env) != "" {
+			s.sources[f.name] = "env"
+		}
+		if s.isLocked(f) {
+			s.sources[f.name] = "deployment"
+		}
 	}
 	return s
 }
@@ -231,7 +266,9 @@ func validateProductConnection(c config.Config, sources map[string]string) error
 
 func findProductField(name string) (productField, bool) {
 	for _, f := range productCatalog {
-		if f.name == name { return f, true }
+		if f.name == name {
+			return f, true
+		}
 	}
 	return productField{}, false
 }
@@ -239,6 +276,14 @@ func findProductField(name string) (productField, bool) {
 // ldapSettingName reports whether name belongs to LDAP administration.
 func ldapSettingName(name string) bool {
 	return strings.HasPrefix(name, "ldap.")
+}
+
+// organizationMFASettingEnabled reports whether name is an organization-only
+// setting that is currently exposed. The organization MFA policy exists only
+// while the organization feature is enabled, so flag-off responses and
+// mutations stay unchanged.
+func organizationMFASettingEnabled(name string) bool {
+	return name != "app.require-org-admin-mfa" || organizationsFeatureEnabled()
 }
 
 // ldapAdministrationEnabled reports whether the commercial ldap feature is
@@ -268,7 +313,9 @@ func (s *ProductSettings) resolveWithDB(db *gorm.DB) (config.Config, map[string]
 		return config.Config{}, nil, nil, fmt.Errorf("read product settings: %w", err)
 	}
 	values := make(map[string]string, len(rows))
-	for _, row := range rows { values[row.Name] = row.Value }
+	for _, row := range rows {
+		values[row.Name] = row.Value
+	}
 	resolved := s.base
 	sources := make(map[string]string, len(productCatalog))
 	for _, f := range productCatalog {
@@ -279,7 +326,9 @@ func (s *ProductSettings) resolveWithDB(db *gorm.DB) (config.Config, map[string]
 					return config.Config{}, nil, nil, fmt.Errorf("unencrypted stored product setting %s", f.name)
 				}
 				decrypted, err := utils.DecryptSecret(raw)
-				if err != nil { return config.Config{}, nil, nil, fmt.Errorf("cannot decrypt product setting %s", f.name) }
+				if err != nil {
+					return config.Config{}, nil, nil, fmt.Errorf("cannot decrypt product setting %s", f.name)
+				}
 				raw = decrypted
 			}
 			if err := f.set(&resolved, json.RawMessage(raw)); err != nil {
@@ -294,8 +343,12 @@ func (s *ProductSettings) resolveWithDB(db *gorm.DB) (config.Config, map[string]
 // Apply is a startup-only operation. No partial config is installed on failure.
 func (s *ProductSettings) Apply(cfg *config.Config) error {
 	resolved, sources, _, err := s.resolve()
-	if err != nil { return err }
-	if err := validateProductConnection(resolved, sources); err != nil { return err }
+	if err != nil {
+		return err
+	}
+	if err := validateProductConnection(resolved, sources); err != nil {
+		return err
+	}
 	*cfg = resolved
 	s.active = resolved
 	s.activeSources = sources
@@ -303,15 +356,20 @@ func (s *ProductSettings) Apply(cfg *config.Config) error {
 }
 
 func (s *ProductSettings) Status() ([]ProductSettingStatus, error) {
-	if s.activeSources == nil { return nil, errors.New("product settings not initialized") }
+	if s.activeSources == nil {
+		return nil, errors.New("product settings not initialized")
+	}
 	desired, sources, saved, err := s.resolve()
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	out := make([]ProductSettingStatus, 0, len(productCatalog))
 	for _, f := range productCatalog {
 		// LDAP administration is the commercial ldap feature; with it off the
 		// keys are neither exposed nor writable. Applied LDAP configuration is
 		// unaffected: resolve() still applies stored values for sign-in.
-		if ldapSettingName(f.name) && !ldapAdministrationEnabled() {
+		if (ldapSettingName(f.name) && !ldapAdministrationEnabled()) ||
+			!organizationMFASettingEnabled(f.name) {
 			continue
 		}
 		active, next := f.get(&s.active), f.get(&desired)
@@ -319,8 +377,12 @@ func (s *ProductSettings) Status() ([]ProductSettingStatus, error) {
 		fallback := f.get(&s.base)
 		redacted := s.redact(f)
 		pending := active != next || s.activeSources[f.name] != sources[f.name]
-		if redacted { active, next, fallback = nil, nil, nil }
-		if f.secret { active, next, fallback = active != "", next != "", fallback != "" }
+		if redacted {
+			active, next, fallback = nil, nil, nil
+		}
+		if f.secret {
+			active, next, fallback = active != "", next != "", fallback != ""
+		}
 		out = append(out, ProductSettingStatus{
 			Name: f.name, Group: f.group, Environment: f.env,
 			Value: active, Source: s.activeSources[f.name],
@@ -341,17 +403,32 @@ func (s *ProductSettings) Save(name string, value json.RawMessage) error {
 
 func (s *ProductSettings) saveWithDB(db *gorm.DB, name string, value json.RawMessage) error {
 	f, ok := findProductField(name)
-	if !ok { return errors.New("unknown product setting") }
-	if s.isLocked(f) { return errors.New("setting is deployment-managed") }
-	if err := requireLDAPAdministration(name); err != nil { return err }
+	if !ok {
+		return errors.New("unknown product setting")
+	}
+	if !organizationMFASettingEnabled(name) {
+		return errors.New("unknown product setting")
+	}
+	if s.isLocked(f) {
+		return errors.New("setting is deployment-managed")
+	}
+	if err := requireLDAPAdministration(name); err != nil {
+		return err
+	}
 	next := s.base
-	if err := f.set(&next, value); err != nil { return err }
+	if err := f.set(&next, value); err != nil {
+		return err
+	}
 	canonical, err := json.Marshal(f.get(&next))
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	stored := string(canonical)
 	if f.secret {
 		stored, err = utils.EncryptSecret(stored)
-		if err != nil { return fmt.Errorf("cannot encrypt product setting %s: %w", name, err) }
+		if err != nil {
+			return fmt.Errorf("cannot encrypt product setting %s: %w", name, err)
+		}
 	}
 	row := model.ProductSetting{Name: name, Value: stored}
 	return db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "name"}}, DoUpdates: clause.AssignmentColumns([]string{"value", "updated_at"})}).Create(&row).Error
@@ -362,7 +439,14 @@ func (s *ProductSettings) Reset(name string) error {
 	if name == "all" {
 		return s.db.Where("1 = 1").Delete(&model.ProductSetting{}).Error
 	}
-	if _, ok := findProductField(name); !ok { return errors.New("unknown product setting") }
-	if err := requireLDAPAdministration(name); err != nil { return err }
+	if _, ok := findProductField(name); !ok {
+		return errors.New("unknown product setting")
+	}
+	if !organizationMFASettingEnabled(name) {
+		return errors.New("unknown product setting")
+	}
+	if err := requireLDAPAdministration(name); err != nil {
+		return err
+	}
 	return s.db.Where("name = ?", name).Delete(&model.ProductSetting{}).Error
 }
