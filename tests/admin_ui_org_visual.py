@@ -5,10 +5,12 @@ established 1280x800 / 1920x1080 / 3440x1440 baselines, light/dark and
 en/ru/zh-CN, plus the narrow contexts, audit tabs, key dialogs/drawers,
 stage-6 organizations management, permission-driven org roles, expired-license
 layout banner, disabled-org gate, login/MFA wording and flag-on product
-settings. When DESKFORGE_VISUAL_BASE_DIST is provided, the stage-6 base bundle
-(5360b955: stage 5 merged, pre-stage-6 UI) is compared with the head bundle for
-flag-off global consumers, the flag-on global admin shell/sidebar, admin
-MyInfo/MFA warning and the login page with the same fixtures.
+settings. When DESKFORGE_VISUAL_BASE_DIST is provided, the PR base bundle
+(DESKFORGE_VISUAL_BASE_DIST) is compared with the head bundle for flag-off
+global consumers, the flag-on global admin shell/sidebar, admin MyInfo/MFA
+warning and the login page with the same fixtures. The base bundle may predate
+stage-6 organizations management (no Organizations menu) or already include the
+organization portal and Organizations management UI.
 
 Optional DESKFORGE_VISUAL_OUTPUT=<directory> saves full-page PNGs and
 geometry.json / report.json under <directory>/org. No live server access.
@@ -48,20 +50,43 @@ expect.set_options(timeout=DEFAULT_TIMEOUT)
 HEAD_SHA = "unknown"
 BASE_SHA = "5360b95562c4edc4d3a1c4bd73e1e019305ed575"
 BRANCH = "unknown"
+
+
+def base_sha_from_dist(dist_path):
+    if not dist_path:
+        return None
+    for parent in Path(dist_path).resolve().parents:
+        if (parent / ".git").exists():
+            try:
+                sha = subprocess.run(["git", "-C", str(parent), "rev-parse", "HEAD"],
+                                     capture_output=True, text=True, check=True).stdout.strip()
+            except (OSError, subprocess.CalledProcessError):
+                return None
+            return sha or None
+    return None
+
+
 try:
     HEAD_SHA = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"],
                               capture_output=True, text=True, check=True).stdout.strip()
     BRANCH = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--abbrev-ref", "HEAD"],
                             capture_output=True, text=True, check=True).stdout.strip()
-    resolved_base = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "5360b955"],
-                                   capture_output=True, text=True, check=True).stdout.strip()
-    BASE_SHA = resolved_base or BASE_SHA
 except (OSError, subprocess.CalledProcessError):
     pass
 
 HEAD_DIST = str((ROOT / "admin-ui" / "dist").resolve())
 BASE_DIST = (str(Path(os.environ["DESKFORGE_VISUAL_BASE_DIST"]).resolve())
              if os.environ.get("DESKFORGE_VISUAL_BASE_DIST") else None)
+detected_base_sha = base_sha_from_dist(BASE_DIST)
+if detected_base_sha:
+    BASE_SHA = detected_base_sha
+else:
+    try:
+        resolved_base = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "5360b955"],
+                                       capture_output=True, text=True, check=True).stdout.strip()
+        BASE_SHA = resolved_base or BASE_SHA
+    except (OSError, subprocess.CalledProcessError):
+        pass
 CHANNEL = os.environ.get("DESKFORGE_TEST_BROWSER_CHANNEL") or None
 
 LANGS = list(LOCALE_FILES)
@@ -2280,10 +2305,17 @@ def validate_flagon_shell_record(record, revision):
         require(routes.index("UserGroup") < routes.index("OrganizationList") <
                 routes.index("UserAddressBookName"),
                 f"{label}: Organizations menu placement changed {routes}")
+    elif "OrganizationList" in routes:
+        # The single-child AdminOrganizations section collapses to its
+        # OrganizationList menu item, so the menu group is not always present.
+        require(routes.index("UserGroup") < routes.index("OrganizationList") <
+                routes.index("UserAddressBookName"),
+                f"{label}: base Organizations menu placement changed {routes}")
     else:
-        require("OrganizationList" not in routes and "AdminOrganizations" not in groups,
-                f"{label}: base unexpectedly rendered Organizations menu {sidebar}")
-    mark(record, noPageOverflow=True, workspaceFill=True, flagOnOrgMenu=True)
+        require("AdminOrganizations" not in groups,
+                f"{label}: base rendered AdminOrganizations group without Organizations menu {sidebar}")
+    mark(record, noPageOverflow=True, workspaceFill=True, flagOnOrgMenu=True,
+         organizationsMenuPresent="OrganizationList" in routes)
 
 
 def run_flagon_shell_revision(browser, revision, output, report):
@@ -2304,18 +2336,19 @@ def run_flagon_shell_revision(browser, revision, output, report):
             require("OrgHome" in routes and "MenuOrganization" in groups,
                     f"flag-on shell {revision} {suffix}: org portal menu missing "
                     f"routes={routes} groups={groups}")
+            organizations_menu = "OrganizationList" in routes
             if revision == "head":
+                require(organizations_menu,
+                        f"flag-on shell head {suffix}: Organizations menu route missing {routes}")
+            if revision == "head" or organizations_menu:
                 menu = page.locator(".app-left [data-menu-route='OrganizationList']")
                 expect(menu).to_have_count(1)
                 if width > 768:
                     expect(menu).to_be_visible()
                 label = menu.evaluate("el => (el.textContent || '').replace(/\\s+/g, ' ').trim()")
                 require(label == t(lang, "Organizations"),
-                        f"flag-on shell head {suffix}: Organizations menu label "
+                        f"flag-on shell {revision} {suffix}: Organizations menu label "
                         f"{label!r} != {t(lang, 'Organizations')!r}")
-            else:
-                require("OrganizationList" not in routes,
-                        f"flag-on shell base {suffix}: Organizations menu unexpectedly present")
             if lang in ("ru", "zh-CN") and revision == "head":
                 assert_localized_ui(page, lang, f"flag-on-shell-{suffix}")
             record = record_capture(
@@ -2357,13 +2390,28 @@ def compare_flagon_shell_records(report, comparisons):
                 f"{label}: flag-on shell page overflow differs")
         base_routes = list(base["sidebar"]["routes"])
         head_routes = list(head["sidebar"]["routes"])
-        require("OrganizationList" in head_routes and
-                "OrganizationList" not in base_routes,
-                f"{label}: flag-on Organizations menu difference missing "
-                f"base={base_routes} head={head_routes}")
-        require(base_routes == [route for route in head_routes if route != "OrganizationList"],
-                f"{label}: flag-on menu route diff beyond Organizations: "
-                f"base={base_routes} head={head_routes}")
+        require("OrganizationList" in head_routes,
+                f"{label}: flag-on head Organizations menu route missing head={head_routes}")
+        base_has_organizations_menu = "OrganizationList" in base_routes
+        if base_has_organizations_menu:
+            require(base_routes == head_routes,
+                    f"{label}: flag-on menu routes differ with base Organizations menu present: "
+                    f"base={base_routes} head={head_routes}")
+            require(base_routes.index("UserGroup") < base_routes.index("OrganizationList") <
+                    base_routes.index("UserAddressBookName"),
+                    f"{label}: base flag-on Organizations menu placement changed {base_routes}")
+            intentional_difference = (
+                "none: base bundle already includes the Organizations section; menu routes match"
+            )
+        else:
+            require(base_routes == [route for route in head_routes
+                                    if route != "OrganizationList"],
+                    f"{label}: flag-on menu route diff beyond Organizations: "
+                    f"base={base_routes} head={head_routes}")
+            intentional_difference = (
+                "head adds OrganizationList (Organizations section) after "
+                "UsersAndGroups; all other menu routes and geometry match"
+            )
         require(head_routes.index("UserGroup") < head_routes.index("OrganizationList") <
                 head_routes.index("UserAddressBookName"),
                 f"{label}: flag-on Organizations menu placement changed")
@@ -2375,8 +2423,7 @@ def compare_flagon_shell_records(report, comparisons):
             "label": label,
             "horizontalDeltas": deltas,
             "mainTopDelta": round(top_delta, 2),
-            "intentionalDifference": "head adds OrganizationList (Organizations section) after "
-                                     "UsersAndGroups; all other menu routes and geometry match",
+            "intentionalDifference": intentional_difference,
             "menuRoutesEqualExceptOrganizations": True,
         })
         print(f"PASS compare flag-on shell base/head {label}", flush=True)
@@ -3293,6 +3340,134 @@ def main():
         run_stage6_feature_scenarios(browser, output, report, scenarios)
         print("PASS visual stage6 feature scenarios", flush=True)
 
+    base_shell_records = [record for record in report
+                          if record["kind"] == "global-shell" and record["revision"] == "base"]
+    if base_shell_records:
+        presence = {record["assertions"].get(
+            "organizationsMenuPresent",
+            "OrganizationList" in record["sidebar"]["routes"])
+            for record in base_shell_records}
+        require(len(presence) == 1,
+                f"base global shell records disagree on Organizations menu presence: {presence}")
+        base_has_organizations_menu = presence.pop()
+    else:
+        base_has_organizations_menu = None
+
+    if not BASE_DIST:
+        base_bundle = (
+            "not captured (DESKFORGE_VISUAL_BASE_DIST is not set; no base/head comparison)"
+        )
+    elif base_has_organizations_menu:
+        base_bundle = (
+            f"PR base bundle {BASE_SHA} (includes the organization portal and "
+            "Organizations management UI)"
+        )
+    else:
+        base_bundle = (
+            f"PR base bundle {BASE_SHA} (pre-stage-6: organization portal present, "
+            "no Organizations management UI)"
+        )
+
+    intentional_differences = []
+    if BASE_DIST and base_has_organizations_menu is False:
+        intentional_differences.append({
+            "id": "organizations-menu-section-flag-on",
+            "description": (
+                "Head adds the global Organizations section/route (OrganizationList) in the sidebar "
+                "after Users and groups and before Address Book for global admins when organizations "
+                f"are enabled. The base bundle ({BASE_SHA}) has the organization portal section only. "
+                "Workspace/content/sidebar/switcher geometry is unchanged; flag-off renders the "
+                "Organizations section in neither bundle."
+            ),
+        })
+    if not BASE_DIST:
+        stage6_description = (
+            "The stage-6 feature matrices (Organizations management list/dialogs/states, "
+            "permission-driven role controls/read-only views/role labels/assignable role select, "
+            "layout expired-license banner extension and move from Users/UserEdit, disabled-org "
+            "gate management link/help, login disabled-org inline alert, org-admin MFA "
+            "warning/MyInfo wording/login enrollment wording, and flag-on product settings row "
+            "plus org-closed registration help) are captured head-only across the full matrix and "
+            "states; no base bundle was compared in this run."
+        )
+    elif base_has_organizations_menu:
+        stage6_description = (
+            f"The base bundle ({BASE_SHA}) already includes the Organizations management UI, "
+            "so stage-6 feature surfaces are not base/head differences. The stage-6 management/"
+            "role/expired-banner/gate/login/MFA/product-settings matrices are captured head-only "
+            "across the full matrix and states; base/head comparisons cover the shared flag-off "
+            "consumers, flag-on shell, admin MFA and login."
+        )
+    else:
+        stage6_description = (
+            f"The base bundle ({BASE_SHA}) predates stage-6 surfaces: Organizations management "
+            "list/dialogs/states, permission-driven role controls/read-only views/role labels/assignable "
+            "role select, layout expired-license banner extension and move from Users/UserEdit, "
+            "disabled-org gate management link/help, login disabled-org inline alert, org-admin MFA "
+            "warning/MyInfo wording/login enrollment wording, and flag-on product settings row plus "
+            "org-closed registration help. These were verified head-only across the full matrix and "
+            "states; base/head covers the shared flag-off consumers, flag-on shell, admin MFA and login."
+        )
+    intentional_differences.append({
+        "id": "stage6-feature-surfaces-head-only",
+        "description": stage6_description,
+    })
+    if BASE_DIST:
+        flag_off_description = (
+            "Flag-off global views, server config product settings (34 rows, ProductRegistrationHelp, "
+            "no app.require-org-admin-mfa row), admin MyInfo/MFA settings and admin warning keep the "
+            "same geometry and wording in base and head; both show the existing tag strip. "
+            "Flag-off has no Organizations/org menu, switcher, badge or routes (/org/users and "
+            "/admin/organizations render 404 without org API calls)."
+        )
+    else:
+        flag_off_description = (
+            "Flag-off global views, server config product settings (34 rows, ProductRegistrationHelp, "
+            "no app.require-org-admin-mfa row), admin MyInfo/MFA settings and admin warning were "
+            "verified on head with the existing tag strip; flag-off has no Organizations/org menu, "
+            "switcher, badge or routes (/org/users and /admin/organizations render 404 without org "
+            "API calls). No base bundle was compared in this run."
+        )
+    intentional_differences.append({
+        "id": "flag-off-shared-unchanged",
+        "description": flag_off_description,
+    })
+
+    if not BASE_DIST:
+        flagon_shell_invariant = (
+            "flag-on head renders the Organizations menu route after Users and groups with "
+            "expected sidebar/workspace geometry; base/head shell comparison not run"
+        )
+    elif base_has_organizations_menu:
+        flagon_shell_invariant = (
+            "flag-on base/head both render the Organizations menu route after Users and groups "
+            "with identical menu routes/sidebar sections and matching geometry"
+        )
+    else:
+        flagon_shell_invariant = (
+            "flag-on head adds only the Organizations menu route after Users and groups; "
+            "sidebar/workspace geometry matches base"
+        )
+
+    if not BASE_DIST:
+        base_limitation = (
+            "No base bundle was compared (DESKFORGE_VISUAL_BASE_DIST not set): head captures "
+            "cover the full matrix and base/head comparisons are absent."
+        )
+    elif base_has_organizations_menu:
+        base_limitation = (
+            f"Base bundle {BASE_SHA} already includes the organization portal and Organizations "
+            "management UI: base/head comparisons cover shared flag-off global consumers, flag-on "
+            "global admin shell/sidebar, admin MyInfo/MFA warning and login page; the stage-6 "
+            "feature matrices are head-only."
+        )
+    else:
+        base_limitation = (
+            f"Base bundle {BASE_SHA} predates the Organizations management UI: base/head "
+            "comparisons cover shared flag-off global consumers, flag-on global admin shell/sidebar, "
+            "admin MyInfo/MFA warning and login page; stage-6 feature surfaces are head-only."
+        )
+
     metadata = {
         "head": {
             "sha": HEAD_SHA, "branch": BRANCH, "dist": HEAD_DIST,
@@ -3300,10 +3475,8 @@ def main():
         },
         "base": {
             "sha": BASE_SHA, "dist": BASE_DIST,
-            "bundle": (
-                "stage-6 base 5360b955 (stage 5 merged; organization portal present, "
-                "no stage-6 management/roles/MFA/registration UI)"
-            ),
+            "bundle": base_bundle,
+            "has_organizations_menu": base_has_organizations_menu,
         },
         "mock_only": True,
         "live_api": False,
@@ -3402,46 +3575,13 @@ def main():
             "ru/zh-CN UI chrome localized; no raw English UI phrases, buttons or i18n keys leaked",
             "audit has four read-only tabs, representative rows and raw fallback labels",
             "flag-off base/head render no organization/organizations menu/switcher/badge/routes",
-            "flag-on head adds only the Organizations menu route after Users and groups; sidebar/workspace geometry matches",
+            flagon_shell_invariant,
             "base/head global geometry, admin MyInfo/MFA warning and login page geometry match",
             "management list/dialogs/states, read-only role controls, expired banner, gate link, login/MFA wording and flag-on settings verified",
             "keyboard dialog focus containment/restoration and table scroll containment checked in scenarios",
             "auth landing/deep-link query, tag navigation, org context gates and expired banner assertions",
         ],
-        "intentional_differences": [
-            {
-                "id": "organizations-menu-section-flag-on",
-                "description": (
-                    "Head adds the global Organizations section/route (OrganizationList) in the sidebar "
-                    "after Users and groups and before Address Book for global admins when organizations "
-                    "are enabled. The base 5360b955 bundle has the organization portal section only. "
-                    "Workspace/content/sidebar/switcher geometry is unchanged; flag-off renders the "
-                    "Organizations section in neither bundle."
-                ),
-            },
-            {
-                "id": "stage6-feature-surfaces-head-only",
-                "description": (
-                    "The base 5360b955 bundle predates stage-6 surfaces: Organizations management "
-                    "list/dialogs/states, permission-driven role controls/read-only views/role labels/assignable "
-                    "role select, layout expired-license banner extension and move from Users/UserEdit, "
-                    "disabled-org gate management link/help, login disabled-org inline alert, org-admin MFA "
-                    "warning/MyInfo wording/login enrollment wording, and flag-on product settings row plus "
-                    "org-closed registration help. These were verified head-only across the full matrix and "
-                    "states; base/head covers the shared flag-off consumers, flag-on shell, admin MFA and login."
-                ),
-            },
-            {
-                "id": "flag-off-shared-unchanged",
-                "description": (
-                    "Flag-off global views, server config product settings (34 rows, ProductRegistrationHelp, "
-                    "no app.require-org-admin-mfa row), admin MyInfo/MFA settings and admin warning keep the "
-                    "same geometry and wording in base and head; both show the existing tag strip. "
-                    "Flag-off has no Organizations/org menu, switcher, badge or routes (/org/users and "
-                    "/admin/organizations render 404 without org API calls)."
-                ),
-            },
-        ],
+        "intentional_differences": intentional_differences,
         "localization_policy": {
             "checked": (
                 "ru/zh-CN UI chrome must not show raw English UI phrases, English action buttons "
@@ -3458,7 +3598,7 @@ def main():
             "Mock API only (Playwright route interception); no live Go/Rust services or native HBBS/HBBR.",
             "Chromium only (channel from DESKFORGE_TEST_BROWSER_CHANNEL or bundled Chromium); no WebKit/Firefox.",
             "Screenshots are full-page PNGs with geometry assertions, not pixel-diff visual baselines.",
-            "Base 5360b955 is the stage-6 base (stage 5 merged): base/head comparisons cover shared flag-off global consumers, flag-on global admin shell/sidebar, admin MyInfo/MFA warning and login page; stage-6 feature surfaces are head-only.",
+            base_limitation,
             "Global, shell, admin MFA and login base/head comparisons use representative contexts spanning all viewports, locales, themes and narrow widths, not the full cartesian product; existing visual scripts cover the full matrices for shared views.",
             "Management/list and role/expired/gate/login/MFA/product settings matrices use the full 18-cell matrix plus narrow contexts; management dialogs use the existing dialog matrix (1280 locale x theme, narrow 390/768/640 and 1920/3440 samples), not every dialog at every full-matrix cell.",
             "Management empty/error/stale/validation states are captured at 1280x800 in en/ru/zh-CN.",
