@@ -164,8 +164,30 @@ func (us *GroupService) DeleteInScope(scope Scope, id uint, operator *model.User
 
 func (us *GroupService) deleteGroup(scope Scope, id uint, orgHint uint, operator *model.User, flagOn bool) error {
 	orgID := orgHint
+	if flagOn {
+		probeQuery := DB.Model(&model.Group{}).Where("id = ?", id)
+		if !scope.Global {
+			probeQuery = probeQuery.Where("organization_id = ?", scope.OrgId)
+		}
+		var probe model.Group
+		if err := probeQuery.Limit(1).Find(&probe).Error; err != nil {
+			return err
+		}
+		if probe.Id == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		orgID = probe.OrganizationId
+	}
 	var clearedUsers, removedRules, removedGrants int64
 	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
+		if flagOn && orgID > 0 {
+			if _, err := LockOrganizationForUpdate(tx, orgID); err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return gorm.ErrRecordNotFound
+				}
+				return err
+			}
+		}
 		var target model.Group
 		if flagOn {
 			locked := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate})
