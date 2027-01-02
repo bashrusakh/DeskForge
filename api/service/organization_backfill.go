@@ -33,6 +33,7 @@ type OrganizationStartupReport struct {
 	AttributedDeviceTokens       int64
 	AttributedDeviceDeployments  int64
 	ConflictingDeviceDeployments int64
+	NormalizedGlobalStaffUsers   int64
 }
 
 func organizationColumnReady(db *gorm.DB, value any, column string) bool {
@@ -146,6 +147,27 @@ func attributeOrganizationZeroSelfServiceUsers(db *gorm.DB, defaultOrgID, defaul
 		attributed += res.RowsAffected
 	}
 	return attributed, nil
+}
+
+// normalizeGlobalStaffMembershipForStartup clears non-canonical organization
+// membership from global-staff rows while organizations are enabled, preserving
+// group_id and leaving non-global rows untouched.
+func normalizeGlobalStaffMembershipForStartup(db *gorm.DB) (int64, error) {
+	if !organizationsFeatureEnabled() {
+		return 0, nil
+	}
+	if !organizationColumnReady(db, &model.User{}, "organization_id") ||
+		!organizationColumnReady(db, &model.User{}, "org_role") {
+		return 0, nil
+	}
+	res := db.Model(&model.User{}).
+		Where("role IN ? AND (organization_id <> 0 OR org_role <> '')",
+			[]model.Role{model.RoleAdmin, model.RoleOperator, model.RoleAuditor}).
+		UpdateColumns(map[string]any{"organization_id": 0, "org_role": ""})
+	if res.Error != nil {
+		return 0, fmt.Errorf("normalize global staff organization membership: %w", res.Error)
+	}
+	return res.RowsAffected, nil
 }
 
 type peerOrganizationRow struct {
@@ -463,6 +485,11 @@ func attributeOrganizationZeroRowsForStartup(tx *gorm.DB, report *OrganizationSt
 		return err
 	}
 	report.AttributedUsers += users
+	normalized, err := normalizeGlobalStaffMembershipForStartup(tx)
+	if err != nil {
+		return err
+	}
+	report.NormalizedGlobalStaffUsers += normalized
 	tokens, deployments, conflicts, err := backfillDeviceTokenAndDeploymentOrganizations(tx, defaultOrgID)
 	if err != nil {
 		return err
@@ -529,9 +556,11 @@ func ValidateOrganizationStartup(db *gorm.DB) error {
 // PrepareOrganizationStartup runs the idempotent flag-on startup attribution
 // for legacy organization_id = 0 groups, device groups, self-service users,
 // device tokens and device deployments (peer rows are deliberately not
-// attributed at startup), then applies ValidateOrganizationStartup in the same
-// transaction. Conflicting deployments stay at 0 and are counted in the
-// report. The caller has already run EnsureIdentityKeys.
+// attributed at startup), clears non-canonical organization membership from
+// global-staff rows while preserving group_id, then applies
+// ValidateOrganizationStartup in the same transaction. Conflicting deployments
+// stay at 0 and are counted in the report. The caller has already run
+// EnsureIdentityKeys.
 func PrepareOrganizationStartup(db *gorm.DB) (*OrganizationStartupReport, error) {
 	if db == nil {
 		return nil, errors.New("organization startup: database is nil")

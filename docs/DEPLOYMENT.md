@@ -268,10 +268,13 @@ repairs canonical username/email keys (`EnsureIdentityKeys`; flag-off logs
 failures and continues, flag-on fails closed). With the flag on, startup also
 repeats the idempotent default-organization attribution for org-0 groups,
 device groups, self-service users, device tokens and deployments created
-after the 314 backfill (peer rows are never attributed at startup), logs
-conflicting deployments left at `organization_id = 0`, and fails closed when
-self-service accounts remain at organization 0, a non-empty username has no
-canonical key, or the `mutation_guards` `global` row is missing. Legacy org-0
+after the 314 backfill (peer rows are never attributed at startup), clears
+non-canonical organization membership from global-staff rows (preserving
+`group_id`) to `organization_id = 0, org_role = ''`, logs conflicting
+deployments left at `organization_id = 0` and the normalized global-staff
+count, and fails closed when self-service accounts remain at organization 0,
+a non-empty username has no canonical key, or the `mutation_guards` `global`
+row is missing. Legacy org-0
 device tokens and deployments are attributed to the default organization, with
 one exception: a legacy deployment whose `id` matches a peer belonging to a
 different organization stays at `organization_id = 0` and is denied under the
@@ -337,6 +340,7 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   than exactly one provisioned default and one share group. Global staff
   (`admin`, `operator`, `auditor`) are never organization members: while
   organizations are enabled they keep `organization_id = 0` and `org_role = ''`,
+  flag-on startup clears non-canonical legacy values (preserving `group_id`),
   and promoting a member to a global role clears those fields in the same
   transaction. In one transaction it clears every `users.group_id` referencing
   either of those two groups to `0` (regardless of role or organization,
