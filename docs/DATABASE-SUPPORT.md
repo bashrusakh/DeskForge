@@ -108,9 +108,11 @@ runtime matrix or general CRUD tests on external engines.
   global admin (`organization_id = 0, org_role = ''`, key computed) and the
   guard row. Flag-off startup repairs keys best-effort and keeps legacy org-0
   writes; flag-on startup repeats the org-0 attribution for rows created after
-  314 (never peers), logs conflicting deployments and fails closed on
-  unresolved self-service org-0 accounts, missing username keys or a missing
-  guard row (email duplicates do not fail startup). Downgrade is additive:
+  314 (never peers), clears non-canonical organization membership from
+  global-staff rows (preserving `group_id`), logs conflicting deployments and
+  the normalized count, and fails closed on unresolved self-service org-0
+  accounts, missing username keys or a missing guard row (email duplicates do
+  not fail startup). Downgrade is additive:
   older binaries write NULL keys, `email_link_eligible = false` and peer org 0;
   re-upgrade repairs username keys, keeps historical eligibility and does not
   auto-derive peer org from owner/group. Flag-on downgrade is unsafe; use

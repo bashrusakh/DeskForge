@@ -56,9 +56,11 @@ import (
 // stale keys are recomputed, and email keys apply only to eligible non-empty
 // emails; flag-off failures are logged and ignored, flag-on failures stop
 // startup. Flag-on startup repeats the default-organization attribution for
-// rows created after 314 (never peers), logs conflicting deployments and
-// fails closed on unresolved self-service org=0 accounts, missing username
-// keys or a missing mutation guard row; email duplicates do not fail startup.
+// rows created after 314 (never peers), clears non-canonical organization
+// membership from global-staff rows while preserving group_id, logs
+// conflicting deployments and normalized counts, and fails closed on
+// unresolved self-service org=0 accounts, missing username keys or a missing
+// mutation guard row; email duplicates do not fail startup.
 // Fresh installs get the default organization, its groups, the global admin
 // (organization_id = 0, org_role = empty, username_key computed) and the guard
 // row. Downgrade is additive: an older binary ignores the new columns/tables
@@ -769,6 +771,10 @@ func DatabaseAutoUpdate() error {
 		}
 		if err != nil {
 			return fmt.Errorf("organization startup: %w", err)
+		}
+		if report != nil && report.NormalizedGlobalStaffUsers > 0 && global.Logger != nil {
+			global.Logger.Info("organization startup: normalized legacy global staff accounts",
+				"count", report.NormalizedGlobalStaffUsers)
 		}
 	}
 	return nil
