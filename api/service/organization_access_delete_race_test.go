@@ -403,51 +403,14 @@ func TestGroupDeleteLocksOrganizationAgainstOutOfBandDelete(t *testing.T) {
 
 func queuedOrgMutation(t *testing.T, env *orgUsersServiceEnv, orgID uint, mutate func(*gorm.DB) error, run func() error) error {
 	t.Helper()
-	lockHeld := make(chan struct{})
-	release := make(chan struct{})
-	released := make(chan struct{})
-	go func() {
-		defer close(released)
-		if err := env.db.Transaction(func(tx *gorm.DB) error {
-			var locked model.Organization
-			if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
-				First(&locked, orgID).Error; err != nil {
-				return err
-			}
-			if err := mutate(tx); err != nil {
-				return err
-			}
-			close(lockHeld)
-			<-release
-			return nil
-		}); err != nil {
-			t.Errorf("queued organization holder: %v", err)
+	return runQueuedLocked(t, env.db, func(tx *gorm.DB) error {
+		var locked model.Organization
+		if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
+			First(&locked, orgID).Error; err != nil {
+			return err
 		}
-	}()
-	select {
-	case <-lockHeld:
-	case <-time.After(5 * time.Second):
-		t.Fatal("queued holder did not acquire the organization lock")
-	}
-	result := make(chan error, 1)
-	go func() { result <- run() }()
-	select {
-	case err := <-result:
-		close(release)
-		<-released
-		t.Fatalf("queued operation completed before the organization lock was released: %v", err)
-		return nil
-	case <-time.After(150 * time.Millisecond):
-	}
-	close(release)
-	<-released
-	select {
-	case err := <-result:
-		return err
-	case <-time.After(5 * time.Second):
-		t.Fatal("queued operation did not finish")
-		return nil
-	}
+		return mutate(tx)
+	}, run)
 }
 
 func TestQueuedAccessDeleteSerialization(t *testing.T) {
