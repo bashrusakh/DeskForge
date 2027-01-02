@@ -163,6 +163,54 @@ func TestUpdateAdminValidatesGroupGlobalStaffAndPromotion(t *testing.T) {
 	}
 }
 
+func TestUpdateAdminResolvesGroupOrganizationOutsideTransaction(t *testing.T) {
+	env := newOrgUsersMemoryEnv(t)
+	enableOrgInvariantFlag(env)
+	org := env.createOrg("Group Query Order Org", 0)
+	groups := organizationDeleteGroups(t, env.db, org.Id)
+	member := env.createUser("group-query-order", model.RoleSelfService, org.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+
+	type tracedQuery struct {
+		table  string
+		locked bool
+		inTx   bool
+	}
+	var queries []tracedQuery
+	const callbackName = "test:797_trace_group_query_order"
+	if err := env.db.Callback().Query().After("gorm:query").Register(callbackName, func(tx *gorm.DB) {
+		if tx.Statement == nil {
+			return
+		}
+		_, locked := tx.Statement.Clauses["FOR"]
+		_, inTx := tx.Statement.ConnPool.(gorm.TxCommitter)
+		queries = append(queries, tracedQuery{table: tx.Statement.Table, locked: locked, inTx: inTx})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = env.db.Callback().Query().Remove(callbackName) }()
+
+	if err := legacyAdminGroupUpdate(member.Id, groups[1].Id, "query-order"); err != nil {
+		t.Fatalf("group update: %v", err)
+	}
+	orgLockSeen := false
+	for _, q := range queries {
+		if !q.inTx {
+			continue
+		}
+		if q.table == "organizations" && q.locked {
+			orgLockSeen = true
+			continue
+		}
+		if q.table == "groups" {
+			if !orgLockSeen || !q.locked {
+				t.Fatalf("group query ran before locked organization read: %+v (all=%+v)", q, queries)
+			}
+			return
+		}
+	}
+	t.Fatal("group validation ran no locked query inside the update transaction")
+}
+
 func TestUpdateAdminValidatesGroupUnderOrganizationLock(t *testing.T) {
 	env := newOrgUsersFileEnv(t)
 	enableOrgInvariantFlag(env)

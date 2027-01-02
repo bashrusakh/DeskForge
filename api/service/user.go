@@ -807,6 +807,8 @@ func (us *UserService) UpdateAdmin(u *model.User, email, nickname, remark *strin
 // set or status, or when it writes an eligible email in organization 0. The
 // fixed lock order is global guard -> organization UPDATE (source and target
 // group organizations, ascending id) -> target group row -> target user row.
+// The target group organization is read before the transaction; the locked
+// group row revalidates its existence and organization.
 func (us *UserService) updateAccount(u *model.User, nextEmailFor func(*model.User) (string, bool), validateGroupID uint, write func(*gorm.DB, *model.User, uint) error) error {
 	if u == nil || u.Id == 0 {
 		return errors.New("invalid account")
@@ -821,6 +823,10 @@ func (us *UserService) updateAccount(u *model.User, nextEmailFor func(*model.Use
 	}
 	for attempt := 0; attempt < 3; attempt++ {
 		snapshot, err := readAccountSnapshot(u.Id)
+		if err != nil {
+			return err
+		}
+		groupOrgID, err := readGroupOrganizationForUpdate(validateGroupID)
 		if err != nil {
 			return err
 		}
@@ -840,7 +846,7 @@ func (us *UserService) updateAccount(u *model.User, nextEmailFor func(*model.Use
 				}
 				globalGuardHeld = true
 			}
-			lockedGroup, groupErr, err := lockAccountUpdateOrganizationsAndGroupTx(tx, orgID, validateGroupID)
+			lockedGroup, groupErr, err := lockAccountUpdateOrganizationsAndGroupTx(tx, orgID, validateGroupID, groupOrgID)
 			if err != nil {
 				return err
 			}
@@ -906,31 +912,37 @@ func (us *UserService) updateAccount(u *model.User, nextEmailFor func(*model.Use
 	return errMutationGuardRetry
 }
 
-// lockAccountUpdateOrganizationsAndGroupTx locks the source and target-group
-// organizations in ascending id order, then the target group row. A target
-// group validation error is returned separately so the caller can preserve
-// existing account invariant error precedence.
-func lockAccountUpdateOrganizationsAndGroupTx(tx *gorm.DB, sourceOrgID, validateGroupID uint) (*model.Group, error, error) {
-	groupOrgID := uint(0)
-	var groupErr error
-	if validateGroupID != 0 {
-		var probe model.Group
-		if err := tx.Model(&model.Group{}).Select("id", "organization_id").
-			Where("id = ?", validateGroupID).Limit(1).Find(&probe).Error; err != nil {
-			return nil, nil, err
-		}
-		if probe.Id == 0 {
-			groupErr = gorm.ErrRecordNotFound
-		} else {
-			groupOrgID = probe.OrganizationId
-		}
+// readGroupOrganizationForUpdate resolves the target group organization
+// outside the account transaction. The transaction locks any returned
+// organization and revalidates the group row with a locking current read, so
+// no non-locking read precedes organization locking on snapshot-based engines.
+func readGroupOrganizationForUpdate(groupID uint) (uint, error) {
+	if groupID == 0 {
+		return 0, nil
 	}
+	var group model.Group
+	err := DB.Select("id", "organization_id").Where("id = ?", groupID).First(&group).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return group.OrganizationId, nil
+}
+
+// lockAccountUpdateOrganizationsAndGroupTx locks the source and target-group
+// organizations in ascending id order, then revalidates and locks the target
+// group row. A target group validation error is returned separately so the
+// caller can preserve existing account invariant error precedence.
+func lockAccountUpdateOrganizationsAndGroupTx(tx *gorm.DB, sourceOrgID, validateGroupID, targetGroupOrgID uint) (*model.Group, error, error) {
+	var groupErr error
 	orgIDs := make([]uint, 0, 2)
 	if sourceOrgID > 0 {
 		orgIDs = append(orgIDs, sourceOrgID)
 	}
-	if groupOrgID > 0 && groupOrgID != sourceOrgID {
-		orgIDs = append(orgIDs, groupOrgID)
+	if validateGroupID != 0 && targetGroupOrgID > 0 && targetGroupOrgID != sourceOrgID {
+		orgIDs = append(orgIDs, targetGroupOrgID)
 	}
 	sort.Slice(orgIDs, func(i, j int) bool { return orgIDs[i] < orgIDs[j] })
 	for _, orgID := range orgIDs {
@@ -958,7 +970,7 @@ func lockAccountUpdateOrganizationsAndGroupTx(tx *gorm.DB, sourceOrgID, validate
 	if err != nil {
 		return nil, nil, err
 	}
-	if target.OrganizationId != groupOrgID {
+	if target.OrganizationId != targetGroupOrgID {
 		return nil, nil, errMutationGuardRetry
 	}
 	return &target, nil, nil
