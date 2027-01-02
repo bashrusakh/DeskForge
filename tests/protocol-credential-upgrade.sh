@@ -180,17 +180,17 @@ export DESKFORGE_TEST_POSTGRES_DSN="host=127.0.0.1 port=$pg_port user=postgres p
 export DESKFORGE_TEST_MYSQL_DSN="fixture:fixture@tcp(127.0.0.1:$my_port)/deskforge_device?charset=utf8mb4&parseTime=True&loc=UTC&tls=false"
 go test -p 1 -count=1 -v ./service -run '^(TestP6bDeviceOrganizationAcrossEngines|TestP6bDeviceConcurrencyAcrossEngines)$'
 
-# Stage 5/6 organization portal fixtures drop and recreate every table they use,
-# so they get their own disposable database and run sequentially. The stage-6
-# concurrency/expiry engine subtests must not silently skip while the script
-# provisioned both external engines.
+# Stage 5/6 organization portal, role-invariant, promotion-email and
+# access-lock fixtures drop and recreate every table they use, so they get
+# their own disposable database and run sequentially. The cross-engine subtests
+# must not silently skip while the script provisioned both external engines.
 docker exec -e PGPASSWORD=fixture "$pg" psql -h 127.0.0.1 -U postgres -d deskforge -v ON_ERROR_STOP=1 -c 'CREATE DATABASE deskforge_stage6'
 docker exec "$my" mysql -u root -pfixture -e "CREATE DATABASE deskforge_stage6; GRANT ALL PRIVILEGES ON deskforge_stage6.* TO 'fixture'@'%';"
 export DESKFORGE_TEST_POSTGRES_DSN="host=127.0.0.1 port=$pg_port user=postgres password=fixture dbname=deskforge_stage6 sslmode=disable TimeZone=UTC"
 export DESKFORGE_TEST_MYSQL_DSN="fixture:fixture@tcp(127.0.0.1:$my_port)/deskforge_stage6?charset=utf8mb4&parseTime=True&loc=UTC&tls=false"
 run_stage6_cross_engine() {
   local output status=0
-  output=$(go test -p 1 -count=1 -v ./service -run '^(TestStage5OrgPortalReadsAcrossEngines|TestStage6.*AcrossEngines)$' 2>&1) || status=$?
+  output=$(go test -p 1 -count=1 -v ./service -run '^(TestStage5OrgPortalReadsAcrossEngines|TestStage6.*AcrossEngines|TestOrganizationRole.*AcrossEngines|TestAccessCreators.*AcrossEngines)$' 2>&1) || status=$?
   printf '%s\n' "$output"
   if ((status != 0)); then
     return "$status"
