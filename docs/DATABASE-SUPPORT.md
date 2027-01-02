@@ -47,6 +47,9 @@ against disposable MySQL 8.4 (`mysql:8.4`) and PostgreSQL 16
 - account MFA login routes (`TestAccountMFALoginRoutes` on both engines);
 - OAuth provider login-option filtering of legacy reserved and invalid rows
   (`TestGetOauthProvidersFiltersLegacyRowsAcrossEngines` on both engines);
+- organization role invariants, promotion eligible-email uniqueness and
+  access-creator organization locks across SQLite, MySQL and PostgreSQL
+  (`TestOrganizationRole*AcrossEngines`, `TestAccessCreators*AcrossEngines`);
 - address-book peer identity dedupe and upsert
   (`TestAddressBookAddPeerKeepsOneRowPerIdentity`,
   `TestDatabaseAutoUpdateCollapsesDuplicateAddressBookPeers`);
