@@ -810,6 +810,11 @@ def org_groups_fixture(org_id=ORG_DEFAULT_ID):
         return [_org_group(org_id, 31, "Beta Default"), _org_group(org_id, 32, "Beta Ops")]
     if org_id == ORG_DUPLICATE_ID:
         return [_org_group(org_id, 41, "Duplicate Org Group")]
+    if org_id == ORG_DISABLED_ID:
+        return [
+            _org_group(org_id, 51, "Default Group"),
+            _org_group(org_id, 52, "Share Group", 2),
+        ]
     if org_id == ORG_EXTRA_ID:
         return [_org_group(org_id, 61, "Gamma Team")]
     return []
@@ -1305,7 +1310,10 @@ class OrgMockAPI:
             }
             self.organizations.append(created)
             self.members[new_id] = []
-            self.groups[new_id] = []
+            self.groups[new_id] = [
+                _org_group(new_id, new_id * 100 + 1, "Default Group"),
+                _org_group(new_id, new_id * 100 + 2, "Share Group", 2),
+            ]
             self.device_groups[new_id] = []
             self.peers[new_id] = []
             self.licenses[new_id] = self._license_for_org(created, "valid")
@@ -1370,8 +1378,11 @@ class OrgMockAPI:
             lowest_id = min(int(entry["id"]) for entry in self.organizations)
             if int(org["id"]) == lowest_id:
                 return self._error(route, 101, "default organization cannot be deleted")
+            groups = self.groups.get(org_id) or []
+            group_types = [group.get("type") for group in groups]
             if (self.members.get(org_id) or self.peers.get(org_id) or
-                    self.device_groups.get(org_id) or self.groups.get(org_id)):
+                    self.device_groups.get(org_id) or len(groups) != 2 or
+                    group_types.count(1) != 1 or group_types.count(2) != 1):
                 return self._error(route, 101, "organization is not empty")
             self.organizations = [entry for entry in self.organizations if int(entry["id"]) != org_id]
             for store in (self.members, self.groups, self.device_groups, self.peers, self.licenses):
