@@ -401,6 +401,10 @@ func (as *AccessService) CreateUserGroupRule(fromGroupId, toGroupId uint, operat
 		}
 		rule = model.UserGroupRule{FromGroupId: fromGroupId, ToGroupId: toGroupId}
 		if err := tx.Create(&rule).Error; err != nil {
+			// The unique index catches a stale snapshot count race.
+			if isDuplicateKeyError(err) {
+				return ErrAccessUserGroupRuleExists
+			}
 			return err
 		}
 		entry := ServerAuditEntry{
@@ -442,7 +446,9 @@ func (as *AccessService) DeleteUserGroupRule(id uint, operator *model.User) erro
 	var rule model.UserGroupRule
 	var orgID uint
 	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
-		if err := tx.Where("id = ?", id).First(&rule).Error; err != nil {
+		// Current-read lock; RowsAffected also covers engines without row locks.
+		if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
+			Where("id = ?", id).First(&rule).Error; err != nil {
 			return err
 		}
 		org, orgErr := commonUserGroupOrganization(tx, rule.FromGroupId, rule.ToGroupId)
@@ -450,8 +456,12 @@ func (as *AccessService) DeleteUserGroupRule(id uint, operator *model.User) erro
 			return orgErr
 		}
 		orgID = org
-		if err := tx.Delete(&rule).Error; err != nil {
-			return err
+		res := tx.Delete(&rule)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
 		}
 		entry := ServerAuditEntry{
 			OrganizationId: orgID,
@@ -570,6 +580,10 @@ func (as *AccessService) CreateDeviceGroupGrant(deviceGroupId uint, granteeType 
 			DeviceGroupId: deviceGroupId, GranteeType: granteeType, GranteeId: granteeId,
 		}
 		if err := tx.Create(&grant).Error; err != nil {
+			// The unique index catches a stale snapshot count race.
+			if isDuplicateKeyError(err) {
+				return ErrAccessDeviceGroupGrantExists
+			}
 			return err
 		}
 		entry := ServerAuditEntry{
@@ -612,7 +626,9 @@ func (as *AccessService) DeleteDeviceGroupGrant(id uint, operator *model.User) e
 	var grant model.DeviceGroupGrant
 	var orgID uint
 	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
-		if err := tx.Where("id = ?", id).First(&grant).Error; err != nil {
+		// Current-read lock; RowsAffected also covers engines without row locks.
+		if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
+			Where("id = ?", id).First(&grant).Error; err != nil {
 			return err
 		}
 		org, orgErr := commonDeviceGroupGrantOrganization(
@@ -622,8 +638,12 @@ func (as *AccessService) DeleteDeviceGroupGrant(id uint, operator *model.User) e
 			return orgErr
 		}
 		orgID = org
-		if err := tx.Delete(&grant).Error; err != nil {
-			return err
+		res := tx.Delete(&grant)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
 		}
 		entry := ServerAuditEntry{
 			OrganizationId: orgID,
