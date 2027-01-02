@@ -45,6 +45,8 @@ against disposable MySQL 8.4 (`mysql:8.4`) and PostgreSQL 16
   timestamp procedure on MySQL and PostgreSQL (see
   [Automated tests](#automated-tests));
 - account MFA login routes (`TestAccountMFALoginRoutes` on both engines);
+- OAuth provider login-option filtering of legacy reserved and invalid rows
+  (`TestGetOauthProvidersFiltersLegacyRowsAcrossEngines` on both engines);
 - address-book peer identity dedupe and upsert
   (`TestAddressBookAddPeerKeepsOneRowPerIdentity`,
   `TestDatabaseAutoUpdateCollapsesDuplicateAddressBookPeers`);

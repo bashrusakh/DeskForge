@@ -34,6 +34,16 @@ func ValidateOauthType(oauthType string) error {
 	}
 }
 
+func isReservedWebauthOp(op string) bool {
+	return strings.EqualFold(strings.TrimSpace(op), OauthTypeWebauth)
+}
+
+// SelectableForLogin reports whether a stored provider can be offered for login;
+// reserved or invalid legacy rows remain visible only to provider management.
+func (oa *Oauth) SelectableForLogin() bool {
+	return !isReservedWebauthOp(oa.Op) && ValidateOauthType(oa.OauthType) == nil
+}
+
 const (
 	UserEndpointGithub  string = "https://api.github.com/user"
 	UserEndpointLinuxdo string = "https://connect.linux.do/api/user"
@@ -78,7 +88,7 @@ func (oa *Oauth) decryptSecret() error {
 // Helper function to format oauth info, it's used in the update and create method
 func (oa *Oauth) FormatOauthInfo() error {
 	oauthType := strings.TrimSpace(oa.OauthType)
-	if strings.EqualFold(strings.TrimSpace(oa.Op), OauthTypeWebauth) {
+	if isReservedWebauthOp(oa.Op) {
 		return errors.New("webauth is reserved for web SSO")
 	}
 	err := ValidateOauthType(oa.OauthType)
@@ -147,7 +157,7 @@ type OidcUser struct {
 
 func (ou *OidcUser) ToOauthUser() *OauthUser {
 	var username string
-	//  PreferredUsername，， Email 
+	//  PreferredUsername，， Email
 	if ou.PreferredUsername != "" {
 		username = ou.PreferredUsername
 	} else {
@@ -197,7 +207,7 @@ func (lu *LinuxdoUser) ToOauthUser() *OauthUser {
 		Name:          lu.Name,
 		Username:      strings.ToLower(lu.Username),
 		Email:         lu.Email,
-		VerifiedEmail: true, // linux.do 
+		VerifiedEmail: true, // linux.do
 		Picture:       lu.Avatar,
 	}
 }

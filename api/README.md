@@ -1912,6 +1912,9 @@ requires a successful check that no accounts are linked to it. `webauth` is
 reserved for the Web SSO handoff op and is not an OAuth provider type; creating
 or updating a provider with `oauth_type: "webauth"` or an `op` equal to
 `webauth` (trimmed, case-insensitive) is rejected with a bounded `101` error.
+Stored provider rows with an invalid `oauth_type` or a reserved `webauth` op
+remain visible in admin provider management for cleanup but are excluded from
+login options and selectable sign-in method lists.
 
 Schema 294 adds the explicit web-share credential format (legacy hash by default).
 

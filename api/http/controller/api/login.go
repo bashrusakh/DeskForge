@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -158,7 +159,7 @@ func (l *Login) LoginOptions(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, response.ErrorResponse{Error: "failed to load providers"})
 		return
 	}
-	if global.Config.App.WebSso {
+	if global.Config.App.WebSso && !slices.Contains(ops, model.OauthTypeWebauth) {
 		ops = append(ops, model.OauthTypeWebauth)
 	}
 	var oidcItems []map[string]string
