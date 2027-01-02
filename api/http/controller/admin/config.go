@@ -81,6 +81,9 @@ func (co *Config) AppConfig(c *gin.Context) {
 // @Router /admin/config/all [get]
 // @Security token
 func (co *Config) AllConfig(c *gin.Context) {
+	// RegistrationAvailable is the single registration policy owner; it reads
+	// package configuration and does not depend on service initialization.
+	register := (&service.UserService{}).RegistrationAvailable()
 	response.Success(c, &gin.H{
 		"id_server":           global.Config.Rustdesk.IdServer,
 		"relay_server":        co.relayEndpoint(),
@@ -91,7 +94,7 @@ func (co *Config) AllConfig(c *gin.Context) {
 		"key":                 global.Config.Rustdesk.Key,
 		"ws_host":             global.Config.Rustdesk.WsHost,
 		"web_client":          global.Config.App.WebClient,
-		"register":            global.Config.App.Register,
+		"register":            register,
 		"show_swagger":        global.Config.App.ShowSwagger,
 		"token_expire":        global.Config.App.TokenExpire.String(),
 		"title":               global.Config.Admin.Title,
