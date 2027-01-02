@@ -360,11 +360,14 @@ of any match state, no device groups, no device API tokens (including revoked)
 and no device deployments, and
 its user groups must consist of exactly one provisioned default group and one
 share group (extra, missing or retyped groups reject). In the same transaction
-it deletes `user_group_rules` referencing those groups as source or target and
+it clears every `users.group_id` referencing either group to `0` (regardless of
+role or organization; unrelated group references are preserved), deletes
+`user_group_rules` referencing those groups as source or target and
 group-grantee `device_group_grants`, deletes the two groups and the
 organization row, and writes one server-observed audit entry action
 `organization_delete` at organization `0`, `ObjectId` = deleted id, context
-`deleted_groups=<n> removed_rules=<n> removed_grants=<n>`. Success returns the
+`cleared_users=<n> deleted_groups=<n> removed_rules=<n> removed_grants=<n>`.
+Success returns the
 standard envelope with `"code": 0` and `"data": null`. Rejected
 preconditions write no audit; an audit failure rolls back everything. No
 cascade delete is offered. Historical `login_logs`, `audit_conns`, `audit_files`

@@ -247,7 +247,7 @@ func (ct *Organization) Disable(c *gin.Context) {
 // Delete
 // @Tags ORGANIZATION
 // @Summary Delete a disabled unused organization
-// @Description Global administrator only. Permanently deletes a disabled organization that has no user accounts of any role or status referencing it, no peers, device groups, device API tokens or device deployments, and only its provisioned default/share user groups. The lowest-id default organization cannot be deleted. Rules and grants referencing the organization's groups are removed in the same transaction and one organization_delete audit entry with organization 0 is recorded; historical login and audit rows are retained.
+// @Description Global administrator only. Permanently deletes a disabled organization that has no user accounts of any role or status referencing it, no peers, device groups, device API tokens or device deployments, and only its provisioned default/share user groups. The lowest-id default organization cannot be deleted. In the same transaction every user row referencing either group has group_id cleared to 0, rules and grants referencing the organization's groups are removed, and one organization_delete audit entry with organization 0 is recorded; historical login and audit rows are retained.
 // @Accept json
 // @Produce json
 // @Param body body admin.OrganizationDeleteForm true "Organization delete payload"

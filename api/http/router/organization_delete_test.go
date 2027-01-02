@@ -140,7 +140,7 @@ func TestOrganizationDeleteRouteSuccessAuditAndHistoryVisibility(t *testing.T) {
 		organizationDeleteRowCount(t, h, &model.Group{}, "organization_id = ?", controlOrg.Id) != 2 {
 		t.Fatal("organization delete changed unexpected rows")
 	}
-	wantContext := "deleted_groups=2 removed_rules=1 removed_grants=1"
+	wantContext := "cleared_users=0 deleted_groups=2 removed_rules=1 removed_grants=1"
 	deleteAudits := h.auditRows(0, model.ServerAuditActionOrganizationDelete)
 	if len(deleteAudits) != 1 || deleteAudits[0].OrganizationId != 0 ||
 		deleteAudits[0].ObjectId != fmt.Sprint(target.Id) || deleteAudits[0].OperatorUserId != admin.Id ||

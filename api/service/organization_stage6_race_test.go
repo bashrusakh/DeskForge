@@ -1041,13 +1041,13 @@ func TestStage6OrgDeleteRaceAcrossEngines(t *testing.T) {
 					t.Fatal(err)
 				}
 				wantRuleAudits := int64(0)
-				wantContext := "deleted_groups=2 removed_rules=0 removed_grants=0"
+				wantContext := "cleared_users=0 deleted_groups=2 removed_rules=0 removed_grants=0"
 				if createErr == nil {
 					wantRuleAudits = 1
-					wantContext = "deleted_groups=2 removed_rules=1 removed_grants=0"
+					wantContext = "cleared_users=0 deleted_groups=2 removed_rules=1 removed_grants=0"
 				}
 				if deleteAudit.Result != model.ServerAuditResultSuccess ||
-					!strings.Contains(deleteAudit.Context, wantContext) {
+					deleteAudit.Context != wantContext {
 					t.Fatalf("delete audit = %+v, want context %q", deleteAudit, wantContext)
 				}
 				if got := orgUsersCountRows(t, db, &model.ServerAudit{},

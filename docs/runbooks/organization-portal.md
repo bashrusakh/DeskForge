@@ -123,8 +123,10 @@ lifecycle operations.
    Success check: `"code": 0`; the organization and its two groups no longer
    appear in the list or switcher; the detail endpoint returns `101` Item not
    found; the organization's group-rule and group-grant references are gone;
-   global server audit contains `organization_delete` at organization `0`
-   with context `deleted_groups=2 removed_rules=<n> removed_grants=<n>`.
+   no `users.group_id` still points at the deleted groups (matching rows were
+   cleared to `0` and counted as `cleared_users`); global server audit contains
+   `organization_delete` at organization `0` with context
+   `cleared_users=<n> deleted_groups=2 removed_rules=<n> removed_grants=<n>`.
 
    Expected bounded `101` messages: `organization id is required`,
    `default organization cannot be deleted`, `organization must be disabled
@@ -137,6 +139,40 @@ lifecycle operations.
    login logs; global auditor for login/audit/server audit). They are not
    reachable through any organization portal. No cascade delete exists for a
    used organization: use **Disable** instead.
+
+### Repair legacy dangling user group references
+
+Organization delete clears every `users.group_id` referencing the deleted
+groups. Releases before that fix could leave a `group_id` pointing at a group
+row that no longer exists; this is a non-security stale reference (ACL rules
+and grants for the deleted groups were already removed) that appears as a raw
+`#<id>` in legacy user lists and affects group-scoped client views. Startup
+does not rewrite these rows. After upgrading from an older release, take a
+fresh backup and check for dangling references with the database client for
+your engine (`sqlite3 data/api/rustdeskapi.db`, or `mysql`/`psql` against the
+configured database). The SQL uses double-quoted identifiers; on MySQL 8
+`groups` is reserved, so run
+`SET SESSION sql_mode = CONCAT(@@sql_mode, ',ANSI_QUOTES');` in the same session
+or replace `"groups"` with `` `groups` ``:
+
+```sql
+SELECT id, username, organization_id, group_id
+FROM users
+WHERE group_id <> 0
+  AND NOT EXISTS (SELECT 1 FROM "groups" WHERE "groups".id = users.group_id);
+```
+
+Clear any rows returned:
+
+```sql
+UPDATE users
+SET group_id = 0
+WHERE group_id <> 0
+  AND NOT EXISTS (SELECT 1 FROM "groups" WHERE "groups".id = users.group_id);
+```
+
+Success check: the check query returns no rows and the affected users no longer
+show a missing group. New organization deletes need no manual step.
 
 ## Backup and restore drill
 
