@@ -345,7 +345,8 @@ func (us *UserService) createUser(u *model.User, emailEligible bool) error {
 	}
 	// Quota applies only to the creation of a new account; login, updates
 	// and deletion of existing accounts are never blocked.
-	return withGlobalQuotaMutation(DB, func(tx *gorm.DB, ent Entitlements) error {
+	needsGlobalGuard := needsOrgZeroEligibleEmailGuard(u.OrganizationId, u.Email, emailEligible)
+	return withGlobalQuotaMutationWithGlobalGuard(DB, needsGlobalGuard, func(tx *gorm.DB, ent Entitlements) error {
 		if u.OrganizationId > 0 {
 			org, err := LockOrganizationForUpdate(tx, u.OrganizationId)
 			if err != nil {
@@ -623,7 +624,14 @@ func (us *UserService) updateLdapSyncedAccount(u *model.User) error {
 }
 
 func (us *UserService) updateAccountWithIdentity(u *model.User, emailEligible bool) error {
-	return us.updateAccount(u, func(tx *gorm.DB, current *model.User, orgID uint) error {
+	nextEmailFor := func(current *model.User) (string, bool) {
+		nextEmail := current.Email
+		if u.Email != "" {
+			nextEmail = u.Email
+		}
+		return nextEmail, emailEligible
+	}
+	return us.updateAccount(u, nextEmailFor, func(tx *gorm.DB, current *model.User, orgID uint) error {
 		// Generic account updates (including LDAP sync) must not overwrite
 		// concurrent authentication state or identity columns loaded in an
 		// older user snapshot.
@@ -691,11 +699,23 @@ func (us *UserService) UpdateLdapProfile(id uint, username, email, nickname stri
 	}
 	for attempt := 0; attempt < 3; attempt++ {
 		var snapshot model.User
-		if err := DB.Select("id", "organization_id").First(&snapshot, id).Error; err != nil {
+		if err := DB.Select("id", "organization_id", "email").First(&snapshot, id).Error; err != nil {
 			return err
 		}
 		orgID := snapshot.OrganizationId
+		snapshotEmail := snapshot.Email
+		if email != "" {
+			snapshotEmail = email
+		}
+		needsGlobalGuard := needsOrgZeroEligibleEmailGuard(orgID, snapshotEmail, true)
 		err := DB.Transaction(func(tx *gorm.DB) error {
+			globalGuardHeld := false
+			if needsGlobalGuard {
+				if err := LockMutationGuardGlobal(tx); err != nil {
+					return err
+				}
+				globalGuardHeld = true
+			}
 			if orgID > 0 {
 				org, err := LockOrganizationForUpdate(tx, orgID)
 				if err != nil {
@@ -715,9 +735,16 @@ func (us *UserService) UpdateLdapProfile(id uint, username, email, nickname stri
 			if current.OrganizationId != orgID {
 				return errIdentityOrganizationChanged
 			}
+			currentEmail := current.Email
+			if email != "" {
+				currentEmail = email
+			}
+			if !globalGuardHeld && needsOrgZeroEligibleEmailGuard(current.OrganizationId, currentEmail, true) {
+				return errMutationGuardRetry
+			}
 			return apply(tx, &current)
 		})
-		if errors.Is(err, errIdentityOrganizationChanged) {
+		if errors.Is(err, errIdentityOrganizationChanged) || errors.Is(err, errMutationGuardRetry) {
 			continue
 		}
 		return err
@@ -729,7 +756,14 @@ func (us *UserService) UpdateLdapProfile(id uint, username, email, nickname stri
 // Non-nil pointers allow clearing optional metadata without modifying omitted
 // fields or the existing generic account/LDAP update contract.
 func (us *UserService) UpdateAdmin(u *model.User, email, nickname, remark *string) error {
-	return us.updateAccount(u, func(tx *gorm.DB, current *model.User, orgID uint) error {
+	nextEmailFor := func(current *model.User) (string, bool) {
+		nextEmail := current.Email
+		if email != nil {
+			nextEmail = *email
+		}
+		return nextEmail, true
+	}
+	return us.updateAccount(u, nextEmailFor, func(tx *gorm.DB, current *model.User, orgID uint) error {
 		changes := struct {
 			Username string
 			Email    *string
@@ -764,10 +798,11 @@ func (us *UserService) UpdateAdmin(u *model.User, email, nickname, remark *strin
 }
 
 // Both mutation paths enforce the same locked last-active-admin invariant.
-// The global guard is taken only when the mutation changes the global
-// administrator set or status; an org-owned target locks its organization row
-// in the fixed order global guard -> organization UPDATE -> target user.
-func (us *UserService) updateAccount(u *model.User, write func(*gorm.DB, *model.User, uint) error) error {
+// The global guard is taken when the mutation changes the global administrator
+// set or status, or when it writes an eligible email in organization 0; an
+// org-owned target locks its organization row in the fixed order global guard
+// -> organization UPDATE -> target user.
+func (us *UserService) updateAccount(u *model.User, nextEmailFor func(*model.User) (string, bool), write func(*gorm.DB, *model.User, uint) error) error {
 	if u == nil || u.Id == 0 {
 		return errors.New("invalid account")
 	}
@@ -785,7 +820,12 @@ func (us *UserService) updateAccount(u *model.User, write func(*gorm.DB, *model.
 			return err
 		}
 		nextRole, nextStatus := us.accountNextRoleStatus(snapshot, u)
+		destinationOrgID := accountDestinationOrgID(snapshot.OrganizationId, nextRole)
 		needsGlobalGuard := us.adminMutationAffectsGlobalInvariant(snapshot, nextRole, nextStatus)
+		if !needsGlobalGuard && nextEmailFor != nil {
+			nextEmail, emailEligible := nextEmailFor(snapshot)
+			needsGlobalGuard = needsOrgZeroEligibleEmailGuard(destinationOrgID, nextEmail, emailEligible)
+		}
 		orgID := snapshot.OrganizationId
 		err = DB.Transaction(func(tx *gorm.DB) error {
 			globalGuardHeld := false
@@ -810,6 +850,13 @@ func (us *UserService) updateAccount(u *model.User, write func(*gorm.DB, *model.
 			if !globalGuardHeld && us.adminMutationAffectsGlobalInvariant(current, nextRole, nextStatus) {
 				return errMutationGuardRetry
 			}
+			destinationOrgID = accountDestinationOrgID(current.OrganizationId, nextRole)
+			if !globalGuardHeld && nextEmailFor != nil {
+				nextEmail, emailEligible := nextEmailFor(current)
+				if needsOrgZeroEligibleEmailGuard(destinationOrgID, nextEmail, emailEligible) {
+					return errMutationGuardRetry
+				}
+			}
 			if current.OrganizationId > 0 && (!orgGuardHeld || current.OrganizationId != orgID) {
 				return errMutationGuardRetry
 			}
@@ -829,12 +876,6 @@ func (us *UserService) updateAccount(u *model.User, write func(*gorm.DB, *model.
 			}
 			if err := us.checkRoleTransition(current, counts, nextRole, nextStatus); err != nil {
 				return err
-			}
-			// Global staff membership is normalized into organization 0 below,
-			// so identity writes must satisfy that destination's constraints.
-			destinationOrgID := current.OrganizationId
-			if organizationsFeatureEnabled() && isGlobalStaffRole(nextRole) {
-				destinationOrgID = 0
 			}
 			if err := write(tx, current, destinationOrgID); err != nil {
 				return err
@@ -1550,10 +1591,17 @@ type adminCounts struct {
 
 func readAccountSnapshot(id uint) (*model.User, error) {
 	var snapshot model.User
-	if err := DB.Select("id", "organization_id", "role", "status").First(&snapshot, id).Error; err != nil {
+	if err := DB.Select("id", "organization_id", "email", "role", "status").First(&snapshot, id).Error; err != nil {
 		return nil, err
 	}
 	return &snapshot, nil
+}
+
+func accountDestinationOrgID(orgID uint, role model.Role) uint {
+	if organizationsFeatureEnabled() && isGlobalStaffRole(role) {
+		return 0
+	}
+	return orgID
 }
 
 func lockAccountTx(tx *gorm.DB, id uint) (*model.User, error) {

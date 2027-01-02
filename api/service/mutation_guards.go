@@ -107,6 +107,14 @@ func evaluateMutationEntitlementsTx(tx *gorm.DB, checksGlobalQuota, globalGuardH
 // evaluated inside the transaction after the guard and before fn, so the
 // expired-license gate and quota counts share the guarded snapshot.
 func withGlobalQuotaMutation(db *gorm.DB, fn func(tx *gorm.DB, ent Entitlements) error) error {
+	return withGlobalQuotaMutationWithGlobalGuard(db, false, fn)
+}
+
+// withGlobalQuotaMutationWithGlobalGuard also takes the global guard when
+// forceGlobalGuard is set, for unenforced writers that share another global
+// invariant. The guard is acquired before entitlement evaluation so any
+// consistent-read snapshot is created after the shared lock is held.
+func withGlobalQuotaMutationWithGlobalGuard(db *gorm.DB, forceGlobalGuard bool, fn func(tx *gorm.DB, ent Entitlements) error) error {
 	if db == nil {
 		return errors.New("quota mutation: database is nil")
 	}
@@ -115,7 +123,7 @@ func withGlobalQuotaMutation(db *gorm.DB, fn func(tx *gorm.DB, ent Entitlements)
 		if err != nil {
 			return err
 		}
-		needsGuard := pre.Enforced
+		needsGuard := pre.Enforced || forceGlobalGuard
 		err = db.Transaction(func(tx *gorm.DB) error {
 			if needsGuard {
 				if err := LockMutationGuardGlobal(tx); err != nil {
