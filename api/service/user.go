@@ -563,7 +563,7 @@ func (us *UserService) UpdateProfile(id uint, nickname, email string) error {
 			if err := tx.Model(&current).Updates(map[string]any{"nickname": nickname, "email": email}).Error; err != nil {
 				return err
 			}
-			return writeIdentityKeysTx(tx, &current, nil, email, false)
+			return writeIdentityKeysTx(tx, &current, current.OrganizationId, nil, email, false)
 		})
 	}
 	for attempt := 0; attempt < 3; attempt++ {
@@ -601,7 +601,7 @@ func (us *UserService) UpdateProfile(id uint, nickname, email string) error {
 			if err := tx.Model(&current).Updates(map[string]any{"nickname": nickname, "email": email}).Error; err != nil {
 				return err
 			}
-			return writeIdentityKeysTx(tx, &current, nil, email, false)
+			return writeIdentityKeysTx(tx, &current, orgID, nil, email, false)
 		})
 		if errors.Is(err, errIdentityOrganizationChanged) {
 			continue
@@ -623,7 +623,7 @@ func (us *UserService) updateLdapSyncedAccount(u *model.User) error {
 }
 
 func (us *UserService) updateAccountWithIdentity(u *model.User, emailEligible bool) error {
-	return us.updateAccount(u, func(tx *gorm.DB, current *model.User) error {
+	return us.updateAccount(u, func(tx *gorm.DB, current *model.User, orgID uint) error {
 		// Generic account updates (including LDAP sync) must not overwrite
 		// concurrent authentication state or identity columns loaded in an
 		// older user snapshot.
@@ -645,7 +645,7 @@ func (us *UserService) updateAccountWithIdentity(u *model.User, emailEligible bo
 		if u.Email != "" {
 			nextEmail = u.Email
 		}
-		return writeIdentityKeysTx(tx, current, usernamePtr, nextEmail, emailEligible)
+		return writeIdentityKeysTx(tx, current, orgID, usernamePtr, nextEmail, emailEligible)
 	})
 }
 
@@ -678,7 +678,7 @@ func (us *UserService) UpdateLdapProfile(id uint, username, email, nickname stri
 		if email != "" {
 			nextEmail = email
 		}
-		return writeIdentityKeysTx(tx, current, usernamePtr, nextEmail, true)
+		return writeIdentityKeysTx(tx, current, current.OrganizationId, usernamePtr, nextEmail, true)
 	}
 	if !organizationsFeatureEnabled() {
 		return DB.Transaction(func(tx *gorm.DB) error {
@@ -729,7 +729,7 @@ func (us *UserService) UpdateLdapProfile(id uint, username, email, nickname stri
 // Non-nil pointers allow clearing optional metadata without modifying omitted
 // fields or the existing generic account/LDAP update contract.
 func (us *UserService) UpdateAdmin(u *model.User, email, nickname, remark *string) error {
-	return us.updateAccount(u, func(tx *gorm.DB, current *model.User) error {
+	return us.updateAccount(u, func(tx *gorm.DB, current *model.User, orgID uint) error {
 		changes := struct {
 			Username string
 			Email    *string
@@ -759,7 +759,7 @@ func (us *UserService) UpdateAdmin(u *model.User, email, nickname, remark *strin
 		if email != nil {
 			nextEmail = *email
 		}
-		return writeIdentityKeysTx(tx, current, usernamePtr, nextEmail, true)
+		return writeIdentityKeysTx(tx, current, orgID, usernamePtr, nextEmail, true)
 	})
 }
 
@@ -767,7 +767,7 @@ func (us *UserService) UpdateAdmin(u *model.User, email, nickname, remark *strin
 // The global guard is taken only when the mutation changes the global
 // administrator set or status; an org-owned target locks its organization row
 // in the fixed order global guard -> organization UPDATE -> target user.
-func (us *UserService) updateAccount(u *model.User, write func(*gorm.DB, *model.User) error) error {
+func (us *UserService) updateAccount(u *model.User, write func(*gorm.DB, *model.User, uint) error) error {
 	if u == nil || u.Id == 0 {
 		return errors.New("invalid account")
 	}
@@ -830,7 +830,13 @@ func (us *UserService) updateAccount(u *model.User, write func(*gorm.DB, *model.
 			if err := us.checkRoleTransition(current, counts, nextRole, nextStatus); err != nil {
 				return err
 			}
-			if err := write(tx, current); err != nil {
+			// Global staff membership is normalized into organization 0 below,
+			// so identity writes must satisfy that destination's constraints.
+			destinationOrgID := current.OrganizationId
+			if organizationsFeatureEnabled() && isGlobalStaffRole(nextRole) {
+				destinationOrgID = 0
+			}
+			if err := write(tx, current, destinationOrgID); err != nil {
 				return err
 			}
 			return normalizeAccountOrganizationTx(tx, current.Id, nextRole)
@@ -1349,7 +1355,7 @@ func (us *UserService) registerByOauthLegacy(oauthUser *model.OauthUser, op stri
 						return err
 					}
 					if oauthUser.VerifiedEmail {
-						return writeIdentityKeysTx(tx, user, nil, user.Email, true)
+						return writeIdentityKeysTx(tx, user, user.OrganizationId, nil, user.Email, true)
 					}
 					return nil
 				})
