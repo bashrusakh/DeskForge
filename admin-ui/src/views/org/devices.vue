@@ -692,11 +692,7 @@
         },
       ).catch(() => false)
       if (!confirmed) return
-      const res = await orgPeerStatus(payload, { skipErrorMessage: true, skipAuthRedirect: true })
-      if (res?.code !== 0) {
-        ElMessage.error(T(ORG_ERROR_FALLBACK))
-        return
-      }
+      await orgPeerStatus(payload, { skipErrorMessage: true, skipAuthRedirect: true })
       ElMessage.success(T(status === PEER_STATUS_DISABLED ? 'PeerDisabled' : 'PeerEnabled'))
       orgStore.invalidateMutationCaches()
       await getList()
@@ -797,10 +793,6 @@
     assignDialog.submitting = true
     try {
       const res = await orgPeerAssign(body, { skipErrorMessage: true, skipAuthRedirect: true })
-      if (res?.code !== 0) {
-        assignDialog.errorKey = ORG_ERROR_FALLBACK
-        return
-      }
       assignDialog.visible = false
       orgStore.invalidateMutationCaches()
       await getList()
@@ -845,10 +837,6 @@
     deleteDialog.submitting = true
     try {
       const res = await orgPeerDelete(payload, { skipErrorMessage: true, skipAuthRedirect: true })
-      if (res?.code !== 0) {
-        deleteDialog.errorKey = ORG_ERROR_FALLBACK
-        return
-      }
       deleteDialog.visible = false
       const outcome = res.data
       ElMessage[outcome?.result === 'deleted' ? 'success' : 'warning'](

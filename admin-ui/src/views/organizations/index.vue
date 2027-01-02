@@ -590,10 +590,6 @@
         pendingId = id
         pendingRowIds.add(id)
         const res = await organizationUpdate(payload, { skipErrorMessage: true, skipAuthRedirect: true })
-        if (res?.code !== 0) {
-          formDialog.errorKey = organizationManagementErrorKey(res)
-          return
-        }
         applyOrganizationResponse(res?.data, id, {
           name: payload.name ?? baseline.name,
           seat_limit: payload.seat_limit ?? baseline.seat_limit,
@@ -605,10 +601,6 @@
         const payload = buildOrganizationCreatePayload(formState)
         if (!payload) return
         const res = await organizationCreate(payload, { skipErrorMessage: true, skipAuthRedirect: true })
-        if (res?.code !== 0) {
-          formDialog.errorKey = organizationManagementErrorKey(res)
-          return
-        }
         if (res?.data && parseOrgId(res.data.id) !== null) orgStore.applyOrganizationSnapshot(res.data)
         formDialog.visible = false
         ElMessage.success(T('OrganizationsCreateSuccess'))
@@ -647,10 +639,6 @@
     pendingRowIds.add(id)
     try {
       const res = await organizationDisable({ id }, { skipErrorMessage: true, skipAuthRedirect: true })
-      if (res?.code !== 0) {
-        disableDialog.errorKey = organizationManagementErrorKey(res)
-        return
-      }
       const cleared = applyOrganizationResponse(res?.data, id, { status: ORGANIZATION_STATUS_DISABLED })
       disableDialog.visible = false
       ElMessage.success(T('OrganizationsDisableSuccess'))
@@ -689,10 +677,6 @@
     pendingRowIds.add(id)
     try {
       const res = await organizationUpdate({ id, status: 1 }, { skipErrorMessage: true, skipAuthRedirect: true })
-      if (res?.code !== 0) {
-        enableDialog.errorKey = organizationManagementErrorKey(res)
-        return
-      }
       const cleared = applyOrganizationResponse(res?.data, id, { status: ORGANIZATION_STATUS_ENABLED })
       enableDialog.visible = false
       ElMessage.success(T('OrganizationsEnableSuccess'))
@@ -734,11 +718,7 @@
     deleteDialog.submitting = true
     pendingRowIds.add(id)
     try {
-      const res = await organizationDelete({ id }, { skipErrorMessage: true, skipAuthRedirect: true })
-      if (res?.code !== 0) {
-        deleteDialog.errorKey = organizationManagementErrorKey(res)
-        return
-      }
+      await organizationDelete({ id }, { skipErrorMessage: true, skipAuthRedirect: true })
       const cleared = orgStore.removeOrganization(id)
       deleteDialog.visible = false
       ElMessage.success(T('OrganizationsDeleteSuccess'))

@@ -531,11 +531,7 @@
           ElMessage.info(T('OrgUserNoChanges'))
           return
         }
-        const res = await orgUserUpdate(payload, { skipErrorMessage: true, skipAuthRedirect: true })
-        if (res?.code !== 0) {
-          submitErrorKey.value = ORG_ERROR_FALLBACK
-          return
-        }
+        await orgUserUpdate(payload, { skipErrorMessage: true, skipAuthRedirect: true })
         await finishSave(sessionToken)
       } else {
         const payload = buildOrgUserCreatePayload(form, resolution.groupId, {
@@ -545,11 +541,7 @@
           ElMessage.warning(T('OrgUserFormInvalid'))
           return
         }
-        const res = await orgUserCreate(payload, { skipErrorMessage: true, skipAuthRedirect: true })
-        if (res?.code !== 0) {
-          submitErrorKey.value = ORG_ERROR_FALLBACK
-          return
-        }
+        await orgUserCreate(payload, { skipErrorMessage: true, skipAuthRedirect: true })
         await finishSave(sessionToken)
       }
     } catch (error) {
