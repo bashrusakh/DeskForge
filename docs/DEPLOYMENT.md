@@ -464,9 +464,17 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   `org_admin` per organization is preserved under concurrent demotion, disable
   and deletion. These self- and last-admin protections and the seat rules below
   apply to the organization administration routes (`/api/admin/org/users/*`)
-  and organization-mode provisioning paths. The unchanged legacy
-  global-administrator account routes (`POST /api/admin/user/update`, `/status`,
-  `/delete`) remain admin-only and outside these organization invariants; a
+  and organization-mode provisioning paths. The legacy global-administrator
+  account routes (`POST /api/admin/user/update`, `/status`, `/delete`) remain
+  admin-only and outside the organization portal. `/api/admin/user/update`
+  validates a submitted `group_id` before writing: the group must exist; while
+  organizations are enabled, organization-bound accounts require a group owned
+  by their organization (foreign and organization-0 groups are rejected), global
+  staff may reference any existing group (including one retained from a former
+  organization), and `group_id = 0` from service callers remains omitted.
+  Validation and the user write run in one transaction under the organization
+  UPDATE lock(s), group row lock and user row lock in that order, preventing a
+  concurrent group or organization delete from leaving a dangling reference. A
   global administrator acting through `/api/admin/org/users/*` is covered. For
   those organization routes and provisioning paths, seats count every enabled
   self-service organization member with a valid organization role
@@ -551,8 +559,9 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   flag-off-only; flag-on provisioning and organization user create/update use
   the organization-scoped `DefaultGroupIdFor`/group validation with no
   cross-organization fallback. The legacy `/api/admin/user/*` account mutations
-  (global-administrator only, including their form `group_id`) remain unchanged
-  and outside the organization portal. Public registration is closed while
+  remain global-administrator only and outside the organization portal, except
+  `/api/admin/user/update` validates its submitted `group_id` as described under
+  organization administration above. Public registration is closed while
   organizations are enabled. Stage 5/6 add the additive organization portal
   reads, including `GET /api/admin/org/users/detail/{id}` and the read-only
   group directory; no batch user mutation endpoint is added. The existing

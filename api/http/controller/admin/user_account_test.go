@@ -33,7 +33,13 @@ func TestAccountPasswordWorkflow(t *testing.T) {
 	}
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.User{}, &model.UserToken{}, &model.MutationGuard{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.UserToken{}, &model.MutationGuard{},
+		&model.Group{}, &model.Organization{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Group{
+		IdModel: model.IdModel{Id: 1}, Name: "Default Group", Type: model.GroupTypeDefault,
+	}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Where("name = ?", model.MutationGuardGlobal).
@@ -230,6 +236,85 @@ func TestAccountPasswordWorkflow(t *testing.T) {
 		if code := call(ct.UpdateStatus, body(req.id, req.status), req.current); code == 0 {
 			t.Fatal("invalid or unauthorized status update succeeded")
 		}
+	}
+
+	groupUpdateBody := func(id uint, username string, groupID uint, nickname string) string {
+		b, err := json.Marshal(map[string]interface{}{
+			"id": id, "username": username, "group_id": groupID,
+			"status": model.COMMON_STATUS_ENABLE, "nickname": nickname,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	// Flag-off rejects nonexistent groups before writing any account field.
+	var beforeGroupUpdate model.User
+	if err := db.First(&beforeGroupUpdate, metadataUser.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if code := call(ct.Update, groupUpdateBody(metadataUser.Id, metadataUser.Username, 999999, "rejected-missing"), actor); code == 0 {
+		t.Fatal("legacy admin update accepted a nonexistent group")
+	}
+	var afterGroupUpdate model.User
+	if err := db.First(&afterGroupUpdate, metadataUser.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if afterGroupUpdate.GroupId != beforeGroupUpdate.GroupId ||
+		afterGroupUpdate.Nickname != beforeGroupUpdate.Nickname ||
+		afterGroupUpdate.Email != beforeGroupUpdate.Email {
+		t.Fatalf("rejected legacy admin group update changed account: before=%+v after=%+v", beforeGroupUpdate, afterGroupUpdate)
+	}
+	if code := call(ct.Update, groupUpdateBody(metadataUser.Id, metadataUser.Username, 1, "valid-legacy-group"), actor); code != 0 {
+		t.Fatalf("legacy admin update with existing group returned code %d", code)
+	}
+
+	// Flag-on rejects foreign-organization groups and accepts own-organization groups.
+	service.Config.App.OrganizationsEnabled = true
+	orgA, err := service.CreateOrganization(db, &model.Organization{Name: "Controller Group Org A"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	orgB, err := service.CreateOrganization(db, &model.Organization{Name: "Controller Group Org B"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var groupsA, groupsB []model.Group
+	if err := db.Where("organization_id = ?", orgA.Id).Order("id asc").Find(&groupsA).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Where("organization_id = ?", orgB.Id).Order("id asc").Find(&groupsB).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(groupsA) != 2 || len(groupsB) != 2 {
+		t.Fatalf("organization groups A=%+v B=%+v", groupsA, groupsB)
+	}
+	orgMember := &model.User{
+		Username: "ctrl-org-member", Role: model.RoleSelfService, OrganizationId: orgA.Id,
+		OrgRole: model.OrgRoleMember, Status: model.COMMON_STATUS_ENABLE, GroupId: groupsA[0].Id,
+	}
+	if err := db.Create(orgMember).Error; err != nil {
+		t.Fatal(err)
+	}
+	if code := call(ct.Update, groupUpdateBody(orgMember.Id, orgMember.Username, groupsB[0].Id, "rejected-foreign"), actor); code == 0 {
+		t.Fatal("legacy admin update accepted a foreign-organization group")
+	}
+	var memberAfter model.User
+	if err := db.First(&memberAfter, orgMember.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if memberAfter.GroupId != groupsA[0].Id || memberAfter.Nickname != "" {
+		t.Fatalf("rejected foreign group update changed member: %+v", memberAfter)
+	}
+	if code := call(ct.Update, groupUpdateBody(orgMember.Id, orgMember.Username, groupsA[1].Id, "accepted-own-org"), actor); code != 0 {
+		t.Fatalf("legacy admin update with own-organization group returned code %d", code)
+	}
+	memberAfter = model.User{}
+	if err := db.First(&memberAfter, orgMember.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if memberAfter.GroupId != groupsA[1].Id || memberAfter.Nickname != "accepted-own-org" {
+		t.Fatalf("accepted own-organization group update stored: %+v", memberAfter)
 	}
 
 }

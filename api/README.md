@@ -405,10 +405,25 @@ delete themselves. At least one active `org_admin` per organization is
 preserved under concurrent demotion, disable and deletion. These self- and
 last-admin protections, together with the seat rules below, apply to the
 organization administration routes (`/api/admin/org/users/*`) and
-organization-mode provisioning paths. The unchanged legacy
-global-administrator account routes (`POST /api/admin/user/update`, `/status`,
-`/delete`) remain admin-only and outside these organization invariants; a global
-administrator acting through `/api/admin/org/users/*` is covered. While
+organization-mode provisioning paths. The legacy global-administrator account
+routes (`POST /api/admin/user/update`, `/status`, `/delete`) remain admin-only
+and outside the organization portal; a global administrator acting through
+`/api/admin/org/users/*` is covered. `/api/admin/user/update` validates a
+submitted `group_id` before writing any field: the group must exist (a missing
+group returns not-found), and while organizations are enabled a group submitted
+for an organization-bound account must belong to that account's organization
+(foreign and organization-0 groups are rejected with the existing
+`group must belong to the organization` error). Global-staff rows are not
+organization-bound and may reference any existing group, including a group from
+an organization retained across promotion and cleared by organization hard
+delete; service callers pass `group_id = 0` to omit a group change. With
+organizations disabled, existing groups remain assignable and nonexistent
+groups are rejected. Group validation, organization UPDATE lock(s), the target
+group row lock and the user write execute in one transaction in the fixed order
+global mutation guard (when needed) -> organization row(s) ascending id ->
+target group row -> target user row, so a concurrent group or organization
+delete cannot leave a dangling `group_id`. Existing account invariant and
+last-admin errors retain precedence over group validation. While
 organizations are enabled, a global staff account at organization 0 cannot be
 demoted to self-service through those legacy update paths: the request is
 refused with a bounded error and no row change, while flag-off preserves the
@@ -582,8 +597,11 @@ legacy organization-0/first-default-group assignment (`DefaultGroupId()`) remain
 flag-off-only; flag-on provisioning and organization user create/update use the
 organization-scoped `DefaultGroupIdFor`/group validation with no
 cross-organization fallback; the legacy `/api/admin/user/*` account mutations
-(global-administrator only, including their form `group_id`) remain unchanged
-and outside the organization portal. Public registration is closed while
+remain global-administrator only and outside the organization portal, except
+`/api/admin/user/update` validates its submitted `group_id` as described under
+the organization invariants above (existence always, organization ownership
+while organizations are enabled, with global-staff rows allowed any existing
+group). Public registration is closed while
 organizations are enabled. Organization
 administrator MFA policy (`app.require-org-admin-mfa`) is described under
 [Account 2FA](#account-2fa); operations are in
