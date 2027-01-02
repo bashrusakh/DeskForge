@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"rustdesk-server/api/model"
 )
@@ -372,12 +373,21 @@ func (as *AccessService) CreateUserGroupRule(fromGroupId, toGroupId uint, operat
 		if organizationsFeatureEnabled() && (fromOrg == 0 || fromOrg != toOrg) {
 			return ErrAccessRuleOrganizationInvalid
 		}
-		// Hold the organization lock until commit so a concurrent organization
-		// hard delete cannot remove the groups after these reads and leave an
-		// orphan rule.
+		// Hold the organization lock until commit so concurrent organization or
+		// group deletion cannot remove the groups after validation. The probe
+		// above may be a stale snapshot on MySQL REPEATABLE READ, so re-read
+		// under the lock with a locking (current) read before writing.
 		if organizationsFeatureEnabled() && orgID > 0 {
 			if _, err := LockOrganizationForUpdate(tx, orgID); err != nil {
 				return err
+			}
+			groupOrgs, err = loadUserGroupOrganizationsForShare(tx, fromGroupId, toGroupId)
+			if err != nil {
+				return err
+			}
+			fromOrg, toOrg = groupOrgs[fromGroupId], groupOrgs[toGroupId]
+			if fromOrg != orgID || toOrg != orgID {
+				return ErrAccessRuleOrganizationInvalid
 			}
 		}
 		var count int64
@@ -530,11 +540,21 @@ func (as *AccessService) CreateDeviceGroupGrant(deviceGroupId uint, granteeType 
 			(deviceGroupOrg == 0 || deviceGroupOrg != granteeOrg || granteeGlobal) {
 			return ErrAccessGrantOrganizationInvalid
 		}
-		// Same delete-vs-create serialization as user group rules: the
-		// organization lock prevents an orphan grant for deleted groups.
+		// Same delete-vs-create serialization as user group rules: re-read
+		// every referenced row with a locking current read under the
+		// organization lock before writing.
 		if organizationsFeatureEnabled() && orgID > 0 {
 			if _, err := LockOrganizationForUpdate(tx, orgID); err != nil {
 				return err
+			}
+			deviceGroupOrg, granteeOrg, granteeGlobal, err = loadDeviceGroupGrantOrganizationsForShare(
+				tx, deviceGroupId, granteeType, granteeId,
+			)
+			if err != nil {
+				return err
+			}
+			if deviceGroupOrg != orgID || granteeOrg != orgID || granteeGlobal {
+				return ErrAccessGrantOrganizationInvalid
 			}
 		}
 		var count int64
@@ -638,6 +658,17 @@ func (as *AccessService) DeleteDeviceGroupGrant(id uint, operator *model.User) e
 // loadUserGroupOrganizations returns each requested user group's organization
 // id. A missing group returns gorm.ErrRecordNotFound.
 func loadUserGroupOrganizations(tx *gorm.DB, ids ...uint) (map[uint]uint, error) {
+	return loadUserGroupOrganizationsWith(tx, false, ids...)
+}
+
+// loadUserGroupOrganizationsForShare is the current-read variant used after
+// taking the organization lock, so a committed delete cannot hide behind a
+// stale repeatable-read snapshot.
+func loadUserGroupOrganizationsForShare(tx *gorm.DB, ids ...uint) (map[uint]uint, error) {
+	return loadUserGroupOrganizationsWith(tx, true, ids...)
+}
+
+func loadUserGroupOrganizationsWith(tx *gorm.DB, share bool, ids ...uint) (map[uint]uint, error) {
 	unique := make([]uint, 0, len(ids))
 	seen := make(map[uint]struct{}, len(ids))
 	for _, id := range ids {
@@ -650,8 +681,12 @@ func loadUserGroupOrganizations(tx *gorm.DB, ids ...uint) (map[uint]uint, error)
 		seen[id] = struct{}{}
 		unique = append(unique, id)
 	}
+	query := tx.Select("id", "organization_id")
+	if share {
+		query = query.Clauses(clause.Locking{Strength: clause.LockingStrengthShare})
+	}
 	var groups []model.Group
-	if err := tx.Select("id", "organization_id").Where("id IN ?", unique).Find(&groups).Error; err != nil {
+	if err := query.Where("id IN ?", unique).Find(&groups).Error; err != nil {
 		return nil, err
 	}
 	if len(groups) != len(unique) {
@@ -689,15 +724,30 @@ func commonUserGroupOrganization(db *gorm.DB, fromGroupId, toGroupId uint) (uint
 // the grantee organization (plus whether a user grantee is global staff). A
 // missing device group or grantee returns gorm.ErrRecordNotFound.
 func loadDeviceGroupGrantOrganizations(tx *gorm.DB, deviceGroupId uint, granteeType model.GranteeType, granteeId uint) (deviceGroupOrg, granteeOrg uint, granteeGlobal bool, err error) {
+	return loadDeviceGroupGrantOrganizationsWith(tx, false, deviceGroupId, granteeType, granteeId)
+}
+
+// loadDeviceGroupGrantOrganizationsForShare is the current-read variant used after taking the organization lock.
+func loadDeviceGroupGrantOrganizationsForShare(tx *gorm.DB, deviceGroupId uint, granteeType model.GranteeType, granteeId uint) (deviceGroupOrg, granteeOrg uint, granteeGlobal bool, err error) {
+	return loadDeviceGroupGrantOrganizationsWith(tx, true, deviceGroupId, granteeType, granteeId)
+}
+
+func loadDeviceGroupGrantOrganizationsWith(tx *gorm.DB, share bool, deviceGroupId uint, granteeType model.GranteeType, granteeId uint) (deviceGroupOrg, granteeOrg uint, granteeGlobal bool, err error) {
+	applyLock := func(query *gorm.DB) *gorm.DB {
+		if share {
+			return query.Clauses(clause.Locking{Strength: clause.LockingStrengthShare})
+		}
+		return query
+	}
 	var deviceGroup model.DeviceGroup
-	if err = tx.Select("id", "organization_id").
+	if err = applyLock(tx.Select("id", "organization_id")).
 		Where("id = ?", deviceGroupId).First(&deviceGroup).Error; err != nil {
 		return 0, 0, false, err
 	}
 	switch granteeType {
 	case model.GranteeTypeUser:
 		var grantee model.User
-		if err = tx.Select("id", "organization_id", "role").
+		if err = applyLock(tx.Select("id", "organization_id", "role")).
 			Where("id = ?", granteeId).First(&grantee).Error; err != nil {
 			return 0, 0, false, err
 		}
@@ -705,7 +755,7 @@ func loadDeviceGroupGrantOrganizations(tx *gorm.DB, deviceGroupId uint, granteeT
 			isGlobalStaffRole(effectiveUserRole(&grantee)), nil
 	case model.GranteeTypeGroup:
 		var grantee model.Group
-		if err = tx.Select("id", "organization_id").
+		if err = applyLock(tx.Select("id", "organization_id")).
 			Where("id = ?", granteeId).First(&grantee).Error; err != nil {
 			return 0, 0, false, err
 		}
