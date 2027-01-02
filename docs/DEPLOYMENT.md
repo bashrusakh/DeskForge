@@ -338,12 +338,15 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   (`admin`, `operator`, `auditor`) are never organization members: while
   organizations are enabled they keep `organization_id = 0` and `org_role = ''`,
   and promoting a member to a global role clears those fields in the same
-  transaction. In one transaction it removes user-group rules and
-  group-grantee device-group grants that reference those two groups, deletes the
+  transaction. In one transaction it clears every `users.group_id` referencing
+  either of those two groups to `0` (regardless of role or organization,
+  preserving unrelated group references), removes user-group rules and
+  group-grantee device-group grants that reference those groups, deletes the
   groups and organization row, and writes one `organization_delete`
   server-observed audit entry at organization `0` with typed counts
-  (`deleted_groups`, `removed_rules`, `removed_grants`); success returns the
-  standard envelope with `code: 0` and `data: null`. An audit failure rolls
+  (`cleared_users`, `deleted_groups`, `removed_rules`, `removed_grants`);
+  success returns the standard envelope with `code: 0` and `data: null`.
+  An audit failure rolls
   back, rejected preconditions write no audit, and no cascade delete of used
   organizations exists. Historical login and audit rows keep their original
   organization id and remain visible to global staff under the existing legacy

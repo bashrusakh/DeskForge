@@ -147,8 +147,175 @@ func TestDeleteOrganizationAuditedSuccessCleanupAuditAndHistory(t *testing.T) {
 	if audit.OrganizationId != 0 || audit.ObjectId != uintString(target.Id) ||
 		audit.OperatorUserId != actor.Id || audit.OperatorName != actor.Username ||
 		audit.Result != model.ServerAuditResultSuccess ||
-		audit.Context != "deleted_groups=2 removed_rules=2 removed_grants=2" {
+		audit.Context != "cleared_users=0 deleted_groups=2 removed_rules=2 removed_grants=2" {
 		t.Fatalf("organization delete audit = %+v", audit)
+	}
+}
+
+func TestDeleteOrganizationAuditedClearsUserGroupReferences(t *testing.T) {
+	env, actor := newOrganizationDeleteServiceEnv(t)
+	enableOrgInvariantFlag(env)
+	defaultOrg := env.createOrg("Default Org", 0)
+	other := env.createOrg("Other Org", 0)
+	target := env.createOrg("Target Org", 0)
+	targetGroups := organizationDeleteGroups(t, env.db, target.Id)
+	otherGroups := organizationDeleteGroups(t, env.db, other.Id)
+	if len(targetGroups) != 2 || len(otherGroups) != 2 {
+		t.Fatalf("groups target=%+v other=%+v", targetGroups, otherGroups)
+	}
+
+	member, err := CreateOrgUserAudited(env.db, actor.Id, env.scope(target.Id), OrgUserCreateInput{
+		Username: "promoted-member", GroupId: targetGroups[0].Id,
+	})
+	if err != nil {
+		t.Fatalf("create org member: %v", err)
+	}
+	if err := AllService.UserService.UpdateAdmin(&model.User{
+		IdModel: member.IdModel, Role: model.RoleOperator,
+	}, nil, nil, nil); err != nil {
+		t.Fatalf("promote org member: %v", err)
+	}
+	promoted := promotionLoadUser(t, env, member.Id)
+	if promoted.Role != model.RoleOperator || promoted.OrganizationId != 0 || promoted.OrgRole != "" ||
+		promoted.GroupId != targetGroups[0].Id {
+		t.Fatalf("promoted member = role=%s organization_id=%d org_role=%q group_id=%d, want operator/0/''/%d",
+			promoted.Role, promoted.OrganizationId, promoted.OrgRole, promoted.GroupId, targetGroups[0].Id)
+	}
+
+	crossOrg := env.createUser("cross-org-holder", model.RoleSelfService, other.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+	globalStaff := env.createUser("global-staff-holder", model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
+	unrelated := env.createUser("unrelated-holder", model.RoleSelfService, other.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+	for _, update := range []struct {
+		user    *model.User
+		groupID uint
+	}{
+		{crossOrg, targetGroups[1].Id},
+		{globalStaff, targetGroups[0].Id},
+		{unrelated, otherGroups[0].Id},
+	} {
+		if err := env.db.Model(&model.User{}).Where("id = ?", update.user.Id).
+			Update("group_id", update.groupID).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	rule := &model.UserGroupRule{FromGroupId: targetGroups[0].Id, ToGroupId: otherGroups[0].Id}
+	unrelatedRule := &model.UserGroupRule{FromGroupId: otherGroups[0].Id, ToGroupId: otherGroups[1].Id}
+	deviceGroup := &model.DeviceGroup{OrganizationId: other.Id, Name: "Other Devices"}
+	if err := env.db.Create(deviceGroup).Error; err != nil {
+		t.Fatal(err)
+	}
+	grant := &model.DeviceGroupGrant{
+		DeviceGroupId: deviceGroup.Id, GranteeType: model.GranteeTypeGroup, GranteeId: targetGroups[0].Id,
+	}
+	unrelatedGrant := &model.DeviceGroupGrant{
+		DeviceGroupId: deviceGroup.Id, GranteeType: model.GranteeTypeGroup, GranteeId: otherGroups[0].Id,
+	}
+	for _, row := range []any{rule, unrelatedRule, grant, unrelatedGrant} {
+		if err := env.db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	disableOrganizationForDelete(t, env.db, target.Id)
+
+	if err := DeleteOrganizationAudited(env.db, actor, target.Id); err != nil {
+		t.Fatalf("DeleteOrganizationAudited: %v", err)
+	}
+
+	groupIDs := []uint{targetGroups[0].Id, targetGroups[1].Id}
+	if got := orgUsersCountRows(t, env.db, &model.User{}, "group_id IN ?", groupIDs); got != 0 {
+		t.Fatalf("remaining users with deleted group ids = %d, want 0", got)
+	}
+	for _, id := range []uint{member.Id, crossOrg.Id, globalStaff.Id} {
+		if stored := promotionLoadUser(t, env, id); stored.GroupId != 0 {
+			t.Fatalf("user %d group_id = %d, want 0", id, stored.GroupId)
+		}
+	}
+	if stored := promotionLoadUser(t, env, unrelated.Id); stored.GroupId != otherGroups[0].Id {
+		t.Fatalf("unrelated user group_id = %d, want %d", stored.GroupId, otherGroups[0].Id)
+	}
+	if got := len(organizationDeleteGroups(t, env.db, other.Id)); got != 2 {
+		t.Fatalf("other organization groups = %d, want 2", got)
+	}
+	if got := len(organizationDeleteGroups(t, env.db, defaultOrg.Id)); got != 2 {
+		t.Fatalf("default organization groups = %d, want 2", got)
+	}
+	if orgUsersCountRows(t, env.db, &model.UserGroupRule{}, "id = ?", rule.Id) != 0 ||
+		orgUsersCountRows(t, env.db, &model.UserGroupRule{}, "id = ?", unrelatedRule.Id) != 1 ||
+		orgUsersCountRows(t, env.db, &model.DeviceGroupGrant{}, "id = ?", grant.Id) != 0 ||
+		orgUsersCountRows(t, env.db, &model.DeviceGroupGrant{}, "id = ?", unrelatedGrant.Id) != 1 {
+		t.Fatal("target rules/grants cleanup or unrelated preservation failed")
+	}
+	audits := env.auditRows(0, model.ServerAuditActionOrganizationDelete)
+	if len(audits) != 1 ||
+		audits[0].Context != "cleared_users=3 deleted_groups=2 removed_rules=1 removed_grants=1" {
+		t.Fatalf("organization delete audits = %+v", audits)
+	}
+}
+
+func TestStage6OrgDeleteClearsUserGroupsAcrossEngines(t *testing.T) {
+	for _, spec := range orgUsersCrossEngines() {
+		spec := spec
+		t.Run(spec.name, func(t *testing.T) {
+			db, ok := openOrgUsersEngine(t, spec)
+			if !ok {
+				t.Skip("external test database not configured")
+			}
+			stage6EnsureUserGroupRuleTable(t, db)
+			env := newOrgUsersServiceEnv(t, db)
+			enableOrgInvariantFlag(env)
+			env.createOrg("Default Org", 0)
+			other := env.createOrg("Other Org", 0)
+			target := env.createOrg("Target Org", 0)
+			targetGroups := organizationDeleteGroups(t, db, target.Id)
+			otherGroups := organizationDeleteGroups(t, db, other.Id)
+			if len(targetGroups) != 2 || len(otherGroups) != 2 {
+				t.Fatalf("groups target=%+v other=%+v", targetGroups, otherGroups)
+			}
+			actor := env.createUser("delete-actor", model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
+			crossOrg := env.createUser("cross-org-holder", model.RoleSelfService, other.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+			globalStaff := env.createUser("global-staff-holder", model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
+			unrelated := env.createUser("unrelated-holder", model.RoleSelfService, other.Id, model.OrgRoleMember, model.COMMON_STATUS_ENABLE)
+			for _, update := range []struct {
+				user    *model.User
+				groupID uint
+			}{
+				{crossOrg, targetGroups[1].Id},
+				{globalStaff, targetGroups[0].Id},
+				{unrelated, otherGroups[0].Id},
+			} {
+				if err := db.Model(&model.User{}).Where("id = ?", update.user.Id).
+					Update("group_id", update.groupID).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			rule := &model.UserGroupRule{FromGroupId: targetGroups[0].Id, ToGroupId: otherGroups[0].Id}
+			if err := db.Create(rule).Error; err != nil {
+				t.Fatal(err)
+			}
+			disableOrganizationForDelete(t, db, target.Id)
+
+			if err := DeleteOrganizationAudited(db, actor, target.Id); err != nil {
+				t.Fatalf("DeleteOrganizationAudited: %v", err)
+			}
+			if got := orgUsersCountRows(t, db, &model.User{}, "group_id IN ?",
+				[]uint{targetGroups[0].Id, targetGroups[1].Id}); got != 0 {
+				t.Fatalf("remaining users with deleted group ids = %d, want 0", got)
+			}
+			if stored := promotionLoadUser(t, env, unrelated.Id); stored.GroupId != otherGroups[0].Id {
+				t.Fatalf("unrelated user group_id = %d, want %d", stored.GroupId, otherGroups[0].Id)
+			}
+			if got := orgUsersCountRows(t, db, &model.Group{}, "organization_id = ?", target.Id); got != 0 {
+				t.Fatalf("deleted organization groups = %d, want 0", got)
+			}
+			if got := orgUsersCountRows(t, db, &model.UserGroupRule{}, "id = ?", rule.Id); got != 0 {
+				t.Fatalf("deleted organization rules = %d, want 0", got)
+			}
+			audits := env.auditRows(0, model.ServerAuditActionOrganizationDelete)
+			if len(audits) != 1 ||
+				audits[0].Context != "cleared_users=2 deleted_groups=2 removed_rules=1 removed_grants=0" {
+				t.Fatalf("organization delete audits = %+v", audits)
+			}
+		})
 	}
 }
 
@@ -359,6 +526,11 @@ func TestDeleteOrganizationAuditedAuditFailureRollsBack(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	holder := env.createUser("rollback-holder", model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
+	if err := env.db.Model(&model.User{}).Where("id = ?", holder.Id).
+		Update("group_id", groups[0].Id).Error; err != nil {
+		t.Fatal(err)
+	}
 	const cbName = "test:org_delete_audit_failure"
 	if err := env.db.Callback().Create().Before("gorm:create").Register(cbName, func(tx *gorm.DB) {
 		if tx.Statement.Table == "server_audits" {
@@ -379,6 +551,10 @@ func TestDeleteOrganizationAuditedAuditFailureRollsBack(t *testing.T) {
 		orgUsersCountRows(t, env.db, &model.ServerAudit{}, "") != 0 {
 		t.Fatal("audit failure did not roll back the deletion")
 	}
+	if stored := promotionLoadUser(t, env, holder.Id); stored.GroupId != groups[0].Id {
+		t.Fatalf("audit failure did not roll back user group clear: group_id = %d, want %d",
+			stored.GroupId, groups[0].Id)
+	}
 
 	if err := env.db.Callback().Create().Remove(cbName); err != nil {
 		t.Fatal(err)
@@ -386,7 +562,11 @@ func TestDeleteOrganizationAuditedAuditFailureRollsBack(t *testing.T) {
 	if err := DeleteOrganizationAudited(env.db, actor, target.Id); err != nil {
 		t.Fatalf("retry after audit failure: %v", err)
 	}
-	if audits := env.auditRows(0, model.ServerAuditActionOrganizationDelete); len(audits) != 1 {
-		t.Fatalf("retry audits = %+v, want 1 row", audits)
+	if stored := promotionLoadUser(t, env, holder.Id); stored.GroupId != 0 {
+		t.Fatalf("retry user group_id = %d, want 0", stored.GroupId)
+	}
+	if audits := env.auditRows(0, model.ServerAuditActionOrganizationDelete); len(audits) != 1 ||
+		audits[0].Context != "cleared_users=1 deleted_groups=2 removed_rules=1 removed_grants=1" {
+		t.Fatalf("retry audits = %+v, want 1 row with cleared_users=1", audits)
 	}
 }

@@ -480,11 +480,12 @@ func organizationDeleteGroupsTx(tx *gorm.DB, orgID uint) ([]uint, error) {
 
 // DeleteOrganizationAudited permanently deletes one disabled, unused,
 // non-default organization in one transaction. Preconditions are verified
-// under the organization UPDATE lock, relation rows referencing its two
-// provisioned user groups are removed, and one organization_delete audit entry
-// is recorded with organization 0; rejected preconditions change nothing and
-// write no audit row, while an audit failure rolls the deletion back. Historic
-// login and audit rows keep their original organization id.
+// under the organization UPDATE lock, every user row referencing its two
+// provisioned user groups is cleared, relation rows referencing those groups
+// are removed, and one organization_delete audit entry is recorded with
+// organization 0; rejected preconditions change nothing and write no audit row,
+// while an audit failure rolls the deletion back. Historic login and audit rows
+// keep their original organization id.
 func DeleteOrganizationAudited(db *gorm.DB, operator *model.User, id uint) error {
 	if db == nil {
 		return errors.New("delete organization: database is nil")
@@ -520,7 +521,12 @@ func DeleteOrganizationAudited(db *gorm.DB, operator *model.User, id uint) error
 		if err != nil {
 			return err
 		}
-		res := tx.Where("from_group_id IN ? OR to_group_id IN ?", groupIDs, groupIDs).
+		res := tx.Model(&model.User{}).Where("group_id IN ?", groupIDs).Update("group_id", 0)
+		if res.Error != nil {
+			return res.Error
+		}
+		clearedUsers := res.RowsAffected
+		res = tx.Where("from_group_id IN ? OR to_group_id IN ?", groupIDs, groupIDs).
 			Delete(&model.UserGroupRule{})
 		if res.Error != nil {
 			return res.Error
@@ -537,6 +543,7 @@ func DeleteOrganizationAudited(db *gorm.DB, operator *model.User, id uint) error
 			return res.Error
 		}
 		var ctx ServerAuditContext
+		ctx.Count("cleared_users", clearedUsers)
 		ctx.Count("deleted_groups", res.RowsAffected)
 		ctx.Count("removed_rules", removedRules)
 		ctx.Count("removed_grants", removedGrants)
