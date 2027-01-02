@@ -180,11 +180,22 @@ func (us *GroupService) deleteGroup(scope Scope, id uint, orgHint uint, operator
 	}
 	var clearedUsers, removedRules, removedGrants int64
 	outcome := serverAuditTransaction(func(tx *gorm.DB) error {
-		if flagOn && orgID > 0 {
-			if _, err := LockOrganizationForUpdate(tx, orgID); err != nil {
-				if errors.Is(err, gorm.ErrRecordNotFound) {
-					return gorm.ErrRecordNotFound
-				}
+		lockOrgID := orgID
+		if !flagOn {
+			var probe model.Group
+			if err := tx.Model(&model.Group{}).Select("id", "organization_id").
+				Where("id = ?", id).Limit(1).Find(&probe).Error; err != nil {
+				return err
+			}
+			if probe.Id == 0 {
+				lockOrgID = 0
+			} else {
+				lockOrgID = probe.OrganizationId
+			}
+		}
+		if lockOrgID > 0 {
+			if _, err := LockOrganizationForUpdate(tx, lockOrgID); err != nil &&
+				(flagOn || !errors.Is(err, gorm.ErrRecordNotFound)) {
 				return err
 			}
 		}
@@ -199,7 +210,8 @@ func (us *GroupService) deleteGroup(scope Scope, id uint, orgHint uint, operator
 				return err
 			}
 			orgID = target.OrganizationId
-		} else if err := tx.Select("id", "organization_id").Where("id = ?", id).First(&target).Error; err == nil {
+		} else if err := tx.Clauses(clause.Locking{Strength: clause.LockingStrengthUpdate}).
+			Select("id", "organization_id").Where("id = ?", id).First(&target).Error; err == nil {
 			orgID = target.OrganizationId
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
