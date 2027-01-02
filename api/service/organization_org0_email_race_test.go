@@ -115,46 +115,14 @@ func TestStage6Org0EligibleEmailPromotionRacesAcrossEngines(t *testing.T) {
 
 func runQueuedOrg0Claim(t *testing.T, env *orgUsersServiceEnv, holder *model.User, email string, key *string, run func() error) error {
 	t.Helper()
-	lockHeld, release := make(chan struct{}), make(chan struct{})
-	holderResult := make(chan error, 1)
-	go func() {
-		holderResult <- env.db.Transaction(func(tx *gorm.DB) error {
-			if err := LockMutationGuardGlobal(tx); err != nil {
-				return err
-			}
-			if err := tx.Model(&model.User{}).Where("id = ?", holder.Id).Updates(map[string]any{
-				"email": email, "email_link_eligible": true, "email_key": *key,
-			}).Error; err != nil {
-				return err
-			}
-			close(lockHeld)
-			<-release
-			return nil
-		})
-	}()
-	<-lockHeld
-	result := make(chan error, 1)
-	go func() { result <- run() }()
-	time.Sleep(200 * time.Millisecond)
-	var earlyErr error
-	early := false
-	select {
-	case earlyErr = <-result:
-		early = true
-	default:
-	}
-	close(release)
-	holderErr := <-holderResult
-	if holderErr != nil || early {
-		t.Fatalf("queued org-0 write failed: holder=%v early=%t early_error=%v", holderErr, early, earlyErr)
-	}
-	select {
-	case err := <-result:
-		return err
-	case <-time.After(5 * time.Second):
-		t.Fatal("queued org-0 eligible-email write did not resume after guard release")
-		return nil
-	}
+	return runQueuedLocked(t, env.db, func(tx *gorm.DB) error {
+		if err := LockMutationGuardGlobal(tx); err != nil {
+			return err
+		}
+		return tx.Model(&model.User{}).Where("id = ?", holder.Id).Updates(map[string]any{
+			"email": email, "email_link_eligible": true, "email_key": *key,
+		}).Error
+	}, run)
 }
 
 func requireQueuedOrg0EmailRejected(t *testing.T, env *orgUsersServiceEnv, err error, key *string) {
