@@ -65,8 +65,18 @@ func TestMyOauthReportsQueryFailures(t *testing.T) {
 		return payload.Code, payload.Data
 	}
 
+	for _, row := range []model.Oauth{
+		{Op: model.OauthTypeWebauth, OauthType: model.OauthTypeOidc},
+		{Op: " WebAuth ", OauthType: model.OauthTypeOidc},
+		{Op: "legacy-webauth-type", OauthType: model.OauthTypeWebauth},
+		{Op: "legacy-invalid-type", OauthType: "unsupported"},
+	} {
+		if err := db.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	if code, data := call(http.StatusOK); code != 0 || data == nil || len(data) != 0 {
-		t.Fatalf("empty list should be a successful array: code=%d data=%#v", code, data)
+		t.Fatalf("legacy-only list should be an empty array: code=%d data=%#v", code, data)
 	}
 	for _, op := range []string{"github", "google"} {
 		if err := db.Create(&model.Oauth{Op: op, OauthType: op}).Error; err != nil {

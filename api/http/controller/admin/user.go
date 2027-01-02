@@ -420,6 +420,9 @@ func (ct *User) MyOauth(c *gin.Context) {
 	}
 	res := make([]*adResp.UserOauthItem, 0, len(oal.Oauths))
 	for _, oa := range oal.Oauths {
+		if !oa.SelectableForLogin() {
+			continue
+		}
 		item := &adResp.UserOauthItem{
 			Op: oa.Op,
 		}

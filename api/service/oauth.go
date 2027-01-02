@@ -616,12 +616,17 @@ func (os *OauthService) Update(oauthInfo *model.Oauth) error {
 	return DB.Model(oauthInfo).Updates(oauthInfo).Error
 }
 
-// GetOauthProviders returns configured provider ops and reports database
-// failures.
+// GetOauthProviders returns provider ops offerable for login and reports database failures.
 func (os *OauthService) GetOauthProviders() ([]string, error) {
-	var res []string
-	if err := DB.Model(&model.Oauth{}).Pluck("op", &res).Error; err != nil {
+	var providers []model.Oauth
+	if err := DB.Model(&model.Oauth{}).Select("op", "oauth_type").Find(&providers).Error; err != nil {
 		return nil, err
+	}
+	res := make([]string, 0, len(providers))
+	for i := range providers {
+		if providers[i].SelectableForLogin() {
+			res = append(res, providers[i].Op)
+		}
 	}
 	return res, nil
 }

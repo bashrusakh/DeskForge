@@ -80,7 +80,7 @@ func TestAdminLoginOptionsReportsProviderLoadFailure(t *testing.T) {
 
 func TestAdminLoginOptionsPreservesSuccessShape(t *testing.T) {
 	db, _ := setupAdminLoginOptionsTest(t)
-	if err := db.Create(&model.Oauth{Op: model.OauthTypeGithub}).Error; err != nil {
+	if err := db.Create(&model.Oauth{Op: model.OauthTypeGithub, OauthType: model.OauthTypeGithub}).Error; err != nil {
 		t.Fatal(err)
 	}
 	global.Config.App.Register = true
@@ -107,5 +107,53 @@ func TestAdminLoginOptionsPreservesSuccessShape(t *testing.T) {
 		len(payload.Data.Ops) != 1 || payload.Data.Ops[0] != model.OauthTypeGithub ||
 		!payload.Data.Register || payload.Data.NeedCaptcha || !payload.Data.DisablePwd || !payload.Data.AutoOidc {
 		t.Fatalf("admin login options = %+v, want success with github-only OIDC capability", payload)
+	}
+}
+
+func TestAdminLoginOptionsExcludesLegacyProviders(t *testing.T) {
+	db, _ := setupAdminLoginOptionsTest(t)
+	global.Config.App.DisablePwdLogin = true
+	call := func() (string, bool) {
+		t.Helper()
+		status, body := callAdminLoginOptions(t)
+		if status != http.StatusOK {
+			t.Fatalf("status = %d, want 200; body=%s", status, body)
+		}
+		var payload struct {
+			Code int `json:"code"`
+			Data struct {
+				Ops      json.RawMessage `json:"ops"`
+				AutoOidc bool            `json:"auto_oidc"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(body), &payload); err != nil || payload.Code != 0 {
+			t.Fatalf("decode admin login options %q: %v", body, err)
+		}
+		return string(payload.Data.Ops), payload.Data.AutoOidc
+	}
+	create := func(rows ...model.Oauth) {
+		t.Helper()
+		for i := range rows {
+			if err := db.Create(&rows[i]).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	create(model.Oauth{Op: model.OauthTypeWebauth, OauthType: model.OauthTypeOidc})
+	if ops, auto := call(); ops != "[]" || auto {
+		t.Fatalf("legacy-only ops=%s auto_oidc=%v, want [] false", ops, auto)
+	}
+	create(
+		model.Oauth{Op: " WebAuth ", OauthType: model.OauthTypeOidc},
+		model.Oauth{Op: "legacy-webauth-type", OauthType: model.OauthTypeWebauth},
+		model.Oauth{Op: "legacy-invalid-type", OauthType: "unsupported"},
+	)
+	if ops, auto := call(); ops != "[]" || auto {
+		t.Fatalf("invalid-only ops=%s auto_oidc=%v, want [] false", ops, auto)
+	}
+	create(model.Oauth{Op: "valid-oidc", OauthType: model.OauthTypeOidc})
+	ops, auto := call()
+	if ops != `["valid-oidc"]` || !auto {
+		t.Fatalf("mixed ops=%s auto_oidc=%v, want [\"valid-oidc\"] true", ops, auto)
 	}
 }
