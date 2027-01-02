@@ -23,10 +23,11 @@ const (
 	PKCEMethodPlain  string = "plain"
 )
 
-// Validate the oauth type
+// Validate the oauth type. OauthTypeWebauth is a reserved Web SSO handoff op,
+// not an OAuth provider type.
 func ValidateOauthType(oauthType string) error {
 	switch oauthType {
-	case OauthTypeGithub, OauthTypeGoogle, OauthTypeOidc, OauthTypeWebauth, OauthTypeLinuxdo:
+	case OauthTypeGithub, OauthTypeGoogle, OauthTypeOidc, OauthTypeLinuxdo:
 		return nil
 	default:
 		return errors.New("invalid Oauth type")
@@ -77,6 +78,9 @@ func (oa *Oauth) decryptSecret() error {
 // Helper function to format oauth info, it's used in the update and create method
 func (oa *Oauth) FormatOauthInfo() error {
 	oauthType := strings.TrimSpace(oa.OauthType)
+	if strings.EqualFold(strings.TrimSpace(oa.Op), OauthTypeWebauth) {
+		return errors.New("webauth is reserved for web SSO")
+	}
 	err := ValidateOauthType(oa.OauthType)
 	if err != nil {
 		return err

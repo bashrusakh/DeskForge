@@ -994,6 +994,75 @@ func TestStage6OrgDeleteRaceAcrossEngines(t *testing.T) {
 				}
 			})
 
+			t.Run("delete vs create user group rule", func(t *testing.T) {
+				target := env.createOrg("S6 Delete Rule Create", 0)
+				disableOrganizationForDelete(t, db, target.Id)
+				groups := organizationDeleteGroups(t, db, target.Id)
+				if len(groups) != 2 {
+					t.Fatalf("target groups = %+v, want 2", groups)
+				}
+				groupIDs := []uint{groups[0].Id, groups[1].Id}
+				access := &AccessService{}
+				errs := runStage6Race(t, 15*time.Second,
+					func() error { return DeleteOrganizationAudited(db, globalAdmin, target.Id) },
+					func() error {
+						_, err := access.CreateUserGroupRule(groups[0].Id, groups[1].Id, globalAdmin)
+						return err
+					},
+				)
+				deleteErr, createErr := errs[0], errs[1]
+				if deleteErr != nil {
+					t.Fatalf("delete error = %v", deleteErr)
+				}
+				if createErr != nil && !errors.Is(createErr, gorm.ErrRecordNotFound) &&
+					!errors.Is(createErr, ErrAccessRuleOrganizationInvalid) {
+					t.Fatalf("rule create error = %v, want nil or rejection", createErr)
+				}
+				if got := orgUsersCountRows(t, db, &model.Organization{}, "id = ?", target.Id); got != 0 {
+					t.Fatalf("org rows = %d, want deleted", got)
+				}
+				if got := orgUsersCountRows(t, db, &model.Group{}, "organization_id = ?", target.Id); got != 0 {
+					t.Fatalf("orphan groups = %d", got)
+				}
+				if got := orgUsersCountRows(t, db, &model.UserGroupRule{},
+					"from_group_id IN ? OR to_group_id IN ?", groupIDs, groupIDs); got != 0 {
+					t.Fatalf("orphan user group rules = %d", got)
+				}
+				deleteAudits := orgUsersCountRows(t, db, &model.ServerAudit{},
+					"action = ? AND organization_id = ? AND object_id = ?",
+					model.ServerAuditActionOrganizationDelete, 0, uintString(target.Id))
+				if deleteAudits != 1 {
+					t.Fatalf("delete audits = %d, want 1", deleteAudits)
+				}
+				var deleteAudit model.ServerAudit
+				if err := db.Where("action = ? AND organization_id = ? AND object_id = ?",
+					model.ServerAuditActionOrganizationDelete, 0, uintString(target.Id)).
+					First(&deleteAudit).Error; err != nil {
+					t.Fatal(err)
+				}
+				wantRuleAudits := int64(0)
+				wantContext := "deleted_groups=2 removed_rules=0 removed_grants=0"
+				if createErr == nil {
+					wantRuleAudits = 1
+					wantContext = "deleted_groups=2 removed_rules=1 removed_grants=0"
+				}
+				if deleteAudit.Result != model.ServerAuditResultSuccess ||
+					!strings.Contains(deleteAudit.Context, wantContext) {
+					t.Fatalf("delete audit = %+v, want context %q", deleteAudit, wantContext)
+				}
+				if got := orgUsersCountRows(t, db, &model.ServerAudit{},
+					"action = ?", model.ServerAuditActionUserGroupRuleCreate); got != wantRuleAudits {
+					t.Fatalf("rule create audits = %d, want %d", got, wantRuleAudits)
+				}
+				if wantRuleAudits == 1 {
+					if got := orgUsersCountRows(t, db, &model.ServerAudit{},
+						"action = ? AND organization_id = ?",
+						model.ServerAuditActionUserGroupRuleCreate, target.Id); got != 1 {
+						t.Fatalf("rule create audits scoped to target = %d, want 1", got)
+					}
+				}
+			})
+
 			t.Run("delete vs disable", func(t *testing.T) {
 				f := seedFixture("Disable", model.OrganizationStatusEnabled)
 				errs := runStage6Race(t, 15*time.Second,

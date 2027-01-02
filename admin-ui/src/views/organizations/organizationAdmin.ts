@@ -237,11 +237,12 @@ export function organizationManagementErrorKey (error: unknown): string {
   const code = orgErrorCode(error)
   const message = errorMessages(error)
   if (code === 101) {
-    if (/organization is not empty|организация не пуста|组织非空/.test(message)) return 'OrgErrorOrganizationNotEmpty'
-    if (/default organization cannot be deleted|организация по умолчанию.*нельзя удалить|默认组织.*无法删除/.test(message)) {
+    // Organization delete sentinels are fixed English API strings; only ItemNotFound is localized.
+    if (/organization is not empty/.test(message)) return 'OrgErrorOrganizationNotEmpty'
+    if (/default organization cannot be deleted/.test(message)) {
       return 'OrgErrorOrganizationDefault'
     }
-    if (/organization must be disabled before deletion|перед удалением отключите организацию|删除前请先禁用/.test(message)) {
+    if (/organization must be disabled before deletion/.test(message)) {
       return 'OrgErrorOrganizationDisabledFirst'
     }
     if (/organization name is required/.test(message)) return 'OrganizationsNameRequired'

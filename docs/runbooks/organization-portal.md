@@ -103,7 +103,10 @@ lifecycle operations.
 
 1. Back up first; keep the archive and password separately.
 2. Disable the organization and confirm it is unused:
-   - no self-service users of any status (disabled accounts still count);
+   - no user accounts of any role or status referencing the organization
+     (disabled accounts still count; global staff are never organization
+     members and keep `organization_id = 0`, but any row pointing at this
+     organization still blocks deletion);
    - no peers (matched, gone or otherwise), device groups, device API tokens
      (even revoked) or device deployments (consumed or not);
    - exactly the two provisioned user groups (one default, one share); extra,
@@ -265,8 +268,9 @@ L3 network segmentation between organizations.
 4. Verify default-organization behavior: organization portal reads work for the
    default org; legacy peer/device-group/device-token routes still work for
    `org_admin`/global staff and deny `org_operator`/`org_auditor`; OAuth/LDAP
-   provisioning targets the enabled default organization; `login-options`
-   reports `register: false`; `org_admin` MFA policy behaves as configured.
+   provisioning targets the enabled default organization; `login-options` and
+   `config/all` report `register: false`; `org_admin` MFA policy behaves as
+   configured.
 5. Take a post-enable backup before creating tenant data.
 
 **Create the second organization**
@@ -382,15 +386,16 @@ L3 network segmentation between organizations.
 
 ## Verify the registration policy
 
-- **Flag off:** `POST /api/admin/login-options` reports `register` from
-  `app.register`; `POST /api/admin/user/register` creates a legacy
-  organization-0 account when enabled and returns `101` `RegisterClosed`
-  ("Register closed.") when disabled.
+- **Flag off:** `GET /api/admin/login-options` and `GET /api/admin/config/all`
+  report `register` from `app.register`; `POST /api/admin/user/register`
+  creates a legacy organization-0 account when enabled and returns `101`
+  `RegisterClosed` ("Register closed.") when disabled.
 - **Flag on:** public registration is closed regardless of `app.register`:
-  `/api/admin/login-options` reports `register: false` (even with
-  `app.register: true`), `POST /api/admin/user/register` returns bounded `101`
-  `RegisterClosed` and creates no account. `app.register` has no effect until
-  the flag is off. The login UI hides the register entry.
+  `/api/admin/login-options` and `/api/admin/config/all` report
+  `register: false` (even with `app.register: true`),
+  `POST /api/admin/user/register` returns bounded `101` `RegisterClosed` and
+  creates no account. `app.register` has no effect until the flag is off. The
+  login UI hides the register entry.
 - Accounts are created by an organization administrator through
   `/api/admin/org/users/create` or provisioned by OAuth/LDAP into the lowest-id
   default organization as `org_member`; verify the default organization exists
@@ -441,7 +446,7 @@ license. Verify the documented
 | Web password login (`POST /api/admin/login`) fails with `code: 101` message `organization is disabled` | Credentials were valid for an enabled account in a disabled organization. Re-enable the organization as global administrator (`status: 1`), then have the user sign in again. OIDC completion and native `/api/login` return the generic login failure instead; wrong passwords, disabled users, CAPTCHA and flag-off do not show this message. |
 | A member is signed out or an API/device token is rejected after disable, role change, status change or password reset | Those actions revoke sessions/tokens (disable also revokes device API tokens and deletes unconsumed deployments). Re-enable does not restore them; sign in again and reissue/redeploy credentials. |
 | `/api/admin/org/*` returns `403 NoAccess` | Check the account's persisted `org_role` and `org_permissions` in `/api/admin/user/current`; `org_member`/unknown roles never enter the portal. A role change revokes tokens, so sign in again. Global administrators must select an enabled organization with `org_id`; injected requests cannot change scope. |
-| Delete returns `101` precondition error | Read the message: enabled → disable first; `default organization cannot be deleted` → the lowest-id organization is protected (disable only); `organization is not empty` → remove all users (any status), peers, device groups, device tokens and deployments and keep only the two provisioned groups, or use Disable; `organization id is required`/Item not found → check id. |
+| Delete returns `101` precondition error | Read the message: enabled → disable first; `default organization cannot be deleted` → the lowest-id organization is protected (disable only); `organization is not empty` → remove all user accounts (any role or status, including a global-staff row whose `organization_id` still references it), peers, device groups, device tokens and deployments and keep only the two provisioned groups, or use Disable; `organization id is required`/Item not found → check id. |
 | Default organization disabled and OAuth/LDAP login provisioning fails | New provisioning targets the lowest-id/default organization and fails closed when it is disabled or its default group is missing. Re-enable that organization and verify its default/share groups. Public registration is closed flag-on. |
 | Startup fails with organization errors (self-service account at organization 0, missing identity keys/guard row) | A prior flag-off legacy write or partial state created invalid data. Use the pre-change backup/restore or repair according to [Database support](../DATABASE-SUPPORT.md); flag-on startup validates before serving. |
 | MFA enrollment unavailable or org admin locked out | Confirm `SECRET_ENCRYPTION_KEY` is set and matches the deployment; use `apimain unlock-2fa <username>` for lockout or `reset-2fa <username>` to remove the factor (the account re-enrolls on next login while policy is on). |

@@ -2872,10 +2872,12 @@ def verify_organizations_management_lifecycle(browser):
                 f"re-enabled organization missing from switcher: {enabled_texts}")
         page.keyboard.press("Escape")
 
-        # Delete preconditions on a disabled org: not empty, enabled rejection, then success.
-        state.device_groups[ORG_DISABLED_ID] = [{
-            "id": 501, "organization_id": ORG_DISABLED_ID, "name": "Blocking Group",
-            "created_at": "2026-01-03T09:00:00Z", "updated_at": "2026-01-10T09:00:00Z",
+        # Delete preconditions on a disabled org: extra user group, not empty,
+        # enabled rejection, then success.
+        contract_groups = state.groups[ORG_DISABLED_ID]
+        state.groups[ORG_DISABLED_ID] = contract_groups + [{
+            "id": 53, "organization_id": ORG_DISABLED_ID, "name": "Extra Group", "type": 3,
+            "created_at": "2026-01-02T09:00:00Z", "updated_at": "2026-01-02T09:00:00Z",
         }]
         click_row_action(page, row_with(view, "#5"), t("en", "Delete"))
         dialog = dialog_locator(page, t("en", "OrganizationsDeleteTitle"))
@@ -2886,7 +2888,21 @@ def verify_organizations_management_lifecycle(browser):
         delete_button = dialog.locator(".app-dialog__footer .el-button").last
         delete_input.fill("Disabled Clinic")
         expect(delete_button).to_be_enabled()
-        delete_button.click()
+        with page.expect_response(
+                lambda response: response.request.method == "POST" and
+                response.url.split("?")[0].endswith("/organization/delete")):
+            delete_button.click()
+        expect(dialog.locator(".el-alert--error")).to_contain_text(
+            t("en", "OrgErrorOrganizationNotEmpty"))
+        state.groups[ORG_DISABLED_ID] = contract_groups
+        state.device_groups[ORG_DISABLED_ID] = [{
+            "id": 501, "organization_id": ORG_DISABLED_ID, "name": "Blocking Group",
+            "created_at": "2026-01-03T09:00:00Z", "updated_at": "2026-01-10T09:00:00Z",
+        }]
+        with page.expect_response(
+                lambda response: response.request.method == "POST" and
+                response.url.split("?")[0].endswith("/organization/delete")):
+            delete_button.click()
         expect(dialog.locator(".el-alert--error")).to_contain_text(
             t("en", "OrgErrorOrganizationNotEmpty"))
         state.device_groups[ORG_DISABLED_ID] = []

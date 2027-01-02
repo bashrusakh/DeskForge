@@ -607,7 +607,7 @@ func UpdateOrgUserAudited(db *gorm.DB, actorID uint, scope Scope, input OrgUserU
 			nextEmail = *input.Email
 			ctx.Count("email_changed", 1)
 		}
-		if err := writeIdentityKeysTx(tx, target, usernamePtr, nextEmail, true); err != nil {
+		if err := writeIdentityKeysTx(tx, target, target.OrganizationId, usernamePtr, nextEmail, true); err != nil {
 			return mapOrgUserDuplicateError(err)
 		}
 		if input.Nickname != nil {

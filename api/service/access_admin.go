@@ -372,6 +372,14 @@ func (as *AccessService) CreateUserGroupRule(fromGroupId, toGroupId uint, operat
 		if organizationsFeatureEnabled() && (fromOrg == 0 || fromOrg != toOrg) {
 			return ErrAccessRuleOrganizationInvalid
 		}
+		// Hold the organization lock until commit so a concurrent organization
+		// hard delete cannot remove the groups after these reads and leave an
+		// orphan rule.
+		if organizationsFeatureEnabled() && orgID > 0 {
+			if _, err := LockOrganizationForUpdate(tx, orgID); err != nil {
+				return err
+			}
+		}
 		var count int64
 		if err := tx.Model(&model.UserGroupRule{}).
 			Where("from_group_id = ? AND to_group_id = ?", fromGroupId, toGroupId).
@@ -521,6 +529,13 @@ func (as *AccessService) CreateDeviceGroupGrant(deviceGroupId uint, granteeType 
 		if organizationsFeatureEnabled() &&
 			(deviceGroupOrg == 0 || deviceGroupOrg != granteeOrg || granteeGlobal) {
 			return ErrAccessGrantOrganizationInvalid
+		}
+		// Same delete-vs-create serialization as user group rules: the
+		// organization lock prevents an orphan grant for deleted groups.
+		if organizationsFeatureEnabled() && orgID > 0 {
+			if _, err := LockOrganizationForUpdate(tx, orgID); err != nil {
+				return err
+			}
 		}
 		var count int64
 		if err := tx.Model(&model.DeviceGroupGrant{}).

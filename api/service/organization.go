@@ -423,15 +423,18 @@ func DisableOrganizationAudited(db *gorm.DB, operator *model.User, id uint) (*mo
 }
 
 // organizationDeleteNotEmptyTx reports whether the organization still owns any
-// self-service user, peer, device group, device API token or device
-// deployment. Counts include every status, match state and revocation state.
+// user account, peer, device group, device API token or device deployment.
+// The user count covers every role and status: a global-staff row left with a
+// lingering organization id references the organization just like a member
+// row and must block the delete. Counts include every match and revocation
+// state as well.
 func organizationDeleteNotEmptyTx(tx *gorm.DB, orgID uint) (bool, error) {
 	for _, query := range []struct {
 		modelValue any
 		where      string
 		args       []any
 	}{
-		{&model.User{}, "organization_id = ? AND role = ?", []any{orgID, model.RoleSelfService}},
+		{&model.User{}, "organization_id = ?", []any{orgID}},
 		{&model.Peer{}, "organization_id = ?", []any{orgID}},
 		{&model.DeviceGroup{}, "organization_id = ?", []any{orgID}},
 		{&model.DeviceApiToken{}, "organization_id = ?", []any{orgID}},

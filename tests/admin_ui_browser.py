@@ -3731,7 +3731,10 @@ def verify_custom_client(browser):
         page.locator(".el-tabs__item").nth(1).click()  # Connection owns key
         expect(page.locator("#pane-connection")).to_be_visible()
         page.locator("#custom-client-key-input").fill("browser-test-key")
-        page.get_by_role("button", name=translate(english, "StartBuild"), exact=True).click()
+        with page.expect_response(
+                lambda response: response.request.method == "POST" and
+                response.url.split("?")[0].endswith("/custom_build/create")):
+            page.get_by_role("button", name=translate(english, "StartBuild"), exact=True).click()
         require(state["create"] == 1, f"expected one create request, got {state['create']}")
         expect(page.locator("#custom-client-key-error")).to_be_visible()
         expect(page.locator("#custom-client-key-error")).to_have_text(

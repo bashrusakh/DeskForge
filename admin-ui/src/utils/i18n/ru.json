@@ -4842,9 +4842,6 @@
   "OrgErrorRoleAssignForbidden": {
     "One": "У вас нет прав назначать роли организации."
   },
-  "OrgErrorTargetForbidden": {
-    "One": "У вас нет прав управлять этой учётной записью организации."
-  },
   "OrgErrorInvalidRole": {
     "One": "Выберите допустимую роль организации."
   },

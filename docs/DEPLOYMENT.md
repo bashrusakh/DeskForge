@@ -331,10 +331,14 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   returns bounded `101` errors when the organization is enabled
   (`organization must be disabled before deletion`), is the lowest-id default
   organization (`default organization cannot be deleted`), or is not empty
-  (`organization is not empty`). Non-empty means any self-service user of any
-  status, any peer, device group, device API token (including revoked) or device
-  deployment, or any user-group set other than exactly one provisioned default
-  and one share group. In one transaction it removes user-group rules and
+  (`organization is not empty`). Non-empty means any user account of any role
+  or status referencing the organization, any peer, device group, device API
+  token (including revoked) or device deployment, or any user-group set other
+  than exactly one provisioned default and one share group. Global staff
+  (`admin`, `operator`, `auditor`) are never organization members: while
+  organizations are enabled they keep `organization_id = 0` and `org_role = ''`,
+  and promoting a member to a global role clears those fields in the same
+  transaction. In one transaction it removes user-group rules and
   group-grantee device-group grants that reference those two groups, deletes the
   groups and organization row, and writes one `organization_delete`
   server-observed audit entry at organization `0` with typed counts
@@ -489,10 +493,11 @@ When `RUSTDESK_API_APP_ORGANIZATIONS_ENABLED=true`:
   operations](#license-expiry-and-organization-operations) for the full matrix.
 - **Provisioning and registration while enabled:** public registration
   (`POST /api/admin/user/register`) is closed with the existing `RegisterClosed`
-  response (`Register closed.`) and creates no user; `/api/admin/login-options`
-  reports `register: false` while the flag is on even when `app.register` is
-  `true`. Both paths use the same `RegistrationAvailable` helper, and
-  `app.register` remains relevant only while organizations are disabled. New
+  response (`Register closed.`) and creates no user; `GET /api/admin/login-options`
+  and `GET /api/admin/config/all` report `register: false` while the flag is on
+  even when `app.register` is `true`. All three paths use the same
+  `RegistrationAvailable` helper, and `app.register` remains relevant only
+  while organizations are disabled. New
   LDAP and OAuth accounts
   are provisioned into the lowest-id (default) organization as self-service
   `org_member` accounts with its default group through the shared locked

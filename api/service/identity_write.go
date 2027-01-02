@@ -55,10 +55,12 @@ func applyIdentityForCreate(tx *gorm.DB, u *model.User, emailEligible bool) erro
 }
 
 // writeIdentityKeysTx updates canonical identity columns for an existing user
-// in the caller's transaction. A nil username leaves username_key untouched;
-// non-nil username enforces flag-on canonical uniqueness. Email eligibility
-// and key are always written together with the caller's profile update.
-func writeIdentityKeysTx(tx *gorm.DB, current *model.User, username *string, email string, emailEligible bool) error {
+// in the caller's transaction. orgID is the destination organization whose
+// eligible-email uniqueness the write must satisfy. A nil username leaves
+// username_key untouched; non-nil username enforces flag-on canonical
+// uniqueness. Email eligibility and key are always written together with the
+// caller's profile update.
+func writeIdentityKeysTx(tx *gorm.DB, current *model.User, orgID uint, username *string, email string, emailEligible bool) error {
 	if current == nil || current.Id == 0 {
 		return errors.New("invalid account")
 	}
@@ -76,7 +78,7 @@ func writeIdentityKeysTx(tx *gorm.DB, current *model.User, username *string, ema
 	}
 	if emailEligible {
 		if organizationsFeatureEnabled() {
-			if err := checkOrgEmailKeyAvailableTx(tx, current.OrganizationId, email, current.Id); err != nil {
+			if err := checkOrgEmailKeyAvailableTx(tx, orgID, email, current.Id); err != nil {
 				return err
 			}
 		}
