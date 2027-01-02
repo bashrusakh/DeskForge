@@ -830,7 +830,10 @@ func (us *UserService) updateAccount(u *model.User, write func(*gorm.DB, *model.
 			if err := us.checkRoleTransition(current, counts, nextRole, nextStatus); err != nil {
 				return err
 			}
-			return write(tx, current)
+			if err := write(tx, current); err != nil {
+				return err
+			}
+			return normalizeAccountOrganizationTx(tx, current.Id, nextRole)
 		})
 		if errors.Is(err, errMutationGuardRetry) {
 			continue
@@ -838,6 +841,20 @@ func (us *UserService) updateAccount(u *model.User, write func(*gorm.DB, *model.
 		return err
 	}
 	return errMutationGuardRetry
+}
+
+// normalizeAccountOrganizationTx enforces the flag-on membership invariant:
+// global staff roles never keep an organization id or organization role. The
+// explicit map write persists zero values because struct Updates omit them.
+// The caller holds the account lock and, for a previously linked row, the
+// organization UPDATE lock; a dangling organization therefore fails before
+// this point and is intentionally not repaired here.
+func normalizeAccountOrganizationTx(tx *gorm.DB, userID uint, nextRole model.Role) error {
+	if !organizationsFeatureEnabled() || !isGlobalStaffRole(nextRole) {
+		return nil
+	}
+	return tx.Model(&model.User{}).Where("id = ?", userID).
+		Updates(map[string]any{"organization_id": 0, "org_role": ""}).Error
 }
 
 // UpdateStatus writes only the requested availability field. An old UI row must

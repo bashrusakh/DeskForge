@@ -209,6 +209,9 @@ func TestDeleteOrganizationAuditedRejectsPreconditions(t *testing.T) {
 		{"default organization", "default", ErrOrganizationDeleteDefault},
 		{"enabled self-service user", "user_enabled", ErrOrganizationNotEmpty},
 		{"disabled self-service user", "user_disabled", ErrOrganizationNotEmpty},
+		{"operator user row", "user_operator", ErrOrganizationNotEmpty},
+		{"admin user row", "user_admin", ErrOrganizationNotEmpty},
+		{"auditor user row", "user_auditor", ErrOrganizationNotEmpty},
 		{"matched peer", "peer_matched", ErrOrganizationNotEmpty},
 		{"gone peer", "peer_gone", ErrOrganizationNotEmpty},
 		{"device group", "device_group", ErrOrganizationNotEmpty},
@@ -254,6 +257,18 @@ func TestDeleteOrganizationAuditedRejectsPreconditions(t *testing.T) {
 				extra = &model.User{
 					Username: "blocked-user", Role: model.RoleSelfService, OrganizationId: target.Id,
 					OrgRole: model.OrgRoleMember, Status: status,
+				}
+			case "user_operator", "user_admin", "user_auditor":
+				// Any user row referencing the organization blocks deletion,
+				// including a global-staff row left with organization columns.
+				role := map[string]model.Role{
+					"user_operator": model.RoleOperator,
+					"user_admin":    model.RoleAdmin,
+					"user_auditor":  model.RoleAuditor,
+				}[tc.setup]
+				extra = &model.User{
+					Username: "blocked-global-staff", Role: role, OrganizationId: target.Id,
+					OrgRole: model.OrgRoleMember, Status: model.COMMON_STATUS_ENABLE,
 				}
 			case "peer_matched":
 				extra = &model.Peer{Id: "blocked-peer", OrganizationId: target.Id, MatchState: model.PeerMatchStateMatched}
