@@ -63,6 +63,10 @@ on rendered lists across the supported viewport, locale and theme combinations.
 For comparable base/head screenshots and geometry reports, set
 `DESKFORGE_VISUAL_BASE_DIST` to a built base revision's admin-ui/dist and
 `DESKFORGE_VISUAL_OUTPUT` to an output directory before running the same script.
+The organization visual report resolves the base commit from the git worktree
+containing that bundle; set `DESKFORGE_VISUAL_BASE_SHA` to the base commit SHA
+to override it or supply it for a copied bundle outside a worktree, otherwise
+the report records `unknown`.
 
 ## API client
 
@@ -147,6 +151,7 @@ Additional stage-6 UI surfaces:
 TZ=UTC bash tests/admin_ui_browser.sh
 # Base/head comparison using the stage-6 base 5360b955 dist:
 TZ=UTC DESKFORGE_VISUAL_BASE_DIST=/path/to/5360b955/admin-ui/dist \
+  DESKFORGE_VISUAL_BASE_SHA=5360b95562c4edc4d3a1c4bd73e1e019305ed575 \
   DESKFORGE_VISUAL_OUTPUT=/tmp/opencode/stage6-visual bash tests/admin_ui_browser.sh
 ```
 

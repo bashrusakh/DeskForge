@@ -69,6 +69,8 @@ else
   timeout 120s "$python" -m pip install playwright==1.66.0
 fi
 
+"$python" tests/admin_ui_visual_base_test.py
+
 # The ubuntu CI runner ships Google Chrome; prefer it when present and fall
 # back to Playwright's bundled Chromium locally.
 if command -v google-chrome >/dev/null 2>&1; then
