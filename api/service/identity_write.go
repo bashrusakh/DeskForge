@@ -140,6 +140,13 @@ func identityUsernameKeyForWrite(tx *gorm.DB, username string, excludeID uint) (
 	return key, nil
 }
 
+// needsOrgZeroEligibleEmailGuard reports whether a flag-on write asserts an
+// eligible canonical email in organization 0 and therefore must serialize on
+// the global mutation guard row.
+func needsOrgZeroEligibleEmailGuard(orgID uint, email string, emailEligible bool) bool {
+	return organizationsFeatureEnabled() && emailEligible && orgID == 0 && CanonicalIdentityKey(email) != nil
+}
+
 func checkOrgEmailKeyAvailableTx(tx *gorm.DB, orgID uint, email string, excludeID uint) error {
 	key := CanonicalIdentityKey(email)
 	if key == nil {
