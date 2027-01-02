@@ -355,8 +355,9 @@ Under the organization UPDATE lock it requires the organization to be disabled
 (`101 organization must be disabled before deletion`), rejects the lowest-id
 (default) organization (`101 default organization cannot be deleted`), and
 requires the organization to be empty (`101 organization is not empty`):
-no self-service users of any status, no peers of any match state, no device
-groups, no device API tokens (including revoked) and no device deployments, and
+no user accounts of any role or status referencing the organization, no peers
+of any match state, no device groups, no device API tokens (including revoked)
+and no device deployments, and
 its user groups must consist of exactly one provisioned default group and one
 share group (extra, missing or retyped groups reject). In the same transaction
 it deletes `user_group_rules` referencing those groups as source or target and
@@ -389,7 +390,11 @@ global administrator through update status `1`; re-enabling does not restore
 revoked tokens. Global staff accounts (`admin`, `operator`, `auditor`) are
 excluded from organization lists, seats and attribution and are unreachable
 through every organization user route with the same not-found response as a
-missing or foreign account. Hidden `role` injection is rejected, injected
+missing or foreign account. While organizations are enabled, global staff
+accounts are never organization members: `admin`/`operator`/`auditor` rows keep
+`organization_id = 0` and `org_role = ''`, and promoting a self-service member
+to a global role clears those fields in the same transaction. Hidden `role`
+injection is rejected, injected
 `organization_id`/`org_id` values are ignored, groups must belong to the
 organization, and members cannot change their own organization role, status or
 delete themselves. At least one active `org_admin` per organization is
@@ -514,11 +519,13 @@ and the [runbook](../docs/runbooks/organization-portal.md#verify-and-remediate-l
 With `App.OrganizationsEnabled=true`, public self-service registration
 (`POST /api/admin/user/register`) is closed with the existing `RegisterClosed`
 response (`Register closed.`) and creates no account. `UserService.RegistrationAvailable()`
-is the single helper used by both `POST /api/admin/user/register` and
-`GET /api/admin/login-options`: it returns `false` while organizations are
-enabled regardless of `app.register`, and returns `app.register` while the flag
-is off. Thus `/api/admin/login-options` reports `register: false` flag-on even
-when `app.register` is true; `app.register` remains relevant only flag-off.
+is the single helper used by `POST /api/admin/user/register`,
+`GET /api/admin/login-options` and `GET /api/admin/config/all`: it returns
+`false` while organizations are enabled regardless of `app.register`, and
+returns `app.register` while the flag is off. Thus
+`/api/admin/login-options` and `GET /api/admin/config/all` report
+`register: false` flag-on even when `app.register` is true; `app.register`
+remains relevant only flag-off.
 New LDAP and OAuth users are provisioned into the lowest-id (default)
 organization as self-service `org_member` accounts with that organization's
 `DefaultGroupIdFor` group through one shared locked provisioning helper covering
@@ -1897,7 +1904,10 @@ available when a stored client secret cannot be decrypted. An empty secret
 on update preserves the existing credential only if it can be read; an
 explicit new secret can replace a damaged credential using the installation
 key. Removing a provider does not require decrypting its secret, but still
-requires a successful check that no accounts are linked to it.
+requires a successful check that no accounts are linked to it. `webauth` is
+reserved for the Web SSO handoff op and is not an OAuth provider type; creating
+or updating a provider with `oauth_type: "webauth"` or an `op` equal to
+`webauth` (trimmed, case-insensitive) is rejected with a bounded `101` error.
 
 Schema 294 adds the explicit web-share credential format (legacy hash by default).
 
