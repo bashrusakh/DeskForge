@@ -24,6 +24,10 @@ func deleteAccessRaceTarget(tx *gorm.DB, table string, id uint) error {
 		value = &model.DeviceGroup{}
 	case "users":
 		value = &model.User{}
+	case "user_group_rules":
+		value = &model.UserGroupRule{}
+	case "device_group_grants":
+		value = &model.DeviceGroupGrant{}
 	default:
 		return fmt.Errorf("unsupported access race target table %q", table)
 	}
@@ -352,7 +356,8 @@ func (s accessDeleteScenario) assertRejected(t *testing.T, creatorErr error, tar
 }
 
 func TestAccessCreatorsRevalidateReferencedTargets(t *testing.T) {
-	env := newAccessLockEnv(t)
+	env := newAccessLockEnv(t, openOrgUsersSQLite(t, ":memory:", 1))
+	enableOrgInvariantFlag(env)
 	op := env.createUser("revalidate-operator", model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
 	for _, sc := range accessDeleteScenarios(t, env, op) {
 		if !sc.probeRevalidate {
@@ -367,7 +372,8 @@ func TestAccessCreatorsRevalidateReferencedTargets(t *testing.T) {
 }
 
 func TestGroupDeleteLocksOrganizationAgainstOutOfBandDelete(t *testing.T) {
-	env := newAccessLockEnv(t)
+	env := newAccessLockEnv(t, openOrgUsersSQLite(t, ":memory:", 1))
+	enableOrgInvariantFlag(env)
 	operator := env.createUser("access-lock-group-delete",
 		model.RoleOperator, 0, "", model.COMMON_STATUS_ENABLE)
 	org := env.createOrg("Lock Group Delete Org", 0)
@@ -555,7 +561,8 @@ func TestStage6AccessDeleteRaceAcrossEngines(t *testing.T) {
 }
 
 func TestAccessCreatorThenDeleteCleansUp(t *testing.T) {
-	env := newAccessLockEnv(t)
+	env := newAccessLockEnv(t, openOrgUsersSQLite(t, ":memory:", 1))
+	enableOrgInvariantFlag(env)
 	op := env.createUser("cleanup-access-operator",
 		model.RoleAdmin, 0, "", model.COMMON_STATUS_ENABLE)
 	for _, sc := range accessDeleteScenarios(t, env, op) {
