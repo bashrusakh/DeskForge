@@ -5285,6 +5285,9 @@
   "OrganizationsNotFound": {
     "One": "未找到该组织。"
   },
+  "OrganizationsPermissionDenied": {
+    "One": "您无权管理组织。"
+  },
   "OrganizationsSaveSuccess": {
     "One": "组织已保存。"
   },

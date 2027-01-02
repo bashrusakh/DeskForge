@@ -190,7 +190,8 @@ test('organization management error mapping localizes bounded validation and del
     assert.equal(organizationManagementErrorKey({ code: 101, message }), 'OrganizationsNotFound', message)
   }
   assert.equal(organizationManagementErrorKey({ response: { status: 404, data: { message: '' } } }), 'OrganizationsNotFound')
-  assert.equal(organizationManagementErrorKey({ code: 403, message: 'NoAccess' }), ORGANIZATION_MANAGEMENT_FALLBACK)
+  assert.equal(organizationManagementErrorKey({ code: 403, message: 'NoAccess' }), 'OrganizationsPermissionDenied')
+  assert.equal(organizationManagementErrorKey({ response: { status: 403, data: { message: 'NoAccess' } } }), 'OrganizationsPermissionDenied')
   assert.equal(organizationManagementErrorKey({ code: 500, message: 'organization operation failed' }), ORGANIZATION_MANAGEMENT_FALLBACK)
   assert.equal(organizationManagementErrorKey({ code: 101, message: 'unknown validation failure' }), ORGANIZATION_MANAGEMENT_FALLBACK)
   assert.equal(organizationManagementErrorKey(new Error('network')), ORGANIZATION_MANAGEMENT_FALLBACK)
@@ -208,7 +209,7 @@ const managementKeys = [
   'OrganizationsSeatLimitHelp', 'OrganizationsSeatLimitInvalid', 'OrganizationsUnlimited',
   'OrganizationsStatusEnabled', 'OrganizationsStatusDisabled', 'OrganizationsLoadFailed',
   'OrganizationsRefreshFailed', 'OrganizationsDetailLoadFailed', 'OrganizationsNotFound',
-  'OrganizationsSaveSuccess', 'OrganizationsCreateSuccess', 'OrganizationsNoChanges',
+  'OrganizationsPermissionDenied', 'OrganizationsSaveSuccess', 'OrganizationsCreateSuccess', 'OrganizationsNoChanges',
   'OrganizationsDisableTitle', 'OrganizationsDisableConfirm', 'OrganizationsDisableAction',
   'OrganizationsDisableSuccess', 'OrganizationsEnableTitle', 'OrganizationsEnableConfirm',
   'OrganizationsEnableAction', 'OrganizationsEnableSuccess', 'OrganizationsDeleteTitle',

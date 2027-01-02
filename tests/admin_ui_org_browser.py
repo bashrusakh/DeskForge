@@ -3015,6 +3015,87 @@ def verify_organizations_management_pagination_states(browser):
     print("PASS organizations management pagination/states: 12-org pagination, disabled/unlimited, error/retry/stale, empty", flush=True)
 
 
+def verify_organizations_management_permission_denied(browser):
+    state = OrgMockAPI("global_admin")
+    permission = t("en", "OrganizationsPermissionDenied")
+    require(permission != t("en", "OrganizationsRequestFailed"),
+            "permission-denied copy must differ from the generic request failure")
+    with org_page(browser, state) as (page, errors):
+        state.fail["organization/list"] = (403, "NoAccess")
+        goto(page, "/admin/organizations")
+        view = page.locator(".organizations")
+        alert = view.locator(".organizations__error .el-alert")
+        expect(alert).to_be_visible()
+        expect(alert).to_contain_text(permission)
+        state.clear_fail("organization/list")
+        view.locator(".organizations__error").get_by_role(
+            "button", name=t("en", "Retry"), exact=True).click()
+        expect(view.locator(".el-table__body-wrapper tbody tr")).to_have_count(5)
+
+        state.fail["organization/detail/2"] = (403, "NoAccess")
+        click_row_action(page, row_with(view, "#2"), t("en", "Edit"))
+        dialog = dialog_locator(page, t("en", "OrganizationsEditTitle"))
+        expect(dialog.locator(".el-alert--error")).to_contain_text(permission)
+        state.clear_fail("organization/detail/2")
+        dialog.locator(".app-dialog__footer .el-button").first.click()
+        expect(page.locator(".el-dialog.app-dialog:visible")).to_have_count(0)
+
+        view.locator(".page-header").get_by_role(
+            "button", name=t("en", "OrganizationsCreate"), exact=True).click()
+        dialog = dialog_locator(page, t("en", "OrganizationsCreateTitle"))
+        fill_field(dialog, t("en", "OrganizationsName"), "Permission Test")
+        state.fail["organization/create"] = (403, "NoAccess")
+        dialog.locator(".app-dialog__footer .el-button").last.click()
+        expect(dialog.locator(".el-alert--error")).to_contain_text(permission)
+        state.clear_fail("organization/create")
+        dialog.locator(".app-dialog__footer .el-button").first.click()
+        expect(page.locator(".el-dialog.app-dialog:visible")).to_have_count(0)
+
+        click_row_action(page, row_with(view, "#2"), t("en", "Edit"))
+        dialog = dialog_locator(page, t("en", "OrganizationsEditTitle"))
+        expect(dialog.locator(".organizations__form")).to_be_visible()
+        fill_field(dialog, t("en", "OrganizationsName"), "Permission Update")
+        state.fail["organization/update"] = (403, "NoAccess")
+        dialog.locator(".app-dialog__footer .el-button").last.click()
+        expect(dialog.locator(".el-alert--error")).to_contain_text(permission)
+        state.clear_fail("organization/update")
+        dialog.locator(".app-dialog__footer .el-button").first.click()
+        expect(page.locator(".el-dialog.app-dialog:visible")).to_have_count(0)
+
+        state.fail["organization/disable"] = (403, "NoAccess")
+        click_row_action(page, row_with(view, "#2"), t("en", "OrganizationsDisableAction"))
+        dialog = dialog_locator(page, t("en", "OrganizationsDisableTitle"))
+        dialog.locator(".app-dialog__footer .el-button").last.click()
+        expect(dialog.locator(".el-alert--error")).to_contain_text(permission)
+        state.clear_fail("organization/disable")
+        dialog.locator(".app-dialog__footer .el-button").first.click()
+        expect(page.locator(".el-dialog.app-dialog:visible")).to_have_count(0)
+
+        state.fail["organization/update"] = (403, "NoAccess")
+        click_row_action(page, row_with(view, "#5"), t("en", "OrganizationsEnableAction"))
+        dialog = dialog_locator(page, t("en", "OrganizationsEnableTitle"))
+        dialog.locator(".app-dialog__footer .el-button").last.click()
+        expect(dialog.locator(".el-alert--error")).to_contain_text(permission)
+        state.clear_fail("organization/update")
+        dialog.locator(".app-dialog__footer .el-button").first.click()
+        expect(page.locator(".el-dialog.app-dialog:visible")).to_have_count(0)
+
+        state.fail["organization/delete"] = (403, "NoAccess")
+        click_row_action(page, row_with(view, "#5"), t("en", "Delete"))
+        dialog = dialog_locator(page, t("en", "OrganizationsDeleteTitle"))
+        fill_field(dialog, t("en", "OrganizationsDeleteTypeName", {"name": "Disabled Clinic"}),
+                   "Disabled Clinic")
+        dialog.locator(".app-dialog__footer .el-button").last.click()
+        expect(dialog.locator(".el-alert--error")).to_contain_text(permission)
+        state.clear_fail("organization/delete")
+        dialog.locator(".app-dialog__footer .el-button").first.click()
+        expect(page.locator(".el-dialog.app-dialog:visible")).to_have_count(0)
+
+        require(not errors, f"organizations permission denied pageerror: {errors}")
+        state.assert_query_policy()
+    print("PASS organizations management permission denied: list/detail/create/update/disable/enable/delete", flush=True)
+
+
 def verify_organizations_management_access(browser):
     actors = [
         ("org_admin", "/org"), ("org_operator", "/org"), ("org_auditor", "/org"),
@@ -3991,6 +4072,7 @@ def main():
         verify_responsive_keyboard_localization(browser)
         verify_organizations_management_lifecycle(browser)
         verify_organizations_management_pagination_states(browser)
+        verify_organizations_management_permission_denied(browser)
         verify_organizations_management_access(browser)
         verify_org_roles_permissions(browser)
         verify_stage6_mfa(browser)

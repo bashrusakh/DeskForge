@@ -398,19 +398,11 @@
       if (formDialog.mode === 'edit') {
         const payload = buildOrgDeviceGroupUpdatePayload(formDialog.id, validation.name)
         if (!payload) return
-        const res = await orgDeviceGroupUpdate(payload, { skipErrorMessage: true, skipAuthRedirect: true })
-        if (res?.code !== 0) {
-          formDialog.errorKey = ORG_ERROR_FALLBACK
-          return
-        }
+        await orgDeviceGroupUpdate(payload, { skipErrorMessage: true, skipAuthRedirect: true })
       } else {
         const payload = buildOrgDeviceGroupCreatePayload(validation.name)
         if (!payload) return
-        const res = await orgDeviceGroupCreate(payload, { skipErrorMessage: true, skipAuthRedirect: true })
-        if (res?.code !== 0) {
-          formDialog.errorKey = ORG_ERROR_FALLBACK
-          return
-        }
+        await orgDeviceGroupCreate(payload, { skipErrorMessage: true, skipAuthRedirect: true })
       }
       formDialog.visible = false
       ElMessage.success(T('OperationSuccess'))
@@ -447,11 +439,7 @@
     if (!payload) return
     deleteDialog.submitting = true
     try {
-      const res = await orgDeviceGroupDelete(payload, { skipErrorMessage: true, skipAuthRedirect: true })
-      if (res?.code !== 0) {
-        deleteDialog.errorKey = ORG_ERROR_FALLBACK
-        return
-      }
+      await orgDeviceGroupDelete(payload, { skipErrorMessage: true, skipAuthRedirect: true })
       deleteDialog.visible = false
       ElMessage.success(T('OperationSuccess'))
       orgStore.invalidateMutationCaches()

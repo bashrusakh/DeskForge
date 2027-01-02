@@ -255,6 +255,7 @@ export function organizationManagementErrorKey (error: unknown): string {
     }
     return ORGANIZATION_MANAGEMENT_FALLBACK
   }
+  if (code === 403) return 'OrganizationsPermissionDenied'
   if (code === 404) return 'OrganizationsNotFound'
   return ORGANIZATION_MANAGEMENT_FALLBACK
 }
