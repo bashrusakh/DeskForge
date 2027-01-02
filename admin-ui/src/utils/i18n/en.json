@@ -5299,6 +5299,9 @@
   "OrganizationsNotFound": {
     "One": "The organization was not found."
   },
+  "OrganizationsPermissionDenied": {
+    "One": "You do not have permission to manage organizations."
+  },
   "OrganizationsSaveSuccess": {
     "One": "Organization saved."
   },

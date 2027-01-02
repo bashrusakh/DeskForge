@@ -5328,6 +5328,9 @@
   "OrganizationsNotFound": {
     "One": "Организация не найдена."
   },
+  "OrganizationsPermissionDenied": {
+    "One": "У вас нет прав на управление организациями."
+  },
   "OrganizationsSaveSuccess": {
     "One": "Организация сохранена."
   },
