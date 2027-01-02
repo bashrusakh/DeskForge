@@ -297,8 +297,8 @@ test('organization validation and entitlement errors map to localized keys', () 
   const cases = [
     [{ code: 403, message: 'NoAccess' }, 'OrgErrorPermissionDenied'],
     [{ code: 403, message: 'No access.' }, 'OrgErrorPermissionDenied'],
-    [{ code: 403, message: 'role assignment forbidden' }, 'OrgErrorRoleAssignForbidden'],
-    [{ code: 403, message: 'target privilege denied' }, 'OrgErrorTargetForbidden'],
+    [{ code: 403, message: 'role assignment forbidden' }, 'OrgErrorPermissionDenied'],
+    [{ code: 403, message: 'target privilege denied' }, 'OrgErrorPermissionDenied'],
     [{ code: 101, message: 'org_role is not valid' }, 'OrgErrorInvalidRole'],
     [{ code: 101, message: 'global roles cannot be assigned here' }, 'OrgErrorRoleAssignForbidden'],
     [{ code: 101, message: 'the last active organization administrator cannot be demoted, disabled or deleted' }, 'OrgErrorLastAdmin'],

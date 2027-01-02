@@ -88,7 +88,6 @@ test('organization role and permission error keys exist in every locale', () => 
     'OrgUsersReadOnlyNotice',
     'OrgErrorPermissionDenied',
     'OrgErrorRoleAssignForbidden',
-    'OrgErrorTargetForbidden',
     'OrgErrorInvalidRole',
   ])
   for (const [lang, catalog] of Object.entries(catalogs)) {

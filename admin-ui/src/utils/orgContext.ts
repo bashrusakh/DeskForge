@@ -73,8 +73,9 @@ export function organizationGateStatus (
   return known ? 'disabled' : 'unknown'
 }
 
-// Global organization management routes are added by a later UI package; the
-// link is enabled only once both routes are registered and authorized.
+// These routes are defined in src/router/index.ts and registered dynamically by
+// the router store after login and flag/principal filtering; the link is enabled
+// only once both route names are registered and the principal may access them.
 export function organizationsManagementLocation (
   hasAdminRoute: boolean,
   hasListRoute: boolean,

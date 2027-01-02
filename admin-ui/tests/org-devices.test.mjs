@@ -133,7 +133,7 @@ test('organization validation and entitlement errors map to localized keys for d
     [{ code: 402, message: 'feature not included in the current license' }, 'OrgErrorFeatureNotIncluded'],
     [{ code: 409, message: 'quota exceeded: managed_devices (3/2)' }, 'OrgErrorQuotaExceeded'],
     [{ code: 403, message: 'NoAccess' }, 'OrgErrorPermissionDenied'],
-    [{ code: 403, message: 'target privilege denied' }, 'OrgErrorTargetForbidden'],
+    [{ code: 403, message: 'target privilege denied' }, 'OrgErrorPermissionDenied'],
   ]
   for (const [error, expected] of cases) {
     assert.equal(orgErrorKey(error), expected, JSON.stringify(error))

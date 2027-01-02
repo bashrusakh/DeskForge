@@ -4799,9 +4799,6 @@
   "OrgErrorRoleAssignForbidden": {
     "One": "您无权分配组织角色。"
   },
-  "OrgErrorTargetForbidden": {
-    "One": "您无权管理此组织账户。"
-  },
   "OrgErrorInvalidRole": {
     "One": "请选择有效的组织角色。"
   },
